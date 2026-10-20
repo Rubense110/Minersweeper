@@ -638,54 +638,27 @@ class JobStore:
 
     @staticmethod
     def _serialize_solution(solution: Solution) -> Dict[str, Any]:
-        graph = solution.model.payload if solution.model is not None else {}
-        payload = {
+        return JobStore._serialize_member(solution, {
             "solution_id": int(solution.solution_id),
             "experiment_id": solution.experiment_id,
-            "variables": solution.variables or [],
-            "objectives": solution.objectives or [],
-            "metrics": solution.metrics or {},
-            "pipeline": solution.pipeline or {},
-            "runtime_ms": solution.runtime_ms,
-            "is_pareto": (
-                bool(solution.is_pareto)
-                and solution.evaluation_error is None
-                and solution.evaluation_status != "error"
-            ),
-            "places": graph.get("places", solution.places) or [],
-            "transitions": graph.get("transitions", solution.transitions) or [],
-            "arcs": graph.get("arcs", solution.arcs) or [],
-            "visible_transition_count": solution.visible_transition_count,
-            "is_feasible": solution.is_feasible,
-            "constraint_violations": solution.constraint_violations or [],
-            "model_schema_version": solution.model_schema_version,
-            **{key: (solution.reproducibility_metadata or {}).get(key)
-               for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata", "import_provenance")},
-            "original_pnml_available": bool(graph.get("original_pnml")),
-            "initial_marking": graph.get("initial_marking", solution.initial_marking) or [],
-            "final_marking": graph.get("final_marking", solution.final_marking),
-            "final_markings": graph.get("final_markings", solution.final_markings) or [],
-            "pipeline_full": solution.pipeline_full,
-            "evaluation_id": solution.evaluation_id,
-            "fingerprint": solution.fingerprint,
-            "evaluation_error": solution.evaluation_error,
-            "evaluation_status": solution.evaluation_status,
-            "metrics_status": solution.metrics_status or "computed",
-        }
-        payload['optimization_feasible'] = is_eligible_payload(payload)
-        payload['is_pareto'] = payload['is_pareto'] and payload['optimization_feasible']
-        return payload
+        })
 
     @staticmethod
     def _serialize_snapshot_solution(solution: SnapshotSolution) -> Dict[str, Any]:
-        graph = solution.model.payload if solution.model is not None else {}
-        payload = {
+        return JobStore._serialize_member(solution, {
             "snapshot_solution_id": int(solution.snapshot_solution_id),
             "snapshot_id": solution.snapshot_id,
             "experiment_id": solution.experiment_id,
             "snapshot_index": int(solution.snapshot_index),
             "evaluations_done": int(solution.evaluations_done),
             "member_index": int(solution.member_index),
+        })
+
+    @staticmethod
+    def _serialize_member(solution: Solution | SnapshotSolution, identity: Dict[str, Any]) -> Dict[str, Any]:
+        graph = solution.model.payload if solution.model is not None else {}
+        payload = {
+            **identity,
             "variables": solution.variables or [],
             "objectives": solution.objectives or [],
             "metrics": solution.metrics or {},
