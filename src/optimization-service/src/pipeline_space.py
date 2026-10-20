@@ -77,78 +77,50 @@ class PipelineSearchSpace:
         raise ValueError(f"Unsupported optimizable parameter type: {ptype}")
 
     def _build(self) -> None:
-        if self.preprocessing_keys:
+        for stage, keys, catalog in (
+            ("preprocessing", self.preprocessing_keys, PREPROCESSING_CATALOG),
+            ("miner", self.miner_keys, MINER_CATALOG),
+        ):
+            if not keys and stage == "preprocessing":
+                continue
             self._add_variable(
-                key="preprocessing::selected",
+                key=f"{stage}::selected",
                 ptype="enum",
                 min_val=0.0,
-                max_val=float(len(self.preprocessing_keys) - 1),
-                choices=self.preprocessing_keys,
+                max_val=float(len(keys) - 1),
+                choices=keys,
             )
 
-        # Pasos del preprocesado
-        for prep_key in self.preprocessing_keys:
-            prep_spec = PREPROCESSING_CATALOG[prep_key]
+            for key in keys:
+                spec = catalog[key]
+                # Miners keep a variant gene even with a single variant.
+                if stage == "miner" or len(spec.variants) > 1:
+                    variant_choices = [variant.key for variant in spec.variants]
+                    self._add_variable(
+                        key=f"{stage}::{key}::variant",
+                        ptype="enum",
+                        min_val=0.0,
+                        max_val=float(len(variant_choices) - 1),
+                        choices=variant_choices,
+                    )
 
-            # Si tiene variantes añade gen de variantes (Ninguno tiene)
-            if len(prep_spec.variants) > 1:
-                variant_choices = [variant.key for variant in prep_spec.variants]
-                self._add_variable(
-                    key=f"preprocessing::{prep_key}::variant",
-                    ptype="enum",
-                    min_val=0.0,
-                    max_val=float(len(variant_choices) - 1),
-                    choices=variant_choices,
-                )
-            # Genes para los parámetros del preprocesado (para cada uno)
-            for param_name, param_spec in prep_spec.parameters.items():
-                if not param_spec.optimize:
-                    continue
-                bounds = adjusted_bounds(prep_key, param_name, param_spec.bounds, self.log_path)
-                min_val, max_val = self._bounds_for_param(param_spec.ptype, bounds, param_spec.choices)
-                self._add_variable(
-                    key=f"preprocessing::{prep_key}::param::{param_name}",
-                    ptype=param_spec.ptype,
-                    min_val=min_val,
-                    max_val=max_val,
-                    choices=param_spec.choices,
-                )
-
-        # Gen del minero elegido. Siempre presente
-        self._add_variable(
-            key="miner::selected",
-            ptype="enum",
-            min_val=0.0,
-            max_val=float(len(self.miner_keys) - 1),
-            choices=self.miner_keys,
-        )
-
-        # Para cada minero añadimos los genes de sus variantes
-        for miner_key in self.miner_keys:
-            miner_spec = MINER_CATALOG[miner_key]
-            variant_choices = [variant.key for variant in miner_spec.variants]
-            self._add_variable(
-                key=f"miner::{miner_key}::variant",
-                ptype="enum",
-                min_val=0.0,
-                max_val=float(len(variant_choices) - 1),
-                choices=variant_choices,
-            )
-
-            # Genes para los parámetros
-            for param_name, param_spec in miner_spec.parameters.items():
-                if not param_spec.optimize:
-                    continue
-                if param_spec.ptype == "str":
-                    continue
-                low, high = self._bounds_for_param(param_spec.ptype, param_spec.bounds, param_spec.choices)
-                self._add_variable(
-                    key=f"miner::{miner_key}::param::{param_name}",
-                    ptype=param_spec.ptype,
-                    min_val=low,
-                    max_val=high,
-                    choices=param_spec.choices,
-                )
+                for param_name, param_spec in spec.parameters.items():
+                    if not param_spec.optimize:
+                        continue
+                    # Only miners skip optimized string parameters; keep preprocessing validation.
+                    if stage == "miner" and param_spec.ptype == "str":
+                        continue
+                    bounds = param_spec.bounds
+                    if stage == "preprocessing":
+                        bounds = adjusted_bounds(key, param_name, bounds, self.log_path)
+                    low, high = self._bounds_for_param(param_spec.ptype, bounds, param_spec.choices)
+                    self._add_variable(
+                        key=f"{stage}::{key}::param::{param_name}",
+                        ptype=param_spec.ptype,
+                        min_val=low,
+                        max_val=high,
+                        choices=param_spec.choices,
+                    )
 
     def lower_bounds(self) -> List[float]:
         return [var.min_val for var in self.variables]
