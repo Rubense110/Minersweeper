@@ -258,27 +258,29 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> inlineHealthSchema() {
-        Map<String, Object> schema = objectSchema("status");
-        schema.put("properties", properties(property("status", scalarSchema("string")), property("mode", scalarSchema("string")), property("workers", scalarSchema("integer")), property("http_timeout_seconds", scalarSchema("integer"))));
-        return schema;
+        return objectSchema(
+            properties(
+                property("status", scalarSchema("string")),
+                property("mode", scalarSchema("string")),
+                property("workers", scalarSchema("integer")),
+                property("http_timeout_seconds", scalarSchema("integer"))
+            ),
+            "status"
+        );
     }
 
     private static Map<String, Object> errorSchema() {
-        Map<String, Object> schema = objectSchema("error", "message");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("error", scalarSchema("string")),
                 property("message", scalarSchema("string"))
-            )
+            ),
+            "error", "message"
         );
-        return schema;
     }
 
     private static Map<String, Object> pipelineRequestSchema() {
-        Map<String, Object> schema = objectSchema("experiment_id", "log_path", "pipeline", "metrics");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("request_id", scalarSchema("string")),
@@ -287,24 +289,13 @@ public final class OpenApiDocs {
                 property("pipeline", schemaRef("PipelineConfig")),
                 property("metrics", arraySchema(scalarSchema("string"))),
                 property("excluded_miners", arraySchema(scalarSchema("string")))
-            )
+            ),
+            "experiment_id", "log_path", "pipeline", "metrics"
         );
-        return schema;
     }
 
     private static Map<String, Object> pipelineResponseSchema() {
-        Map<String, Object> schema = objectSchema(
-            "experiment_id",
-            "evaluation_id",
-            "fingerprint",
-            "metrics",
-            "model_schema_version",
-            "visible_transition_count",
-            "is_feasible",
-            "constraint_violations"
-        );
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("evaluation_id", scalarSchema("string")),
@@ -319,56 +310,41 @@ public final class OpenApiDocs {
                 property("visible_transition_count", scalarSchema("integer", "int32")),
                 property("is_feasible", scalarSchema("boolean")),
                 property("constraint_violations", arraySchema(scalarSchema("string")))
-            )
+            ),
+            "experiment_id",
+            "evaluation_id",
+            "fingerprint",
+            "metrics",
+            "model_schema_version",
+            "visible_transition_count",
+            "is_feasible",
+            "constraint_violations"
         );
-        return schema;
     }
 
     private static Map<String, Object> artifactBulkRequestSchema() {
-        Map<String, Object> schema = objectSchema("experiment_id", "evaluation_ids");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("evaluation_ids", arraySchema(scalarSchema("string"))),
                 property("include_pnml", scalarSchema("boolean"))
-            )
+            ),
+            "experiment_id", "evaluation_ids"
         );
-        return schema;
     }
 
     private static Map<String, Object> artifactBulkResponseSchema() {
-        Map<String, Object> schema = objectSchema("experiment_id", "artifacts");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("artifacts", arraySchema(schemaRef("ArtifactEntry")))
-            )
+            ),
+            "experiment_id", "artifacts"
         );
-        return schema;
     }
 
     private static Map<String, Object> artifactEntrySchema() {
-        Map<String, Object> schema = objectSchema(
-            "experiment_id",
-            "evaluation_id",
-            "fingerprint",
-            "log_path",
-            "created_at_epoch_ms",
-            "metrics",
-            "pipeline",
-            "model_schema_version",
-            "visible_transition_count",
-            "is_feasible",
-            "constraint_violations",
-            "initial_marking",
-            "final_marking",
-            "final_markings",
-            "transitions"
-        );
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("evaluation_id", scalarSchema("string")),
@@ -387,113 +363,117 @@ public final class OpenApiDocs {
                 property("final_markings", arraySchema(arraySchema(schemaRef("MarkingEntry")))),
                 property("transitions", arraySchema(schemaRef("TransitionEntry"))),
                 property("pnml", scalarSchema("string"))
-            )
+            ),
+            "experiment_id",
+            "evaluation_id",
+            "fingerprint",
+            "log_path",
+            "created_at_epoch_ms",
+            "metrics",
+            "pipeline",
+            "model_schema_version",
+            "visible_transition_count",
+            "is_feasible",
+            "constraint_violations",
+            "initial_marking",
+            "final_marking",
+            "final_markings",
+            "transitions"
         );
-        return schema;
     }
 
     private static Map<String, Object> markingEntrySchema() {
-        Map<String, Object> schema = objectSchema("place_id", "tokens");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("place_id", scalarSchema("string")),
                 property("tokens", scalarSchema("integer"))
-            )
+            ),
+            "place_id", "tokens"
         );
-        return schema;
     }
 
     private static Map<String, Object> transitionEntrySchema() {
-        Map<String, Object> schema = objectSchema("id", "invisible");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("id", scalarSchema("string")),
                 property("label", scalarSchema("string")),
                 property("invisible", scalarSchema("boolean"))
-            )
+            ),
+            "id", "invisible"
         );
-        return schema;
     }
 
     private static Map<String, Object> experimentCancelResponseSchema() {
-        Map<String, Object> schema = objectSchema("experiment_id", "cancel_requested");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("cancel_requested", scalarSchema("boolean"))
-            )
+            ),
+            "experiment_id", "cancel_requested"
         );
-        return schema;
     }
 
     private static Map<String, Object> evaluationCancelResponseSchema() {
-        Map<String, Object> schema = objectSchema("experiment_id", "request_id", "cancel_requested");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("request_id", scalarSchema("string")),
                 property("termination_confirmed", terminationSchema()),
                 property("cancel_requested", scalarSchema("boolean"))
-            )
+            ),
+            "experiment_id", "request_id", "cancel_requested"
         );
-        return schema;
     }
 
     private static Map<String, Object> experimentCleanupResponseSchema() {
-        Map<String, Object> schema = objectSchema("experiment_id", "deleted_paths", "deleted");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("experiment_id", scalarSchema("string")),
                 property("deleted_paths", scalarSchema("integer", "int32")),
                 property("deleted", scalarSchema("boolean"))
-            )
+            ),
+            "experiment_id", "deleted_paths", "deleted"
         );
-        return schema;
     }
 
     private static Map<String, Object> pipelineConfigSchema() {
-        Map<String, Object> schema = objectSchema("miner");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("preprocessing", schemaRef("PreprocessingConfig")),
                 property("preprocessings", arraySchema(schemaRef("PreprocessingConfig"))),
                 property("miner", schemaRef("MinerConfig"))
-            )
+            ),
+            "miner"
         );
-        return schema;
     }
 
     private static Map<String, Object> preprocessingConfigSchema() {
-        Map<String, Object> schema = objectSchema("key");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("key", scalarSchema("string")),
                 property("method", scalarSchema("string")),
                 property("variant", scalarSchema("string")),
                 property("parameters", freeFormObjectSchema())
-            )
+            ),
+            "key"
         );
-        return schema;
     }
 
     private static Map<String, Object> minerConfigSchema() {
-        Map<String, Object> schema = objectSchema("key");
-        schema.put(
-            "properties",
+        return objectSchema(
             properties(
                 property("key", scalarSchema("string")),
                 property("family", scalarSchema("string")),
                 property("variant", scalarSchema("string")),
                 property("parameters", freeFormObjectSchema())
-            )
+            ),
+            "key"
         );
+    }
+
+    private static Map<String, Object> objectSchema(Map<String, Object> schemaProperties, String... requiredKeys) {
+        Map<String, Object> schema = objectSchema(requiredKeys);
+        schema.put("properties", schemaProperties);
         return schema;
     }
 
