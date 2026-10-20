@@ -23,7 +23,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 from pareto import is_eligible_payload
 
 
@@ -673,29 +673,40 @@ class JobStore:
         payload['is_pareto'] = payload['is_pareto'] and payload['optimization_feasible']
         return payload
 
+    @staticmethod
+    def _pareto_sql_conditions() -> tuple[Any, ...]:
+        # Serialized rows still receive the full eligibility check.
+        return (
+            Solution.is_pareto.is_(True),
+            or_(Solution.is_feasible.is_(True), Solution.is_feasible.is_(None)),
+            Solution.evaluation_error.is_(None),
+            or_(Solution.evaluation_status.is_(None), Solution.evaluation_status != "error"),
+        )
+
+    def _experiment_counts(self, session: Session, experiment_id: str) -> Dict[str, int]:
+        all_count = session.execute(
+            select(func.count(Solution.solution_id)).where(Solution.experiment_id == experiment_id)
+        ).scalar_one()
+        pareto_count = session.execute(
+            select(func.count(Solution.solution_id)).where(
+                Solution.experiment_id == experiment_id,
+                *self._pareto_sql_conditions(),
+            )
+        ).scalar_one()
+        return {
+            "all_solutions": int(all_count),
+            "pareto_solutions": int(pareto_count),
+        }
+
     def list_experiments(self) -> List[Dict[str, Any]]:
         with self._session_factory() as session:
             experiments = session.execute(select(Experiment).order_by(Experiment.end_at.desc())).scalars().all()
 
             rows: List[Dict[str, Any]] = []
             for experiment in experiments:
-                all_count = session.execute(
-                    select(func.count(Solution.solution_id)).where(Solution.experiment_id == experiment.experiment_id)
-                ).scalar_one()
-                pareto_count = session.execute(
-                    select(func.count(Solution.solution_id)).where(
-                        Solution.experiment_id == experiment.experiment_id,
-                        Solution.is_pareto.is_(True),
-                        or_(Solution.is_feasible.is_(True), Solution.is_feasible.is_(None)),
-                        Solution.evaluation_error.is_(None),
-                        or_(Solution.evaluation_status.is_(None), Solution.evaluation_status != "error"),
-                    )
-                ).scalar_one()
+                counts = self._experiment_counts(session, experiment.experiment_id)
                 payload = self._serialize_experiment(experiment)
-                payload["counts"] = {
-                    "all_solutions": int(all_count),
-                    "pareto_solutions": int(pareto_count),
-                }
+                payload["counts"] = counts
                 rows.append(payload)
             return rows
 
@@ -705,23 +716,9 @@ class JobStore:
             if experiment is None:
                 raise KeyError(experiment_id)
 
-            all_count = session.execute(
-                select(func.count(Solution.solution_id)).where(Solution.experiment_id == experiment_id)
-            ).scalar_one()
-            pareto_count = session.execute(
-                select(func.count(Solution.solution_id)).where(
-                    Solution.experiment_id == experiment_id,
-                    Solution.is_pareto.is_(True),
-                    or_(Solution.is_feasible.is_(True), Solution.is_feasible.is_(None)),
-                    Solution.evaluation_error.is_(None),
-                    or_(Solution.evaluation_status.is_(None), Solution.evaluation_status != "error"),
-                )
-            ).scalar_one()
+            counts = self._experiment_counts(session, experiment_id)
             payload = self._serialize_experiment(experiment)
-            payload["counts"] = {
-                "all_solutions": int(all_count),
-                "pareto_solutions": int(pareto_count),
-            }
+            payload["counts"] = counts
             snapshots = session.execute(
                 select(PopulationSnapshot)
                 .where(PopulationSnapshot.experiment_id == experiment_id)
@@ -749,12 +746,7 @@ class JobStore:
 
             stmt = select(Solution).where(Solution.experiment_id == experiment_id).order_by(Solution.solution_id.asc())
             if scope == "pareto":
-                stmt = stmt.where(
-                    Solution.is_pareto.is_(True),
-                    or_(Solution.is_feasible.is_(True), Solution.is_feasible.is_(None)),
-                    Solution.evaluation_error.is_(None),
-                    or_(Solution.evaluation_status.is_(None), Solution.evaluation_status != "error"),
-                )
+                stmt = stmt.where(*self._pareto_sql_conditions())
             solutions = session.execute(stmt).scalars().all()
             payloads = [self._serialize_solution(item) for item in solutions]
             return [p for p in payloads if p['is_pareto']] if scope == 'pareto' else payloads
