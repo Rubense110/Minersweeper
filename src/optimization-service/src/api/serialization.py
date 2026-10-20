@@ -13,24 +13,16 @@ from pareto import feasible_non_dominated_evaluation_ids, is_feasible_solution
 
 def _compact_pipeline_for_storage(pipeline: Any) -> Dict[str, Any]:
     if not isinstance(pipeline, dict):
-        return {
-            "preprocessing": {"variant": "", "parameters": {}},
-            "miner": {"variant": "", "parameters": {}},
+        pipeline = {}
+
+    compact = {}
+    for key in ("preprocessing", "miner"):
+        node = pipeline.get(key) if isinstance(pipeline.get(key), dict) else {}
+        compact[key] = {
+            "variant": node.get("variant") or "",
+            "parameters": node.get("parameters") if isinstance(node.get("parameters"), dict) else {},
         }
-
-    preprocessing = pipeline.get("preprocessing") if isinstance(pipeline.get("preprocessing"), dict) else {}
-    miner = pipeline.get("miner") if isinstance(pipeline.get("miner"), dict) else {}
-
-    return {
-        "preprocessing": {
-            "variant": preprocessing.get("variant") or "",
-            "parameters": preprocessing.get("parameters") if isinstance(preprocessing.get("parameters"), dict) else {},
-        },
-        "miner": {
-            "variant": miner.get("variant") or "",
-            "parameters": miner.get("parameters") if isinstance(miner.get("parameters"), dict) else {},
-        },
-    }
+    return compact
 
 
 def _pipeline_for_log(pipeline: Any, max_length: int = 1500) -> str:
@@ -138,10 +130,7 @@ def _build_experiment_export_archive(
         "quality_policy_version",
         "optimizer_config",
     ]
-    solution_fields = [
-        "optimization_feasible",
-        "solution_id",
-        "experiment_id",
+    member_fields = [
         "variables",
         "objectives",
         "metrics",
@@ -171,6 +160,12 @@ def _build_experiment_export_archive(
         "metrics_status",
         "import_provenance",
     ]
+    solution_fields = [
+        "optimization_feasible",
+        "solution_id",
+        "experiment_id",
+        *member_fields,
+    ]
     snapshot_solution_fields = [
         "optimization_feasible",
         "snapshot_solution_id",
@@ -179,34 +174,7 @@ def _build_experiment_export_archive(
         "snapshot_index",
         "evaluations_done",
         "member_index",
-        "variables",
-        "objectives",
-        "metrics",
-        "pipeline",
-        "runtime_ms",
-        "is_pareto",
-        "places",
-        "transitions",
-        "arcs",
-        "visible_transition_count",
-        "is_feasible",
-        "constraint_violations",
-        "model_schema_version",
-        "initial_marking",
-        "final_marking",
-        "final_markings",
-        "pipeline_full",
-        "evaluation_id",
-        "fingerprint",
-        "evaluation_error",
-        "evaluation_status",
-        "logical_attempt_id",
-        "constraints",
-        "evaluation_policy_version",
-        "model_semantic_sha256",
-        "discovery_metadata",
-        "metrics_status",
-        "import_provenance",
+        *member_fields,
     ]
     population_snapshot_fields = [
         "snapshot_id",
