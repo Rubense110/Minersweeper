@@ -11,8 +11,7 @@ import {
   selectExperimentModel,
 } from '../api'
 import ParetoFrontScatter from '../components/ParetoFrontScatter'
-import PetriMarkings from '../components/PetriMarkings'
-import PnmlViewer from '../components/PnmlViewer'
+import PetriModelViewer from '../components/PetriModelViewer'
 import usePetriImage from '../hooks/usePetriImage'
 import { modelIdentity } from '../modelIdentity'
 
@@ -823,47 +822,16 @@ export default function ResultsPage() {
                           </div>
                         </div>
 
-                        <div className="petri-view-toggle" role="group" aria-label="Selected model visualization mode">
-                          <button
-                            className={modelPetriViewMode === 'interactive' ? 'petri-view-button active' : 'petri-view-button'}
-                            onClick={() => setModelPetriViewMode('interactive')}
-                            type="button"
-                          >
-                            Interactive
-                          </button>
-                          <button
-                            className={modelPetriViewMode === 'image' ? 'petri-view-button active' : 'petri-view-button'}
-                            onClick={() => setModelPetriViewMode('image')}
-                            type="button"
-                          >
-                            PM4Py image
-                          </button>
-                          <button
-                            className={modelPetriViewMode === 'bpmn' ? 'petri-view-button active' : 'petri-view-button'}
-                            onClick={() => setModelPetriViewMode('bpmn')}
-                            type="button"
-                          >
-                            PM4Py BPMN
-                          </button>
-                        </div>
-
-                        <PetriMarkings
+                        <PetriModelViewer
                           petri={weightedSelectedSolution.petri}
+                          viewMode={modelPetriViewMode}
+                          onViewModeChange={setModelPetriViewMode}
                           selectedFinalIndex={modelSelectedFinalIndex}
                           onSelectFinal={(index) => setModelFinalSelection({ solutionId: weightedSelectedSolution.id, index })}
+                          image={modelPetriImage}
+                          modeLabel="Selected model visualization mode"
+                          imageAlt={modelPetriViewMode === 'bpmn' ? 'Selected model as BPMN rendered with PM4Py' : 'Selected Petri model rendered with PM4Py'}
                         />
-
-                        {modelPetriViewMode === 'interactive' ? (
-                          <PnmlViewer petri={weightedSelectedSolution.petri} selectedFinalIndex={modelSelectedFinalIndex} />
-                        ) : (
-                          <div className="petri-image-panel">
-                            {modelPetriImage.loading ? <p className="small muted">Generating model image...</p> : null}
-                            {modelPetriImage.error ? <p className="error">{modelPetriImage.error}</p> : null}
-                            {!modelPetriImage.loading && !modelPetriImage.error && modelPetriImage.url ? (
-                              <img alt={modelPetriViewMode === 'bpmn' ? 'Selected model as BPMN rendered with PM4Py' : 'Selected Petri model rendered with PM4Py'} className="petri-image" src={modelPetriImage.url} />
-                            ) : null}
-                          </div>
-                        )}
                       </div>
                     ) : null}
                   </>
@@ -995,47 +963,16 @@ export default function ResultsPage() {
                     </div>
 
                     <h4>Petri model</h4>
-                    <div className="petri-view-toggle" role="group" aria-label="Petri model visualization mode">
-                      <button
-                        className={petriViewMode === 'interactive' ? 'petri-view-button active' : 'petri-view-button'}
-                        onClick={() => setPetriViewMode('interactive')}
-                        type="button"
-                      >
-                        Interactive
-                      </button>
-                      <button
-                        className={petriViewMode === 'image' ? 'petri-view-button active' : 'petri-view-button'}
-                        onClick={() => setPetriViewMode('image')}
-                        type="button"
-                      >
-                        PM4Py image
-                      </button>
-                      <button
-                        className={petriViewMode === 'bpmn' ? 'petri-view-button active' : 'petri-view-button'}
-                        onClick={() => setPetriViewMode('bpmn')}
-                        type="button"
-                      >
-                        PM4Py BPMN
-                      </button>
-                    </div>
-
-                    <PetriMarkings
+                    <PetriModelViewer
                       petri={selectedSolution.petri}
+                      viewMode={petriViewMode}
+                      onViewModeChange={setPetriViewMode}
                       selectedFinalIndex={selectedFinalIndex}
                       onSelectFinal={(index) => setFinalSelection({ solutionId: selectedSolution.id, index })}
+                      image={petriImage}
+                      modeLabel="Petri model visualization mode"
+                      imageAlt={petriViewMode === 'bpmn' ? 'BPMN model rendered with PM4Py' : 'Petri model rendered with PM4Py'}
                     />
-
-                    {petriViewMode === 'interactive' ? (
-                      <PnmlViewer petri={selectedSolution.petri} selectedFinalIndex={selectedFinalIndex} />
-                    ) : (
-                      <div className="petri-image-panel">
-                        {petriImage.loading ? <p className="small muted">Generating model image...</p> : null}
-                        {petriImage.error ? <p className="error">{petriImage.error}</p> : null}
-                        {!petriImage.loading && !petriImage.error && petriImage.url ? (
-                          <img alt={petriViewMode === 'bpmn' ? 'BPMN model rendered with PM4Py' : 'Petri model rendered with PM4Py'} className="petri-image" src={petriImage.url} />
-                        ) : null}
-                      </div>
-                    )}
 
                     <details className="technical-details">
                       <summary>View technical data</summary>
