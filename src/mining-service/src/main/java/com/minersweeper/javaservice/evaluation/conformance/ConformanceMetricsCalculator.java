@@ -5,11 +5,9 @@ import com.minersweeper.javaservice.evaluation.conformance.metrics.ConformanceMe
 import com.minersweeper.javaservice.evaluation.ExperimentExecutionRegistry;
 import com.minersweeper.javaservice.evaluation.utils.MetricUtils;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.deckfour.xes.model.XLog;
 import org.processmining.framework.plugin.PluginContext;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
@@ -56,10 +54,8 @@ public class ConformanceMetricsCalculator {
             throw new IllegalArgumentException("requested metrics cannot be null");
         }
 
-        Set<String> canonicalRequestedMetrics = new LinkedHashSet<String>();
-        canonicalRequestedMetrics.addAll(
-            ConformanceMetricCatalog.canonicalizeRequestedMetrics(requestedMetrics, conformanceMode)
-        );
+        List<String> canonicalRequestedMetrics =
+            ConformanceMetricCatalog.canonicalizeRequestedMetrics(requestedMetrics, conformanceMode);
 
         ConformanceComputation computation = ConformanceComputation.withFinalMarkings(
             context,
