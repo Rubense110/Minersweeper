@@ -1,6 +1,7 @@
 import { formatConstraint } from '../optimizationConstraints'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { isCancelableStatus, toLocalDate } from '../experimentPresentation'
 import {
   cancelOptimization,
   downloadExperimentData,
@@ -14,17 +15,6 @@ import ParetoFrontScatter from '../components/ParetoFrontScatter'
 import PetriModelViewer from '../components/PetriModelViewer'
 import usePetriImage from '../hooks/usePetriImage'
 import { modelIdentity } from '../modelIdentity'
-
-function isCancelableStatus(status) {
-  return status === 'queued' || status === 'running'
-}
-
-function toLocalDate(value) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString()
-}
 
 function toJsonSafe(raw) {
   try {

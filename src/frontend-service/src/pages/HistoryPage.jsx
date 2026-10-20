@@ -1,17 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { isCancelableStatus, toLocalDate } from '../experimentPresentation'
 import { cancelOptimization, deleteExperiment, listExperiments, listOptimizations } from '../api'
-
-function isCancelableStatus(status) {
-  return status === 'queued' || status === 'running'
-}
-
-function toLocalDate(value) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString()
-}
 
 function normalizeDbExperiment(item) {
   return {
