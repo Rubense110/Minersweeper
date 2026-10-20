@@ -8,13 +8,12 @@ import {
   getExperimentSolutions,
   getEventsUrl,
   getOptimization,
-  renderPetriImage,
   selectExperimentModel,
 } from '../api'
 import ParetoFrontScatter from '../components/ParetoFrontScatter'
 import PetriMarkings from '../components/PetriMarkings'
 import PnmlViewer from '../components/PnmlViewer'
-import { selectedFinalMarking } from '../petriMarkings'
+import usePetriImage from '../hooks/usePetriImage'
 import { modelIdentity } from '../modelIdentity'
 
 function isCancelableStatus(status) {
@@ -233,13 +232,6 @@ function clampSliderValue(value) {
   return Math.min(100, Math.max(0, Math.round(parsed)))
 }
 
-function hasRenderablePetri(petri) {
-  if (!petri || typeof petri !== 'object') return false
-  const places = Array.isArray(petri.places) ? petri.places : []
-  const transitions = Array.isArray(petri.transitions) ? petri.transitions : []
-  return places.length > 0 || transitions.length > 0
-}
-
 export default function ResultsPage() {
   const { jobId } = useParams()
   const [job, setJob] = useState(null)
@@ -251,9 +243,6 @@ export default function ResultsPage() {
   const [solutionsListMaxHeight, setSolutionsListMaxHeight] = useState(null)
   const [petriViewMode, setPetriViewMode] = useState('interactive')
   const [finalSelection, setFinalSelection] = useState({ solutionId: '', index: 0 })
-  const [petriImageUrl, setPetriImageUrl] = useState('')
-  const [petriImageLoading, setPetriImageLoading] = useState(false)
-  const [petriImageError, setPetriImageError] = useState('')
   const [cancelPending, setCancelPending] = useState(false)
   const [downloadPending, setDownloadPending] = useState(false)
   const [modelWeights, setModelWeights] = useState({})
@@ -263,28 +252,7 @@ export default function ResultsPage() {
   const [showOnlyFeasible, setShowOnlyFeasible] = useState(false)
   const [modelPetriViewMode, setModelPetriViewMode] = useState('interactive')
   const [modelFinalSelection, setModelFinalSelection] = useState({ solutionId: '', index: 0 })
-  const [modelPetriImageUrl, setModelPetriImageUrl] = useState('')
-  const [modelPetriImageLoading, setModelPetriImageLoading] = useState(false)
-  const [modelPetriImageError, setModelPetriImageError] = useState('')
   const solutionDetailRef = useRef(null)
-  const petriImageUrlRef = useRef('')
-  const modelPetriImageUrlRef = useRef('')
-
-  function replacePetriImageUrl(nextUrl) {
-    if (petriImageUrlRef.current) {
-      URL.revokeObjectURL(petriImageUrlRef.current)
-    }
-    petriImageUrlRef.current = nextUrl
-    setPetriImageUrl(nextUrl)
-  }
-
-  function replaceModelPetriImageUrl(nextUrl) {
-    if (modelPetriImageUrlRef.current) {
-      URL.revokeObjectURL(modelPetriImageUrlRef.current)
-    }
-    modelPetriImageUrlRef.current = nextUrl
-    setModelPetriImageUrl(nextUrl)
-  }
 
   useEffect(() => {
     if (!jobId) return undefined
@@ -612,9 +580,7 @@ export default function ResultsPage() {
   function handleWeightChange(metric, value) {
     setModelSelectionError('')
     setModelSelectionResult(null)
-    replaceModelPetriImageUrl('')
-    setModelPetriImageError('')
-    setModelPetriImageLoading(false)
+    modelPetriImage.clear()
     setModelWeights((previous) => ({
       ...previous,
       [metric]: clampSliderValue(value),
@@ -624,9 +590,7 @@ export default function ResultsPage() {
   function handleResetWeights() {
     setModelSelectionError('')
     setModelSelectionResult(null)
-    replaceModelPetriImageUrl('')
-    setModelPetriImageError('')
-    setModelPetriImageLoading(false)
+    modelPetriImage.clear()
     setModelWeights(
       preferredMetricOrder.reduce((acc, metric) => {
         acc[metric] = 50
@@ -659,118 +623,14 @@ export default function ResultsPage() {
     }
   }
 
-  useEffect(() => {
-    return () => {
-      if (petriImageUrlRef.current) {
-        URL.revokeObjectURL(petriImageUrlRef.current)
-        petriImageUrlRef.current = ''
-      }
-      if (modelPetriImageUrlRef.current) {
-        URL.revokeObjectURL(modelPetriImageUrlRef.current)
-        modelPetriImageUrlRef.current = ''
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadPetriImage() {
-      if (!['image', 'bpmn'].includes(petriViewMode)) {
-        setPetriImageLoading(false)
-        setPetriImageError('')
-        return
-      }
-      if (!selectedSolution || !hasRenderablePetri(selectedSolution.petri)) {
-        replacePetriImageUrl('')
-        setPetriImageLoading(false)
-        setPetriImageError('No renderable Petri model for this solution.')
-        return
-      }
-
-      setPetriImageLoading(true)
-      setPetriImageError('')
-      replacePetriImageUrl('')
-      try {
-        const blob = await renderPetriImage(
-          {
-            places: selectedSolution.petri.places || [],
-            transitions: selectedSolution.petri.transitions || [],
-            arcs: selectedSolution.petri.arcs || [],
-            initial_marking: selectedSolution.petri.initial_marking || [],
-            final_marking: selectedFinalMarking(selectedSolution.petri, selectedFinalIndex),
-            final_markings: selectedSolution.petri.final_markings || [],
-          },
-          'svg',
-          petriViewMode === 'bpmn' ? 'bpmn' : 'petri'
-        )
-        if (cancelled) return
-        const imageUrl = URL.createObjectURL(blob)
-        replacePetriImageUrl(imageUrl)
-      } catch (loadError) {
-        if (cancelled) return
-        replacePetriImageUrl('')
-        setPetriImageError(loadError.message || 'Could not generate PM4Py image.')
-      } finally {
-        if (!cancelled) setPetriImageLoading(false)
-      }
-    }
-
-    loadPetriImage()
-    return () => {
-      cancelled = true
-    }
-  }, [petriViewMode, selectedSolution, selectedFinalIndex])
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadSelectedModelPetriImage() {
-      if (!['image', 'bpmn'].includes(modelPetriViewMode)) {
-        setModelPetriImageLoading(false)
-        setModelPetriImageError('')
-        return
-      }
-      if (!weightedSelectedSolution || !hasRenderablePetri(weightedSelectedSolution.petri)) {
-        replaceModelPetriImageUrl('')
-        setModelPetriImageLoading(false)
-        setModelPetriImageError('No renderable Petri model for the selected model.')
-        return
-      }
-
-      setModelPetriImageLoading(true)
-      setModelPetriImageError('')
-      replaceModelPetriImageUrl('')
-      try {
-        const blob = await renderPetriImage(
-          {
-            places: weightedSelectedSolution.petri.places || [],
-            transitions: weightedSelectedSolution.petri.transitions || [],
-            arcs: weightedSelectedSolution.petri.arcs || [],
-            initial_marking: weightedSelectedSolution.petri.initial_marking || [],
-            final_marking: selectedFinalMarking(weightedSelectedSolution.petri, modelSelectedFinalIndex),
-            final_markings: weightedSelectedSolution.petri.final_markings || [],
-          },
-          'svg',
-          modelPetriViewMode === 'bpmn' ? 'bpmn' : 'petri'
-        )
-        if (cancelled) return
-        const imageUrl = URL.createObjectURL(blob)
-        replaceModelPetriImageUrl(imageUrl)
-      } catch (loadError) {
-        if (cancelled) return
-        replaceModelPetriImageUrl('')
-        setModelPetriImageError(loadError.message || 'Could not generate PM4Py image.')
-      } finally {
-        if (!cancelled) setModelPetriImageLoading(false)
-      }
-    }
-
-    loadSelectedModelPetriImage()
-    return () => {
-      cancelled = true
-    }
-  }, [modelPetriViewMode, weightedSelectedSolution, modelSelectedFinalIndex])
+  const petriImage = usePetriImage(
+    selectedSolution, petriViewMode, selectedFinalIndex,
+    'No renderable Petri model for this solution.'
+  )
+  const modelPetriImage = usePetriImage(
+    weightedSelectedSolution, modelPetriViewMode, modelSelectedFinalIndex,
+    'No renderable Petri model for the selected model.'
+  )
 
   useEffect(() => {
     if (!solutionDetailRef.current) return undefined
@@ -997,10 +857,10 @@ export default function ResultsPage() {
                           <PnmlViewer petri={weightedSelectedSolution.petri} selectedFinalIndex={modelSelectedFinalIndex} />
                         ) : (
                           <div className="petri-image-panel">
-                            {modelPetriImageLoading ? <p className="small muted">Generating model image...</p> : null}
-                            {modelPetriImageError ? <p className="error">{modelPetriImageError}</p> : null}
-                            {!modelPetriImageLoading && !modelPetriImageError && modelPetriImageUrl ? (
-                              <img alt={modelPetriViewMode === 'bpmn' ? 'Selected model as BPMN rendered with PM4Py' : 'Selected Petri model rendered with PM4Py'} className="petri-image" src={modelPetriImageUrl} />
+                            {modelPetriImage.loading ? <p className="small muted">Generating model image...</p> : null}
+                            {modelPetriImage.error ? <p className="error">{modelPetriImage.error}</p> : null}
+                            {!modelPetriImage.loading && !modelPetriImage.error && modelPetriImage.url ? (
+                              <img alt={modelPetriViewMode === 'bpmn' ? 'Selected model as BPMN rendered with PM4Py' : 'Selected Petri model rendered with PM4Py'} className="petri-image" src={modelPetriImage.url} />
                             ) : null}
                           </div>
                         )}
@@ -1169,10 +1029,10 @@ export default function ResultsPage() {
                       <PnmlViewer petri={selectedSolution.petri} selectedFinalIndex={selectedFinalIndex} />
                     ) : (
                       <div className="petri-image-panel">
-                        {petriImageLoading ? <p className="small muted">Generating model image...</p> : null}
-                        {petriImageError ? <p className="error">{petriImageError}</p> : null}
-                        {!petriImageLoading && !petriImageError && petriImageUrl ? (
-                          <img alt={petriViewMode === 'bpmn' ? 'BPMN model rendered with PM4Py' : 'Petri model rendered with PM4Py'} className="petri-image" src={petriImageUrl} />
+                        {petriImage.loading ? <p className="small muted">Generating model image...</p> : null}
+                        {petriImage.error ? <p className="error">{petriImage.error}</p> : null}
+                        {!petriImage.loading && !petriImage.error && petriImage.url ? (
+                          <img alt={petriViewMode === 'bpmn' ? 'BPMN model rendered with PM4Py' : 'Petri model rendered with PM4Py'} className="petri-image" src={petriImage.url} />
                         ) : null}
                       </div>
                     )}
