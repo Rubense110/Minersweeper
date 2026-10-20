@@ -23,6 +23,7 @@ from sqlalchemy import (
     select,
     text,
 )
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 from pareto import is_eligible_payload
 
@@ -241,87 +242,12 @@ class JobStore:
                         text("ALTER TABLE experiments ALTER COLUMN constraints SET DEFAULT '[]'::json")
                     )
 
-            if "solutions" in table_names:
-                solution_columns = {
-                    column["name"]: column for column in inspector.get_columns("solutions")
-                }
-                if "runtime_ms" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN runtime_ms INTEGER"))
-                if "metrics" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN metrics JSON NOT NULL DEFAULT '{}'"))
-                if "initial_marking" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN initial_marking JSON NOT NULL DEFAULT '[]'"))
-                if "final_markings" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN final_markings JSON NOT NULL DEFAULT '[]'"))
-                if "model_schema_version" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN model_schema_version INTEGER"))
-                if "final_marking" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN final_marking JSON"))
-                if "visible_transition_count" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN visible_transition_count INTEGER"))
-                if "is_feasible" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN is_feasible BOOLEAN"))
-                elif (
-                    self.engine.dialect.name == "postgresql"
-                    and not solution_columns["is_feasible"]["nullable"]
-                ):
-                    connection.execute(text("ALTER TABLE solutions ALTER COLUMN is_feasible DROP NOT NULL"))
-                if "constraint_violations" not in solution_columns:
-                    connection.execute(text("ALTER TABLE solutions ADD COLUMN constraint_violations JSON NOT NULL DEFAULT '[]'"))
-                for name, sql_type in {
-                    "pipeline_full": "JSON",
-                    "evaluation_id": "VARCHAR(128)",
-                    "fingerprint": "TEXT",
-                    "evaluation_error": "TEXT",
-                    "evaluation_status": "VARCHAR(32)",
-                    "metrics_status": "VARCHAR(32)",
-                    "reproducibility_metadata": "JSON",
-                    "model_id": "INTEGER REFERENCES model_artifacts(model_id)",
-                }.items():
-                    if name not in solution_columns:
-                        connection.execute(text(f"ALTER TABLE solutions ADD COLUMN {name} {sql_type}"))
+            for table in ("solutions", "snapshot_solutions"):
+                if table in table_names:
+                    columns = {column["name"]: column for column in inspector.get_columns(table)}
+                    self._ensure_member_schema_columns(connection, table, columns)
 
             if "snapshot_solutions" in table_names:
-                snapshot_columns = {
-                    column["name"]: column for column in inspector.get_columns("snapshot_solutions")
-                }
-                if "metrics" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN metrics JSON NOT NULL DEFAULT '{}'"))
-                if "initial_marking" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN initial_marking JSON NOT NULL DEFAULT '[]'"))
-                if "final_markings" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN final_markings JSON NOT NULL DEFAULT '[]'"))
-                if "model_schema_version" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN model_schema_version INTEGER"))
-                if "final_marking" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN final_marking JSON"))
-                if "visible_transition_count" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN visible_transition_count INTEGER"))
-                if "is_feasible" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN is_feasible BOOLEAN"))
-                elif (
-                    self.engine.dialect.name == "postgresql"
-                    and not snapshot_columns["is_feasible"]["nullable"]
-                ):
-                    connection.execute(
-                        text("ALTER TABLE snapshot_solutions ALTER COLUMN is_feasible DROP NOT NULL")
-                    )
-                if "constraint_violations" not in snapshot_columns:
-                    connection.execute(text("ALTER TABLE snapshot_solutions ADD COLUMN constraint_violations JSON NOT NULL DEFAULT '[]'"))
-                for name, sql_type in {
-                    "snapshot_id": "INTEGER REFERENCES population_snapshots(snapshot_id) ON DELETE CASCADE",
-                    "pipeline_full": "JSON",
-                    "evaluation_id": "VARCHAR(128)",
-                    "fingerprint": "TEXT",
-                    "evaluation_error": "TEXT",
-                    "evaluation_status": "VARCHAR(32)",
-                    "metrics_status": "VARCHAR(32)",
-                    "reproducibility_metadata": "JSON",
-                    "model_id": "INTEGER REFERENCES model_artifacts(model_id)",
-                }.items():
-                    if name not in snapshot_columns:
-                        connection.execute(text(f"ALTER TABLE snapshot_solutions ADD COLUMN {name} {sql_type}"))
-
                 # Historical members remain valid: reconstruct their parent
                 # snapshots, but leave unavailable evaluation counters NULL.
                 old_snapshots = connection.execute(text(
@@ -355,6 +281,46 @@ class JobStore:
                         "experiment_id": experiment_id,
                         "snapshot_index": snapshot_index,
                     })
+
+    def _ensure_member_schema_columns(
+        self, connection: Connection, table: str, columns: Dict[str, Any]
+    ) -> None:
+        # Preserve historical DDL order and the columns specific to each table.
+        leading_columns = {"runtime_ms": "INTEGER"} if table == "solutions" else {}
+        for name, sql_type in {
+            **leading_columns,
+            "metrics": "JSON NOT NULL DEFAULT '{}'",
+            "initial_marking": "JSON NOT NULL DEFAULT '[]'",
+            "final_markings": "JSON NOT NULL DEFAULT '[]'",
+            "model_schema_version": "INTEGER",
+            "final_marking": "JSON",
+            "visible_transition_count": "INTEGER",
+        }.items():
+            if name not in columns:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
+
+        if "is_feasible" not in columns:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN is_feasible BOOLEAN"))
+        elif self.engine.dialect.name == "postgresql" and not columns["is_feasible"]["nullable"]:
+            connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN is_feasible DROP NOT NULL"))
+
+        snapshot_columns = {
+            "snapshot_id": "INTEGER REFERENCES population_snapshots(snapshot_id) ON DELETE CASCADE"
+        } if table == "snapshot_solutions" else {}
+        for name, sql_type in {
+            "constraint_violations": "JSON NOT NULL DEFAULT '[]'",
+            **snapshot_columns,
+            "pipeline_full": "JSON",
+            "evaluation_id": "VARCHAR(128)",
+            "fingerprint": "TEXT",
+            "evaluation_error": "TEXT",
+            "evaluation_status": "VARCHAR(32)",
+            "metrics_status": "VARCHAR(32)",
+            "reproducibility_metadata": "JSON",
+            "model_id": "INTEGER REFERENCES model_artifacts(model_id)",
+        }.items():
+            if name not in columns:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
 
     @staticmethod
     def _to_int_or_none(value: Any) -> int | None:
