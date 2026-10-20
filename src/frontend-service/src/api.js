@@ -1,16 +1,6 @@
 export const API_BASE = (import.meta.env.VITE_OPTIMIZATION_API_URL || 'http://localhost:8080').replace(/\/$/, '')
 
-async function request(path, options = {}) {
-  const headers = { ...(options.headers || {}) }
-  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
-    headers['Content-Type'] = 'application/json'
-  }
-
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers,
-    ...options,
-  })
-
+async function readJsonResponse(response) {
   const text = await response.text()
   let body = null
   try {
@@ -28,6 +18,20 @@ async function request(path, options = {}) {
   }
 
   return body
+}
+
+async function request(path, options = {}) {
+  const headers = { ...(options.headers || {}) }
+  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers,
+    ...options,
+  })
+
+  return readJsonResponse(response)
 }
 
 export async function listLogs() {
@@ -79,20 +83,7 @@ export async function selectExperimentModel(experimentId, payload) {
 export async function downloadExperimentData(experimentId) {
   const response = await fetch(`${API_BASE}/experiments/${encodeURIComponent(experimentId)}/download`)
 
-  if (!response.ok) {
-    const text = await response.text()
-    let body = null
-    try {
-      body = text ? JSON.parse(text) : null
-    } catch (_error) {
-      body = { raw: text }
-    }
-    const msg = body?.message || body?.error || `HTTP ${response.status}`
-    const error = new Error(msg)
-    error.status = response.status
-    error.payload = body
-    throw error
-  }
+  if (!response.ok) await readJsonResponse(response)
 
   const disposition = response.headers.get('Content-Disposition') || ''
   const match = disposition.match(/filename="([^"]+)"/)
@@ -124,20 +115,7 @@ export async function renderPetriImage(payload, format = 'svg', representation =
     body: JSON.stringify(payload || {}),
   })
 
-  if (!response.ok) {
-    const text = await response.text()
-    let body = null
-    try {
-      body = text ? JSON.parse(text) : null
-    } catch (_error) {
-      body = { raw: text }
-    }
-    const msg = body?.message || body?.error || `HTTP ${response.status}`
-    const error = new Error(msg)
-    error.status = response.status
-    error.payload = body
-    throw error
-  }
+  if (!response.ok) await readJsonResponse(response)
 
   return response.blob()
 }
