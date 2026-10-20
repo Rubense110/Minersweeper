@@ -377,6 +377,36 @@ class JobStore:
             return {str(key): JobStore._sanitize_json(item) for key, item in value.items()}
         return value
 
+    def _member_values(self, item: Dict[str, Any], model_id: int | None) -> Dict[str, Any]:
+        return {
+            "variables": self._sanitize_json(item.get("variables", [])),
+            "objectives": self._sanitize_json(item.get("objectives", [])),
+            "metrics": self._sanitize_json(item.get("metrics", {})),
+            "pipeline": self._sanitize_json(item.get("pipeline", {})),
+            "runtime_ms": self._to_int_or_none(item.get("runtime_ms")),
+            "is_pareto": bool(item.get("is_pareto")) and is_eligible_payload(item),
+            "places": [] if model_id is not None else self._sanitize_json(item.get("places", [])),
+            "transitions": [] if model_id is not None else self._sanitize_json(item.get("transitions", [])),
+            "arcs": [] if model_id is not None else self._sanitize_json(item.get("arcs", [])),
+            "visible_transition_count": self._to_int_or_none(item.get("visible_transition_count")),
+            "is_feasible": item.get("is_feasible") if isinstance(item.get("is_feasible"), bool) else None,
+            "constraint_violations": self._sanitize_json(item.get("constraint_violations", [])),
+            "model_schema_version": self._to_int_or_none(item.get("model_schema_version")),
+            "initial_marking": [] if model_id is not None else self._sanitize_json(item.get("initial_marking", [])),
+            "final_marking": None if model_id is not None else self._sanitize_json(item.get("final_marking")),
+            "final_markings": [] if model_id is not None else self._sanitize_json(item.get("final_markings", [])),
+            "pipeline_full": self._sanitize_json(item.get("pipeline_full")),
+            "evaluation_id": item.get("evaluation_id"),
+            "fingerprint": item.get("fingerprint"),
+            "evaluation_error": item.get("evaluation_error"),
+            "evaluation_status": item.get("evaluation_status"),
+            "metrics_status": item.get("metrics_status"),
+            "reproducibility_metadata": self._sanitize_json({
+                key: item.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata", "import_provenance")
+            }),
+            "model_id": model_id,
+        }
+
     def save_completed_experiment(
         self,
         experiment_data: Dict[str, Any],
@@ -466,32 +496,7 @@ class JobStore:
                     session.add(
                         Solution(
                             experiment_id=experiment_id,
-                            variables=self._sanitize_json(item.get("variables", [])),
-                            objectives=self._sanitize_json(item.get("objectives", [])),
-                            metrics=self._sanitize_json(item.get("metrics", {})),
-                            pipeline=self._sanitize_json(item.get("pipeline", {})),
-                            runtime_ms=self._to_int_or_none(item.get("runtime_ms")),
-                            is_pareto=bool(item.get("is_pareto")) and is_eligible_payload(item),
-                            places=[] if model_id is not None else self._sanitize_json(item.get("places", [])),
-                            transitions=[] if model_id is not None else self._sanitize_json(item.get("transitions", [])),
-                            arcs=[] if model_id is not None else self._sanitize_json(item.get("arcs", [])),
-                            visible_transition_count=self._to_int_or_none(item.get("visible_transition_count")),
-                            is_feasible=item.get("is_feasible") if isinstance(item.get("is_feasible"), bool) else None,
-                            constraint_violations=self._sanitize_json(item.get("constraint_violations", [])),
-                            model_schema_version=self._to_int_or_none(item.get("model_schema_version")),
-                            initial_marking=[] if model_id is not None else self._sanitize_json(item.get("initial_marking", [])),
-                            final_marking=None if model_id is not None else self._sanitize_json(item.get("final_marking")),
-                            final_markings=[] if model_id is not None else self._sanitize_json(item.get("final_markings", [])),
-                            pipeline_full=self._sanitize_json(item.get("pipeline_full")),
-                            evaluation_id=item.get("evaluation_id"),
-                            fingerprint=item.get("fingerprint"),
-                            evaluation_error=item.get("evaluation_error"),
-                            evaluation_status=item.get("evaluation_status"),
-                            metrics_status=item.get("metrics_status"),
-                            reproducibility_metadata=self._sanitize_json({
-                                key: item.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata", "import_provenance")
-                            }),
-                            model_id=model_id,
+                            **self._member_values(item, model_id),
                         )
                     )
 
@@ -508,32 +513,7 @@ class JobStore:
                             snapshot_index=int(item.get("snapshot_index") or 0),
                             evaluations_done=int(item.get("evaluations_done") or 0),
                             member_index=int(item.get("member_index") or 0),
-                            variables=self._sanitize_json(item.get("variables", [])),
-                            objectives=self._sanitize_json(item.get("objectives", [])),
-                            metrics=self._sanitize_json(item.get("metrics", {})),
-                            pipeline=self._sanitize_json(item.get("pipeline", {})),
-                            runtime_ms=self._to_int_or_none(item.get("runtime_ms")),
-                            is_pareto=bool(item.get("is_pareto")) and is_eligible_payload(item),
-                            places=[] if model_id is not None else self._sanitize_json(item.get("places", [])),
-                            transitions=[] if model_id is not None else self._sanitize_json(item.get("transitions", [])),
-                            arcs=[] if model_id is not None else self._sanitize_json(item.get("arcs", [])),
-                            visible_transition_count=self._to_int_or_none(item.get("visible_transition_count")),
-                            is_feasible=item.get("is_feasible") if isinstance(item.get("is_feasible"), bool) else None,
-                            constraint_violations=self._sanitize_json(item.get("constraint_violations", [])),
-                            model_schema_version=self._to_int_or_none(item.get("model_schema_version")),
-                            initial_marking=[] if model_id is not None else self._sanitize_json(item.get("initial_marking", [])),
-                            final_marking=None if model_id is not None else self._sanitize_json(item.get("final_marking")),
-                            final_markings=[] if model_id is not None else self._sanitize_json(item.get("final_markings", [])),
-                            pipeline_full=self._sanitize_json(item.get("pipeline_full")),
-                            evaluation_id=item.get("evaluation_id"),
-                            fingerprint=item.get("fingerprint"),
-                            evaluation_error=item.get("evaluation_error"),
-                            evaluation_status=item.get("evaluation_status"),
-                            metrics_status=item.get("metrics_status"),
-                            reproducibility_metadata=self._sanitize_json({
-                                key: item.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata", "import_provenance")
-                            }),
-                            model_id=model_id,
+                            **self._member_values(item, model_id),
                         )
                     )
 
