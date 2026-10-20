@@ -15,7 +15,7 @@ from pareto import feasible_non_dominated
 
 from .common import LOGGER, _utc_now_iso
 from .evaluation_trace import append_evaluation_trace
-from .manager_state import publish_event, public_progress, update_progress
+from .manager_state import publish_event, public_progress, result_summary, update_progress
 from .provenance import configured_revision, file_sha256, optimizer_source_sha256
 from .serialization import _count_failed_solutions, _non_dominated_evaluation_ids, _pipeline_for_log, _serialize_solution
 
@@ -116,11 +116,7 @@ def run_job(manager: Any, job_id: str) -> None:
             "result_ready",
             {
                 "job_id": job_id,
-                "result_summary": {
-                    "execution_name": result.get("execution_name"),
-                    "counts": result.get("counts", {}),
-                    "pareto_evaluation_ids": result.get("pareto_evaluation_ids", []),
-                },
+                "result_summary": result_summary(result),
             },
         )
     except JobCancelled:

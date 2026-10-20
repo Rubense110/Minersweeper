@@ -22,11 +22,7 @@ def subscribe_events(manager: Any, job_id: str) -> Tuple[queue.Queue, List[Dict[
                     "event": "result_ready",
                     "data": {
                         "job_id": job_id,
-                        "result_summary": {
-                            "execution_name": result.get("execution_name"),
-                            "counts": result.get("counts", {}),
-                            "pareto_evaluation_ids": result.get("pareto_evaluation_ids", []),
-                        },
+                        "result_summary": result_summary(result),
                     },
                 }
             )
@@ -81,6 +77,14 @@ def publish_event(manager: Any, job_id: str, event_name: str, data: Dict[str, An
                 pass
 
 
+def result_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "execution_name": result.get("execution_name"),
+        "counts": result.get("counts", {}),
+        "pareto_evaluation_ids": result.get("pareto_evaluation_ids", []),
+    }
+
+
 def public_job(job: Dict[str, Any]) -> Dict[str, Any]:
     output = {
         "job_id": job["job_id"],
@@ -94,11 +98,7 @@ def public_job(job: Dict[str, Any]) -> Dict[str, Any]:
     }
     if job["status"] == "completed":
         result = job.get("result") or {}
-        output["result_summary"] = {
-            "execution_name": result.get("execution_name"),
-            "counts": result.get("counts", {}),
-            "pareto_evaluation_ids": result.get("pareto_evaluation_ids", []),
-        }
+        output["result_summary"] = result_summary(result)
     return output
 
 
