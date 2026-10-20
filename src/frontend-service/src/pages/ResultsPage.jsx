@@ -16,6 +16,12 @@ import PetriModelViewer from '../components/PetriModelViewer'
 import usePetriImage from '../hooks/usePetriImage'
 import { modelIdentity } from '../modelIdentity'
 
+const TERMINAL_LOAD_ERRORS = new Map([
+  ['completed', 'Could not load final results'],
+  ['failed', 'Optimization failed'],
+  ['cancelled', 'Optimization cancelled'],
+])
+
 function toJsonSafe(raw) {
   try {
     return JSON.parse(raw)
@@ -358,23 +364,14 @@ export default function ResultsPage() {
         setJob(current)
         setProgress(current.progress || null)
 
-        if (current.status === 'completed') {
+        if (TERMINAL_LOAD_ERRORS.has(current.status)) {
           setCancelPending(false)
           clearAutoRefreshMark()
-          await loadDbDataWithRetry(jobId)
-          return
-        }
-
-        if (current.status === 'failed') {
-          setCancelPending(false)
-          clearAutoRefreshMark()
-          setError(current?.error?.message || 'Optimization failed')
-          return
-        }
-
-        if (current.status === 'cancelled') {
-          setCancelPending(false)
-          clearAutoRefreshMark()
+          if (current.status === 'completed') {
+            await loadDbDataWithRetry(jobId)
+          } else if (current.status === 'failed') {
+            setError(current?.error?.message || 'Optimization failed')
+          }
           return
         }
 
@@ -386,53 +383,32 @@ export default function ResultsPage() {
           if (!payload) return
           setJob((previous) => ({ ...(previous || {}), status: payload.status }))
 
-          if (payload.status === 'completed') {
-            setCancelPending(false)
-            if (!wasAutoRefreshed()) {
-              markAutoRefreshed()
-              window.location.reload()
-              return
-            }
-            stream?.close()
-            try {
-              const latest = await getOptimization(jobId)
-              if (!active) return
-              setJob(latest)
-              setProgress(latest.progress || null)
-              clearAutoRefreshMark()
+          const status = payload.status
+          if (!TERMINAL_LOAD_ERRORS.has(status)) return
+          if (status !== 'cancelled') setCancelPending(false)
+          if (status === 'completed' && !wasAutoRefreshed()) {
+            markAutoRefreshed()
+            window.location.reload()
+            return
+          }
+
+          stream?.close()
+          try {
+            const latest = await getOptimization(jobId)
+            if (!active) return
+            setJob(latest)
+            setProgress(latest.progress || null)
+            clearAutoRefreshMark()
+            if (status === 'completed') {
               await loadDbDataWithRetry(jobId)
-            } catch (loadError) {
-              if (!active) return
-              setError(loadError.message || 'Could not load final results')
-            }
-          } else if (payload.status === 'failed') {
-            setCancelPending(false)
-            stream?.close()
-            try {
-              const latest = await getOptimization(jobId)
-              if (!active) return
-              setJob(latest)
-              setProgress(latest.progress || null)
-              clearAutoRefreshMark()
+            } else if (status === 'failed') {
               setError(latest?.error?.message || 'Optimization failed')
-            } catch (loadError) {
-              if (!active) return
-              setError(loadError.message || 'Optimization failed')
             }
-          } else if (payload.status === 'cancelled') {
-            stream?.close()
-            try {
-              const latest = await getOptimization(jobId)
-              if (!active) return
-              setJob(latest)
-              setProgress(latest.progress || null)
-              clearAutoRefreshMark()
-            } catch (loadError) {
-              if (!active) return
-              setError(loadError.message || 'Optimization cancelled')
-            } finally {
-              if (active) setCancelPending(false)
-            }
+          } catch (loadError) {
+            if (!active) return
+            setError(loadError.message || TERMINAL_LOAD_ERRORS.get(status))
+          } finally {
+            if (status === 'cancelled' && active) setCancelPending(false)
           }
         })
 
