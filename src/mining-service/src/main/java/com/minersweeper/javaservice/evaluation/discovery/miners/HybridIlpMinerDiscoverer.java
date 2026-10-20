@@ -19,6 +19,8 @@ import org.processmining.hybridilpminer.parameters.LPVariableType;
 import org.processmining.hybridilpminer.parameters.XLogHybridILPMinerParametersImpl;
 import org.processmining.hybridilpminer.plugins.HybridILPMinerPlugin;
 
+import static com.minersweeper.javaservice.evaluation.utils.ParameterReader.enumValue;
+
 public final class HybridIlpMinerDiscoverer implements MinerDiscoverer {
     private final DiscoveryArtifactFactory artifactFactory;
 
@@ -35,14 +37,21 @@ public final class HybridIlpMinerDiscoverer implements MinerDiscoverer {
     public DiscoveryArtifact discover(PluginContext context, XLog log, PipelineRequest request) throws Exception {
         XLogHybridILPMinerParametersImpl params = new XLogHybridILPMinerParametersImpl(context, log, new XEventNameClassifier());
 
-        params.setObjectiveType(lpObjectiveByName(mapHybridObjective(TextUtils.safeObj(request.pipeline.miner.parameters.get("lp_objective"))), LPObjectiveType.MINIMIZE_ARCS));
-        params.setVariableType(lpVariableByName(mapHybridVariable(TextUtils.safeObj(request.pipeline.miner.parameters.get("lp_variable_type"))), LPVariableType.DUAL));
+        params.setObjectiveType(enumValue(
+            LPObjectiveType.class, mapHybridObjective(TextUtils.safeObj(request.pipeline.miner.parameters.get("lp_objective"))), LPObjectiveType.MINIMIZE_ARCS
+        ));
+        params.setVariableType(enumValue(
+            LPVariableType.class, mapHybridVariable(TextUtils.safeObj(request.pipeline.miner.parameters.get("lp_variable_type"))), LPVariableType.DUAL
+        ));
 
-        LPFilterType filterType = lpFilterTypeByName(mapHybridFilterType(TextUtils.safeObj(request.pipeline.miner.parameters.get("lp_filter"))), LPFilterType.NONE);
+        LPFilterType filterType = enumValue(
+            LPFilterType.class, mapHybridFilterType(TextUtils.safeObj(request.pipeline.miner.parameters.get("lp_filter"))), LPFilterType.NONE
+        );
         LPFilter filter = new LPFilter(filterType, hybridFilterThreshold(request.pipeline.miner.parameters));
         params.setFilter(filter);
 
-        DiscoveryStrategyType discoveryType = discoveryStrategyByName(
+        DiscoveryStrategyType discoveryType = enumValue(
+            DiscoveryStrategyType.class,
             mapHybridDiscoveryStrategy(TextUtils.safeObj(request.pipeline.miner.parameters.get("discovery_strategy"))),
             DiscoveryStrategyType.CAUSAL
         );
@@ -50,38 +59,6 @@ public final class HybridIlpMinerDiscoverer implements MinerDiscoverer {
 
         Object[] result = HybridILPMinerPlugin.applyParams(context, log, params);
         return artifactFactory.fromResultArray(context, result);
-    }
-
-    private LPObjectiveType lpObjectiveByName(String value, LPObjectiveType fallback) {
-        try {
-            return LPObjectiveType.valueOf(value);
-        } catch (Exception ignored) {
-            return fallback;
-        }
-    }
-
-    private LPVariableType lpVariableByName(String value, LPVariableType fallback) {
-        try {
-            return LPVariableType.valueOf(value);
-        } catch (Exception ignored) {
-            return fallback;
-        }
-    }
-
-    private LPFilterType lpFilterTypeByName(String value, LPFilterType fallback) {
-        try {
-            return LPFilterType.valueOf(value);
-        } catch (Exception ignored) {
-            return fallback;
-        }
-    }
-
-    private DiscoveryStrategyType discoveryStrategyByName(String value, DiscoveryStrategyType fallback) {
-        try {
-            return DiscoveryStrategyType.valueOf(value);
-        } catch (Exception ignored) {
-            return fallback;
-        }
     }
 
     private static String mapHybridObjective(String value) {

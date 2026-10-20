@@ -3,6 +3,15 @@ package com.minersweeper.javaservice.evaluation.utils;
 import java.util.Map;
 
 public class ParameterReader {
+
+    // Parse exact enum names; label normalization belongs to the caller.
+    public static <E extends Enum<E>> E enumValue(Class<E> enumType, String value, E fallback) {
+        try {
+            return Enum.valueOf(enumType, value);
+        } catch (Exception ignored) {
+            return fallback;
+        }
+    }
     
     public static float floatParam(Map<String, Object> params, String key, float defaultValue) {
         return (float) doubleParam(params, key, defaultValue);

@@ -21,6 +21,8 @@ import org.processmining.plugins.ilpminer.templates.PetriNetVariableFitnessILPMo
 import org.processmining.plugins.ilpminer.templates.javailp.PetriNetILPModel;
 import org.processmining.plugins.ilpminer.templates.javailp.PetriNetVariableFitnessILPModel;
 
+import static com.minersweeper.javaservice.evaluation.utils.ParameterReader.enumValue;
+
 public final class IlpMinerDiscoverer implements MinerDiscoverer {
     private final DiscoveryArtifactFactory artifactFactory;
 
@@ -38,7 +40,9 @@ public final class IlpMinerDiscoverer implements MinerDiscoverer {
         ILPMiner ilpMiner = new ILPMiner();
         ILPMinerSettings settings = new ILPMinerSettings();
 
-        SolverType solverType = solverTypeByName(TextUtils.safeObj(request.pipeline.miner.parameters.get("solver_type")), SolverType.JAVAILP_LPSOLVE);
+        SolverType solverType = enumValue(
+            SolverType.class, TextUtils.safeObj(request.pipeline.miner.parameters.get("solver_type")), SolverType.JAVAILP_LPSOLVE
+        );
         settings.setSolverSetting(SolverSetting.TYPE, solverType);
         settings.setSolverSetting(
             SolverSetting.LICENSE_DIR,
@@ -59,7 +63,9 @@ public final class IlpMinerDiscoverer implements MinerDiscoverer {
             settings.setVariant(PetriNetILPModel.class);
         }
 
-        SearchType searchType = searchTypeByName(TextUtils.safeObj(request.pipeline.miner.parameters.get("search_type")), SearchType.PER_CD);
+        SearchType searchType = enumValue(
+            SearchType.class, TextUtils.safeObj(request.pipeline.miner.parameters.get("search_type")), SearchType.PER_CD
+        );
         modelSettings.setSearchType(searchType);
         modelSettings.setSeparateInitialPlaces(ParameterReader.boolParam(request.pipeline.miner.parameters, "separate_initial_places", true));
         settings.setModelSettings(modelSettings);
@@ -81,21 +87,5 @@ public final class IlpMinerDiscoverer implements MinerDiscoverer {
             );
         }
         return artifactFactory.fromResultArray(context, result);
-    }
-
-    private SolverType solverTypeByName(String value, SolverType fallback) {
-        try {
-            return SolverType.valueOf(value);
-        } catch (Exception ignored) {
-            return fallback;
-        }
-    }
-
-    private SearchType searchTypeByName(String value, SearchType fallback) {
-        try {
-            return SearchType.valueOf(value);
-        } catch (Exception ignored) {
-            return fallback;
-        }
     }
 }
