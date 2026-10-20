@@ -351,6 +351,25 @@ def _json_content(schema_name: str, *, example: Dict[str, Any] | None = None) ->
     return {"application/json": payload}
 
 
+def _path_parameter(name: str, value_format: str | None = None) -> Dict[str, Any]:
+    schema = {"type": "string"}
+    if value_format is not None:
+        schema["format"] = value_format
+    return {"name": name, "in": "path", "required": True, "schema": schema}
+
+
+def _query_parameter(name: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+    return {"name": name, "in": "query", "required": False, "schema": schema}
+
+
+def _json_request(schema_name: str, required: bool = True) -> Dict[str, Any]:
+    return {"required": required, "content": _json_content(schema_name)}
+
+
+def _json_response(schema_name: str, description: str) -> Dict[str, Any]:
+    return {"description": description, "content": _json_content(schema_name)}
+
+
 def _error_responses(*status_codes: str) -> Dict[str, Any]:
     messages = {
         "400": "Invalid request",
@@ -376,10 +395,7 @@ def _paths() -> Dict[str, Any]:
                 "summary": "Service health check",
                 "operationId": "health",
                 "responses": {
-                    "200": {
-                        "description": "Service is healthy",
-                        "content": _json_content("HealthResponse"),
-                    }
+                    "200": _json_response("HealthResponse", "Service is healthy")
                 },
             }
         },
@@ -389,10 +405,7 @@ def _paths() -> Dict[str, Any]:
                 "summary": "List available XES logs",
                 "operationId": "listLogs",
                 "responses": {
-                    "200": {
-                        "description": "Available logs under LOGS_ROOT",
-                        "content": _json_content("LogsResponse"),
-                    }
+                    "200": _json_response("LogsResponse", "Available logs under LOGS_ROOT")
                 },
             }
         },
@@ -402,29 +415,16 @@ def _paths() -> Dict[str, Any]:
                 "summary": "List optimization jobs",
                 "operationId": "listOptimizations",
                 "responses": {
-                    "200": {
-                        "description": "Jobs currently known by the service",
-                        "content": _json_content("JobsResponse"),
-                    }
+                    "200": _json_response("JobsResponse", "Jobs currently known by the service")
                 },
             },
             "post": {
                 "tags": ["jobs"],
                 "summary": "Create an optimization job",
                 "operationId": "createOptimization",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": _schema_ref("OptimizationRequest"),
-                        }
-                    },
-                },
+                "requestBody": _json_request("OptimizationRequest"),
                 "responses": {
-                    "202": {
-                        "description": "Job accepted and queued",
-                        "content": _json_content("Job"),
-                    },
+                    "202": _json_response("Job", "Job accepted and queued"),
                     **_error_responses("400"),
                 },
             },
@@ -434,19 +434,9 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["jobs"],
                 "summary": "Get one optimization job",
                 "operationId": "getOptimization",
-                "parameters": [
-                    {
-                        "name": "job_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string", "format": "uuid"},
-                    }
-                ],
+                "parameters": [_path_parameter("job_id", value_format="uuid")],
                 "responses": {
-                    "200": {
-                        "description": "Job state",
-                        "content": _json_content("Job"),
-                    },
+                    "200": _json_response("Job", "Job state"),
                     **_error_responses("404"),
                 },
             }
@@ -456,19 +446,9 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["jobs"],
                 "summary": "Request cancellation of an optimization job",
                 "operationId": "cancelOptimization",
-                "parameters": [
-                    {
-                        "name": "job_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string", "format": "uuid"},
-                    }
-                ],
+                "parameters": [_path_parameter("job_id", value_format="uuid")],
                 "responses": {
-                    "202": {
-                        "description": "Cancellation accepted",
-                        "content": _json_content("Job"),
-                    },
+                    "202": _json_response("Job", "Cancellation accepted"),
                     **_error_responses("404", "409"),
                 },
             }
@@ -478,19 +458,9 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["jobs"],
                 "summary": "Get job progress",
                 "operationId": "getOptimizationProgress",
-                "parameters": [
-                    {
-                        "name": "job_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string", "format": "uuid"},
-                    }
-                ],
+                "parameters": [_path_parameter("job_id", value_format="uuid")],
                 "responses": {
-                    "200": {
-                        "description": "Progress snapshot",
-                        "content": _json_content("JobProgress"),
-                    },
+                    "200": _json_response("JobProgress", "Progress snapshot"),
                     **_error_responses("404"),
                 },
             }
@@ -500,14 +470,7 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["jobs"],
                 "summary": "Stream job events as server-sent events",
                 "operationId": "streamOptimizationEvents",
-                "parameters": [
-                    {
-                        "name": "job_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string", "format": "uuid"},
-                    }
-                ],
+                "parameters": [_path_parameter("job_id", value_format="uuid")],
                 "responses": {
                     "200": {
                         "description": "SSE stream with status_changed, progress and result_ready events",
@@ -530,24 +493,11 @@ def _paths() -> Dict[str, Any]:
                 "summary": "Get job solutions",
                 "operationId": "getOptimizationSolutions",
                 "parameters": [
-                    {
-                        "name": "job_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string", "format": "uuid"},
-                    },
-                    {
-                        "name": "scope",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "string", "enum": ["pareto", "all"], "default": "pareto"},
-                    },
+                    _path_parameter("job_id", value_format="uuid"),
+                    _query_parameter("scope", {"type": "string", "enum": ["pareto", "all"], "default": "pareto"}),
                 ],
                 "responses": {
-                    "200": {
-                        "description": "Solutions for a completed job",
-                        "content": _json_content("SolutionsResponse"),
-                    },
+                    "200": _json_response("SolutionsResponse", "Solutions for a completed job"),
                     **_error_responses("400", "404", "409"),
                 },
             }
@@ -558,10 +508,7 @@ def _paths() -> Dict[str, Any]:
                 "summary": "List persisted experiments",
                 "operationId": "listExperiments",
                 "responses": {
-                    "200": {
-                        "description": "Persisted experiments",
-                        "content": _json_content("ExperimentsResponse"),
-                    }
+                    "200": _json_response("ExperimentsResponse", "Persisted experiments")
                 },
             }
         },
@@ -570,19 +517,9 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["experiments"],
                 "summary": "Get one experiment",
                 "operationId": "getExperiment",
-                "parameters": [
-                    {
-                        "name": "experiment_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string"},
-                    }
-                ],
+                "parameters": [_path_parameter("experiment_id")],
                 "responses": {
-                    "200": {
-                        "description": "Experiment metadata",
-                        "content": _json_content("Experiment"),
-                    },
+                    "200": _json_response("Experiment", "Experiment metadata"),
                     **_error_responses("404"),
                 },
             },
@@ -590,14 +527,7 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["experiments"],
                 "summary": "Delete one persisted experiment",
                 "operationId": "deleteExperiment",
-                "parameters": [
-                    {
-                        "name": "experiment_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string"},
-                    }
-                ],
+                "parameters": [_path_parameter("experiment_id")],
                 "responses": {
                     "200": {
                         "description": "Experiment deleted",
@@ -624,24 +554,11 @@ def _paths() -> Dict[str, Any]:
                 "summary": "Get persisted experiment solutions",
                 "operationId": "getExperimentSolutions",
                 "parameters": [
-                    {
-                        "name": "experiment_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string"},
-                    },
-                    {
-                        "name": "scope",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "string", "enum": ["pareto", "all"], "default": "all"},
-                    },
+                    _path_parameter("experiment_id"),
+                    _query_parameter("scope", {"type": "string", "enum": ["pareto", "all"], "default": "all"}),
                 ],
                 "responses": {
-                    "200": {
-                        "description": "Persisted solutions",
-                        "content": _json_content("SolutionsResponse"),
-                    },
+                    "200": _json_response("SolutionsResponse", "Persisted solutions"),
                     **_error_responses("400", "404"),
                 },
             }
@@ -651,27 +568,10 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["experiments"],
                 "summary": "Select one model from an experiment result set",
                 "operationId": "selectExperimentModel",
-                "parameters": [
-                    {
-                        "name": "experiment_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string"},
-                    }
-                ],
-                "requestBody": {
-                    "required": False,
-                    "content": {
-                        "application/json": {
-                            "schema": _schema_ref("ModelSelectionRequest"),
-                        }
-                    },
-                },
+                "parameters": [_path_parameter("experiment_id")],
+                "requestBody": _json_request("ModelSelectionRequest", required=False),
                 "responses": {
-                    "200": {
-                        "description": "Model selection result",
-                        "content": _json_content("ModelSelectionResponse"),
-                    },
+                    "200": _json_response("ModelSelectionResponse", "Model selection result"),
                     **_error_responses("400", "404", "409"),
                 },
             }
@@ -681,14 +581,7 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["experiments"],
                 "summary": "Download experiment export as ZIP",
                 "operationId": "downloadExperiment",
-                "parameters": [
-                    {
-                        "name": "experiment_id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string"},
-                    }
-                ],
+                "parameters": [_path_parameter("experiment_id")],
                 "responses": {
                     "200": {
                         "description": "ZIP archive with experiment data",
@@ -707,22 +600,8 @@ def _paths() -> Dict[str, Any]:
                 "tags": ["petri"],
                 "summary": "Render a Petri net as SVG or PNG",
                 "operationId": "renderPetri",
-                "parameters": [
-                    {
-                        "name": "format",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "string", "enum": ["svg", "png"], "default": "svg"},
-                    }
-                ],
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": _schema_ref("PetriRenderRequest"),
-                        }
-                    },
-                },
+                "parameters": [_query_parameter("format", {"type": "string", "enum": ["svg", "png"], "default": "svg"})],
+                "requestBody": _json_request("PetriRenderRequest"),
                 "responses": {
                     "200": {
                         "description": "Rendered Petri net image",
