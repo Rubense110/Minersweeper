@@ -137,21 +137,11 @@ public class ArtifactStore {
         metadata.model_schema_version = modelSchemaVersion;
         metadata.visible_transition_count = visibleTransitionCount;
         metadata.is_feasible = isFeasible;
-        metadata.constraint_violations = constraintViolations == null
-            ? new ArrayList<String>()
-            : constraintViolations;
-        metadata.initial_marking = initialMarking == null
-            ? new ArrayList<ArtifactBulkResponse.MarkingEntry>()
-            : initialMarking;
-        metadata.final_marking = finalMarking == null
-            ? new ArrayList<ArtifactBulkResponse.MarkingEntry>()
-            : finalMarking;
-        metadata.final_markings = finalMarkings == null
-            ? new ArrayList<List<ArtifactBulkResponse.MarkingEntry>>()
-            : finalMarkings;
-        metadata.transitions = transitions == null
-            ? new ArrayList<ArtifactBulkResponse.TransitionEntry>()
-            : transitions;
+        metadata.constraint_violations = listOrEmpty(constraintViolations);
+        metadata.initial_marking = listOrEmpty(initialMarking);
+        metadata.final_marking = listOrEmpty(finalMarking);
+        metadata.final_markings = listOrEmpty(finalMarkings);
+        metadata.transitions = listOrEmpty(transitions);
         metadata.pnml_file = pnmlFile;
         Path pnmlTemporary = Files.createTempFile(experimentDir, evaluationId, ".pnml.pending");
         Path metadataTemporary = null;
@@ -206,21 +196,11 @@ public class ArtifactStore {
             entry.model_schema_version = metadata.model_schema_version;
             entry.visible_transition_count = metadata.visible_transition_count;
             entry.is_feasible = metadata.is_feasible;
-            entry.constraint_violations = metadata.constraint_violations == null
-                ? new ArrayList<String>()
-                : metadata.constraint_violations;
-            entry.initial_marking = metadata.initial_marking == null
-                ? new ArrayList<ArtifactBulkResponse.MarkingEntry>()
-                : metadata.initial_marking;
-            entry.final_marking = metadata.final_marking == null
-                ? new ArrayList<ArtifactBulkResponse.MarkingEntry>()
-                : metadata.final_marking;
-            entry.final_markings = metadata.final_markings == null
-                ? new ArrayList<List<ArtifactBulkResponse.MarkingEntry>>()
-                : metadata.final_markings;
-            entry.transitions = metadata.transitions == null
-                ? new ArrayList<ArtifactBulkResponse.TransitionEntry>()
-                : metadata.transitions;
+            entry.constraint_violations = listOrEmpty(metadata.constraint_violations);
+            entry.initial_marking = listOrEmpty(metadata.initial_marking);
+            entry.final_marking = listOrEmpty(metadata.final_marking);
+            entry.final_markings = listOrEmpty(metadata.final_markings);
+            entry.transitions = listOrEmpty(metadata.transitions);
             if (includePnml) {
                 Path pnmlPath = experimentDir.resolve(metadata.pnml_file);
                 if (!Files.exists(pnmlPath)) {
@@ -304,6 +284,11 @@ public class ArtifactStore {
         }
         try { Files.deleteIfExists(metadata); Files.deleteIfExists(source.resolve(pnmlFile)); }
         catch (IOException cleanup) { System.err.println("Committed artifact retained in staging: "+cleanup); }
+    }
+
+    // Preserve supplied lists; missing lists must remain fresh and mutable.
+    private static <T> List<T> listOrEmpty(List<T> value) {
+        return value == null ? new ArrayList<T>() : value;
     }
 
     private Path ensureExperimentDir(String experimentId) throws IOException {
