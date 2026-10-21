@@ -16,6 +16,26 @@ import test_support  # Configure isolation before importing application modules.
 from job_store import Base, JobStore, PopulationSnapshot, SnapshotSolution, Solution
 
 
+def _experiment_data(experiment_id, **overrides):
+    return {
+        "experiment_id": experiment_id, "experiment_name": experiment_id,
+        "start_at": datetime.now(timezone.utc), "end_at": datetime.now(timezone.utc),
+        "max_evals": 1, "pop_size": 1,
+        "miners": ["inductive"], "preprocessing": ["matrix_filter"],
+        "log_path": "/data/logs/log.xes", "metrics": ["fitness"], "workers": 1,
+        **overrides,
+    }
+
+
+def _solution(**overrides):
+    return {
+        "variables": [0.1], "objectives": [-0.9], "metrics": {"fitness": 0.9},
+        "pipeline": {"miner": {"variant": "Inductive Miner (IM)", "parameters": {}}},
+        "is_pareto": True, "places": [], "transitions": [], "arcs": [],
+        **overrides,
+    }
+
+
 class JobStoreRuntimeTest(unittest.TestCase):
     @unittest.skipUnless(
         os.getenv("TEST_POSTGRES_URL"),
@@ -65,32 +85,22 @@ class JobStoreRuntimeTest(unittest.TestCase):
 
             now = datetime.now(timezone.utc)
             store.save_completed_experiment(
-                {
-                    "experiment_id": "legacy-compatible",
-                    "experiment_name": "legacy-compatible",
-                    "start_at": now,
-                    "end_at": now,
-                    "max_evals": 1,
-                    "pop_size": 1,
-                    "seed": 1,
-                    "miners": ["alpha"],
-                    "preprocessing": ["matrix_filter"],
-                    "log_path": "/data/logs/log.xes",
-                    "metrics": ["fitness"],
-                    "workers": 1,
-                },
+                _experiment_data(
+                    "legacy-compatible",
+                    start_at=now,
+                    end_at=now,
+                    seed=1,
+                    miners=["alpha"],
+                ),
                 [
-                    {
-                        "variables": [],
-                        "objectives": [0.0],
-                        "metrics": {},
-                        "pipeline": {},
-                        "is_pareto": False,
-                        "places": [],
-                        "transitions": [],
-                        "arcs": [],
-                        "is_feasible": None,
-                    }
+                    _solution(
+                        variables=[],
+                        objectives=[0.0],
+                        metrics={},
+                        pipeline={},
+                        is_pareto=False,
+                        is_feasible=None,
+                    )
                 ],
             )
 
@@ -127,48 +137,33 @@ class JobStoreRuntimeTest(unittest.TestCase):
             store = JobStore(db_url=f"sqlite:///{db_path}")
             cleanup.callback(store.engine.dispose)
 
-            experiment_data = {
-                "experiment_id": "exp-1",
-                "experiment_name": "exp-1",
-                "start_at": datetime.now(timezone.utc),
-                "end_at": datetime.now(timezone.utc),
-                "max_evals": 10,
-                "pop_size": 5,
-                "seed": 123456789,
-                "miners": ["inductive"],
-                "preprocessing": ["matrix_filter"],
-                "log_path": "/data/logs/log.xes",
-                "metrics": ["fitness"],
-                "workers": 1,
-                "actual_evaluations": 10,
-                "conformance_mode": "replay-token",
-                "log_sha256": "a" * 64,
-                "optimizer_source_sha256": "b" * 64,
-                "prom_revision": "prom-test-revision",
-                "quality_policy_version": "quality-v3",
-                "optimizer_config": {"n_partitions": 2, "reference_direction_count": 10},
-            }
+            experiment_data = _experiment_data(
+                "exp-1",
+                max_evals=10,
+                pop_size=5,
+                seed=123456789,
+                actual_evaluations=10,
+                conformance_mode="replay-token",
+                log_sha256="a" * 64,
+                optimizer_source_sha256="b" * 64,
+                prom_revision="prom-test-revision",
+                quality_policy_version="quality-v3",
+                optimizer_config={"n_partitions": 2, "reference_direction_count": 10},
+            )
             solutions = [
-                {
-                    "variables": [0.1],
-                    "objectives": [-0.9],
-                    "metrics": {"fitness": 0.9, "places": 8.0},
-                    "pipeline": {"miner": {"variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "pipeline_full": {"miner": {"key": "inductive", "variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "evaluation_id": "eval-final",
-                    "fingerprint": "fp-final",
-                    "evaluation_status": "feasible",
-                    "logical_attempt_id": 7,
-                    "constraints": [0.0],
-                    "evaluation_policy_version": "minersweeper-evaluation-v1",
-                    "model_semantic_sha256": "d" * 64,
-                    "discovery_metadata": {"policy_version": "minersweeper-split-v2", "route": "standard"},
-                    "runtime_ms": 245,
-                    "is_pareto": True,
-                    "places": [],
-                    "transitions": [],
-                    "arcs": [],
-                }
+                _solution(
+                    metrics={"fitness": 0.9, "places": 8.0},
+                    pipeline_full={"miner": {"key": "inductive", "variant": "Inductive Miner (IM)", "parameters": {}}},
+                    evaluation_id="eval-final",
+                    fingerprint="fp-final",
+                    evaluation_status="feasible",
+                    logical_attempt_id=7,
+                    constraints=[0.0],
+                    evaluation_policy_version="minersweeper-evaluation-v1",
+                    model_semantic_sha256="d" * 64,
+                    discovery_metadata={"policy_version": "minersweeper-split-v2", "route": "standard"},
+                    runtime_ms=245,
+                )
             ]
 
             store.save_completed_experiment(experiment_data, solutions)
@@ -343,31 +338,13 @@ class JobStoreRuntimeTest(unittest.TestCase):
             store = JobStore(db_url=f"sqlite:///{db_path}")
             cleanup.callback(store.engine.dispose)
 
-            experiment_data = {
-                "experiment_id": "exp-nan",
-                "experiment_name": "exp-nan",
-                "start_at": datetime.now(timezone.utc),
-                "end_at": datetime.now(timezone.utc),
-                "max_evals": 1,
-                "pop_size": 1,
-                "miners": ["inductive"],
-                "preprocessing": ["matrix_filter"],
-                "log_path": "/data/logs/log.xes",
-                "metrics": ["fitness", "precision"],
-                "workers": 1,
-            }
+            experiment_data = _experiment_data("exp-nan", metrics=["fitness", "precision"])
             solutions = [
-                {
-                    "variables": [0.1],
-                    "objectives": [-0.5, float("nan")],
-                    "metrics": {"fitness": 0.5, "precision": float("nan")},
-                    "pipeline": {"miner": {"variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "runtime_ms": 100,
-                    "is_pareto": True,
-                    "places": [],
-                    "transitions": [],
-                    "arcs": [],
-                }
+                _solution(
+                    objectives=[-0.5, float("nan")],
+                    metrics={"fitness": 0.5, "precision": float("nan")},
+                    runtime_ms=100,
+                )
             ]
 
             store.save_completed_experiment(experiment_data, solutions)
@@ -384,90 +361,67 @@ class JobStoreRuntimeTest(unittest.TestCase):
             store = JobStore(db_url=f"sqlite:///{db_path}")
             cleanup.callback(store.engine.dispose)
 
-            experiment_data = {
-                "experiment_id": "exp-snap",
-                "experiment_name": "exp-snap",
-                "start_at": datetime.now(timezone.utc),
-                "end_at": datetime.now(timezone.utc),
-                "max_evals": 10,
-                "pop_size": 5,
-                "miners": ["inductive"],
-                "preprocessing": ["matrix_filter"],
-                "log_path": "/data/logs/log.xes",
-                "metrics": ["fitness"],
-                "workers": 1,
-                "actual_evaluations": 10,
-                "conformance_mode": "replay-token",
-                "log_sha256": "a" * 64,
-                "optimizer_source_sha256": "b" * 64,
-                "prom_revision": "prom-test-revision",
-                "quality_policy_version": "quality-v3",
-                "optimizer_config": {"n_partitions": 2, "reference_direction_count": 10},
-            }
+            experiment_data = _experiment_data(
+                "exp-snap",
+                max_evals=10,
+                pop_size=5,
+                actual_evaluations=10,
+                conformance_mode="replay-token",
+                log_sha256="a" * 64,
+                optimizer_source_sha256="b" * 64,
+                prom_revision="prom-test-revision",
+                quality_policy_version="quality-v3",
+                optimizer_config={"n_partitions": 2, "reference_direction_count": 10},
+            )
             solutions = [
-                {
-                    "variables": [0.1],
-                    "objectives": [-0.9],
-                    "metrics": {"fitness": 0.9},
-                    "pipeline": {"miner": {"variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "pipeline_full": {"miner": {"key": "inductive", "variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "evaluation_id": "eval-final",
-                    "fingerprint": "fp-final",
-                    "evaluation_status": "feasible",
-                    "runtime_ms": 245,
-                    "is_pareto": True,
-                    "places": [],
-                    "transitions": [],
-                    "arcs": [],
-                }
+                _solution(
+                    pipeline_full={"miner": {"key": "inductive", "variant": "Inductive Miner (IM)", "parameters": {}}},
+                    evaluation_id="eval-final",
+                    fingerprint="fp-final",
+                    evaluation_status="feasible",
+                    runtime_ms=245,
+                )
             ]
             snapshot_solutions = [
-                {
-                    "snapshot_index": 1,
-                    "evaluations_done": 5,
-                    "member_index": 1,
-                    "variables": [0.1],
-                    "objectives": [-0.8],
-                    "metrics": {"fitness": 0.8, "places": 9.0},
-                    "pipeline": {"miner": {"variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "pipeline_full": {"miner": {"key": "inductive", "variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "evaluation_id": "eval-snapshot",
-                    "logical_attempt_id": 4,
-                    "constraints": [0.0],
-                    "evaluation_policy_version": "minersweeper-evaluation-v1",
-                    "model_semantic_sha256": "e" * 64,
-                    "discovery_metadata": {"policy_version": "minersweeper-split-v2", "route": "standard"},
-                    "fingerprint": "fp-snapshot",
-                    "evaluation_status": "feasible",
-                    "runtime_ms": 200,
-                    "is_pareto": True,
-                    "places": [{"id": "p1"}],
-                    "transitions": [{"id": "t1", "is_invisible": False}],
-                    "arcs": [{"source": "p1", "target": "t1"}],
-                    "visible_transition_count": 1,
-                    "is_feasible": True,
-                    "constraint_violations": [],
-                    "model_schema_version": 2,
-                    "initial_marking": [{"place_id": "p1", "tokens": 1}],
-                    "final_marking": [{"place_id": "p2", "tokens": 2}],
-                    "final_markings": [[{"place_id": "p2", "tokens": 1}]],
-                },
-                {
-                    "snapshot_index": 1,
-                    "evaluations_done": 5,
-                    "member_index": 2,
-                    "variables": [0.2],
-                    "objectives": [-0.7],
-                    "metrics": {"fitness": 0.7, "places": 14.0},
-                    "pipeline": {"miner": {"variant": "Inductive Miner (IM)", "parameters": {}}},
-                    "runtime_ms": 210,
-                    "is_pareto": False,
-                    "places": [],
-                    "transitions": [],
-                    "arcs": [],
-                    "initial_marking": [],
-                    "final_markings": [],
-                },
+                _solution(
+                    snapshot_index=1,
+                    evaluations_done=5,
+                    member_index=1,
+                    objectives=[-0.8],
+                    metrics={"fitness": 0.8, "places": 9.0},
+                    pipeline_full={"miner": {"key": "inductive", "variant": "Inductive Miner (IM)", "parameters": {}}},
+                    evaluation_id="eval-snapshot",
+                    logical_attempt_id=4,
+                    constraints=[0.0],
+                    evaluation_policy_version="minersweeper-evaluation-v1",
+                    model_semantic_sha256="e" * 64,
+                    discovery_metadata={"policy_version": "minersweeper-split-v2", "route": "standard"},
+                    fingerprint="fp-snapshot",
+                    evaluation_status="feasible",
+                    runtime_ms=200,
+                    places=[{"id": "p1"}],
+                    transitions=[{"id": "t1", "is_invisible": False}],
+                    arcs=[{"source": "p1", "target": "t1"}],
+                    visible_transition_count=1,
+                    is_feasible=True,
+                    constraint_violations=[],
+                    model_schema_version=2,
+                    initial_marking=[{"place_id": "p1", "tokens": 1}],
+                    final_marking=[{"place_id": "p2", "tokens": 2}],
+                    final_markings=[[{"place_id": "p2", "tokens": 1}]],
+                ),
+                _solution(
+                    snapshot_index=1,
+                    evaluations_done=5,
+                    member_index=2,
+                    variables=[0.2],
+                    objectives=[-0.7],
+                    metrics={"fitness": 0.7, "places": 14.0},
+                    runtime_ms=210,
+                    is_pareto=False,
+                    initial_marking=[],
+                    final_markings=[],
+                ),
             ]
 
             snapshot_stats = [{

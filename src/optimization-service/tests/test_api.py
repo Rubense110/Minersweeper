@@ -11,106 +11,6 @@ from api.serialization import _non_dominated_evaluation_ids
 from jmetal.core.solution import FloatSolution
 
 
-class FakeManager:
-    def __init__(self):
-        self.last_submit_payload = None
-        self.listeners = []
-        self.cancelled_job_id = None
-        self.deleted_experiment_id = None
-        self.last_model_selection = None
-
-    def list_jobs(self):
-        return [{"job_id": "j1", "status": "completed"}]
-
-    def submit(self, payload):
-        self.last_submit_payload = payload
-        if payload.get("raise") == "value":
-            raise ValueError("bad payload")
-        return {"job_id": "created", "status": "queued"}
-
-    def get(self, job_id):
-        if job_id == "missing":
-            raise KeyError(job_id)
-        return {"job_id": job_id, "status": "running"}
-
-    def get_progress(self, job_id):
-        if job_id == "missing":
-            raise KeyError(job_id)
-        return {
-            "job_id": job_id,
-            "status": "running",
-            "evaluations_done": 7,
-            "max_evaluations": 50,
-            "percentage": 14.0,
-        }
-
-    def get_solutions(self, job_id, scope):
-        if job_id == "missing":
-            raise KeyError(job_id)
-        if job_id == "pending":
-            raise RuntimeError("job not completed")
-        return {"job_id": job_id, "scope": scope, "count": 1, "solutions": [{"is_pareto": True}]}
-
-    def subscribe_events(self, job_id):
-        if job_id == "missing":
-            raise KeyError(job_id)
-        listener = queue.Queue()
-        self.listeners.append(listener)
-        initial = [
-            {"event": "status_changed", "data": {"job_id": job_id, "status": "completed"}},
-            {"event": "progress", "data": self.get_progress(job_id)},
-        ]
-        return listener, initial
-
-    def unsubscribe_events(self, _job_id, listener):
-        if listener in self.listeners:
-            self.listeners.remove(listener)
-
-    def cancel(self, job_id):
-        if job_id == "missing":
-            raise KeyError(job_id)
-        if job_id == "done":
-            raise RuntimeError("job 'done' cannot be cancelled from state 'completed'")
-        self.cancelled_job_id = job_id
-        return {"job_id": job_id, "status": "cancelling"}
-
-    def select_experiment_model(self, experiment_id, weights, scope):
-        if experiment_id == "missing":
-            raise KeyError(experiment_id)
-        if experiment_id == "empty":
-            raise api.ModelSelectionUnavailable("experiment has no valid solutions for ASF model selection")
-        self.last_model_selection = {
-            "experiment_id": experiment_id,
-            "weights": weights,
-            "scope": scope,
-        }
-        return {
-            "experiment_id": experiment_id,
-            "scope": scope,
-            "selection_method": "asf",
-            "metrics": ["fitness", "precision"],
-            "slider_weights": {"fitness": 80, "precision": 20},
-            "normalized_weights": {"fitness": 0.8, "precision": 0.2},
-            "candidate_count": 2,
-            "selected_solution_id": 7,
-            "selected_solution": {"solution_id": 7, "objectives": [-0.91, -0.55], "is_pareto": True},
-            "scalarized_objective": 0.25,
-            "approx_ideal": [-0.91, -0.55],
-            "approx_nadir": [-0.8, -0.3],
-        }
-
-    def get_experiment_export(self, experiment_id):
-        if experiment_id == "missing":
-            raise KeyError(experiment_id)
-        return (b"zip-data", "experiment_exp-1_run.zip")
-
-    def delete_experiment(self, experiment_id):
-        if experiment_id == "missing":
-            raise KeyError(experiment_id)
-        self.deleted_experiment_id = experiment_id
-        return {"experiment_id": experiment_id, "deleted": True}
-
-
 class PopulationNormalizationTest(unittest.TestCase):
     def test_queued_job_records_effective_and_requested_population(self):
         with mock.patch('api.manager.JobStore'), mock.patch('api.manager.threading.Thread'):
@@ -157,7 +57,8 @@ class OptimizationApiTest(unittest.TestCase):
 
     def setUp(self):
         self.original_manager = api.get_manager()
-        api.set_manager(FakeManager())
+        self.manager = mock.create_autospec(OptimizationJobManager, instance=True)
+        api.set_manager(self.manager)
         self.client = api.app.test_client()
 
     def tearDown(self):
@@ -185,6 +86,7 @@ class OptimizationApiTest(unittest.TestCase):
         self.assertIn("/openapi.json", payload)
 
     def test_list_jobs(self):
+        self.manager.list_jobs.return_value = [{"job_id": "j1", "status": "completed"}]
         response = self.client.get("/optimizations")
         self.assertEqual(200, response.status_code)
         body = response.get_json()
@@ -192,6 +94,7 @@ class OptimizationApiTest(unittest.TestCase):
         self.assertEqual("j1", body["jobs"][0]["job_id"])
 
     def test_create_job_ok(self):
+        self.manager.submit.return_value = {"job_id": "created", "status": "queued"}
         response = self.client.post(
             "/optimizations",
             json={
@@ -205,43 +108,56 @@ class OptimizationApiTest(unittest.TestCase):
         body = response.get_json()
         self.assertEqual("created", body["job_id"])
         self.assertEqual("queued", body["status"])
-        self.assertEqual(["fitness"], api.get_manager().last_submit_payload["metrics"])
-        self.assertEqual(12345, api.get_manager().last_submit_payload["seed"])
+        self.assertEqual(["fitness"], self.manager.submit.call_args.args[0]["metrics"])
+        self.assertEqual(12345, self.manager.submit.call_args.args[0]["seed"])
 
     def test_create_job_validation_error(self):
+        self.manager.submit.side_effect = ValueError("bad payload")
         response = self.client.post("/optimizations", json={"raise": "value"})
         self.assertEqual(400, response.status_code)
         self.assertEqual("invalid_request", response.get_json()["error"])
+        self.manager.submit.assert_called_once_with({"raise": "value"})
 
     def test_get_job_not_found(self):
+        self.manager.get.side_effect = KeyError("missing")
         response = self.client.get("/optimizations/missing")
         self.assertEqual(404, response.status_code)
         self.assertEqual("not_found", response.get_json()["error"])
+        self.manager.get.assert_called_once_with("missing")
 
     def test_cancel_job(self):
+        self.manager.cancel.return_value = {"job_id": "job-1", "status": "cancelling"}
         response = self.client.post("/optimizations/job-1/cancel")
         self.assertEqual(202, response.status_code)
         body = response.get_json()
         self.assertEqual("job-1", body["job_id"])
         self.assertEqual("cancelling", body["status"])
-        self.assertEqual("job-1", api.get_manager().cancelled_job_id)
+        self.assertEqual("job-1", self.manager.cancel.call_args.args[0])
 
     def test_cancel_job_not_found(self):
+        self.manager.cancel.side_effect = KeyError("missing")
         response = self.client.post("/optimizations/missing/cancel")
         self.assertEqual(404, response.status_code)
         self.assertEqual("not_found", response.get_json()["error"])
+        self.manager.cancel.assert_called_once_with("missing")
 
     def test_cancel_job_invalid_state(self):
+        self.manager.cancel.side_effect = RuntimeError("job 'done' cannot be cancelled from state 'completed'")
         response = self.client.post("/optimizations/done/cancel")
         self.assertEqual(409, response.status_code)
         self.assertEqual("invalid_state", response.get_json()["error"])
+        self.manager.cancel.assert_called_once_with("done")
 
     def test_get_solutions(self):
+        self.manager.get_solutions.return_value = {
+            "job_id": "job-1", "scope": "pareto", "count": 1, "solutions": [{"is_pareto": True}],
+        }
         response = self.client.get("/optimizations/job-1/solutions?scope=pareto")
         self.assertEqual(200, response.status_code)
         body = response.get_json()
         self.assertEqual("pareto", body["scope"])
         self.assertEqual(1, body["count"])
+        self.manager.get_solutions.assert_called_once_with("job-1", "pareto")
 
     def test_serialize_solution_includes_evaluation_error(self):
         class Sol:
@@ -316,11 +232,16 @@ class OptimizationApiTest(unittest.TestCase):
         self.assertEqual("invalid_request", response.get_json()["error"])
 
     def test_get_solutions_invalid_state(self):
+        self.manager.get_solutions.side_effect = RuntimeError("job not completed")
         response = self.client.get("/optimizations/pending/solutions")
         self.assertEqual(409, response.status_code)
         self.assertEqual("invalid_state", response.get_json()["error"])
+        self.manager.get_solutions.assert_called_once_with("pending", "pareto")
 
     def test_select_experiment_model(self):
+        self.manager.select_experiment_model.return_value = {
+            "experiment_id": "exp-1", "selected_solution_id": 7,
+        }
         response = self.client.post(
             "/experiments/exp-1/select-model",
             json={"scope": "pareto", "weights": {"fitness": 80, "precision": 20}},
@@ -336,48 +257,62 @@ class OptimizationApiTest(unittest.TestCase):
                 "weights": {"fitness": 80, "precision": 20},
                 "scope": "pareto",
             },
-            api.get_manager().last_model_selection,
+            self.manager.select_experiment_model.call_args.kwargs,
         )
 
 
     def test_download_experiment_data(self):
+        self.manager.get_experiment_export.return_value = (b"zip-data", "experiment_exp-1_run.zip")
         response = self.client.get("/experiments/exp-1/download")
 
         self.assertEqual(200, response.status_code)
         self.assertEqual("application/zip", response.mimetype)
         self.assertEqual(b"zip-data", response.data)
         self.assertIn("attachment; filename=", response.headers["Content-Disposition"])
+        self.manager.get_experiment_export.assert_called_once_with("exp-1")
 
     def test_download_experiment_data_not_found(self):
+        self.manager.get_experiment_export.side_effect = KeyError("missing")
         response = self.client.get("/experiments/missing/download")
 
         self.assertEqual(404, response.status_code)
         self.assertEqual("not_found", response.get_json()["error"])
+        self.manager.get_experiment_export.assert_called_once_with("missing")
 
     def test_delete_experiment(self):
+        self.manager.delete_experiment.return_value = {"experiment_id": "exp-1", "deleted": True}
         response = self.client.delete("/experiments/exp-1")
 
         self.assertEqual(200, response.status_code)
         self.assertEqual({"experiment_id": "exp-1", "deleted": True}, response.get_json())
-        self.assertEqual("exp-1", api.get_manager().deleted_experiment_id)
+        self.assertEqual("exp-1", self.manager.delete_experiment.call_args.args[0])
 
     def test_delete_experiment_not_found(self):
+        self.manager.delete_experiment.side_effect = KeyError("missing")
         response = self.client.delete("/experiments/missing")
 
         self.assertEqual(404, response.status_code)
         self.assertEqual("not_found", response.get_json()["error"])
+        self.manager.delete_experiment.assert_called_once_with("missing")
 
     def test_get_progress(self):
+        self.manager.get_progress.return_value = {
+            "job_id": "job-1", "status": "running", "evaluations_done": 7,
+            "max_evaluations": 50, "percentage": 14.0,
+        }
         response = self.client.get("/optimizations/job-1/progress")
         self.assertEqual(200, response.status_code)
         body = response.get_json()
         self.assertEqual(7, body["evaluations_done"])
         self.assertEqual(50, body["max_evaluations"])
+        self.manager.get_progress.assert_called_once_with("job-1")
 
     def test_get_progress_not_found(self):
+        self.manager.get_progress.side_effect = KeyError("missing")
         response = self.client.get("/optimizations/missing/progress")
         self.assertEqual(404, response.status_code)
         self.assertEqual("not_found", response.get_json()["error"])
+        self.manager.get_progress.assert_called_once_with("missing")
 
     def test_render_petri_image_svg(self):
         with mock.patch("api.petri_routes._render_petri_image_bytes", return_value=(b"<svg/>", "image/svg+xml")) as patched:
@@ -405,12 +340,18 @@ class OptimizationApiTest(unittest.TestCase):
         self.assertEqual("bad graph", body["message"])
 
     def test_stream_events(self):
+        self.manager.subscribe_events.return_value = (queue.Queue(), [
+            {"event": "status_changed", "data": {"job_id": "job-1", "status": "completed"}},
+            {"event": "progress", "data": {"job_id": "job-1", "status": "running",
+                                             "evaluations_done": 7, "max_evaluations": 50, "percentage": 14.0}},
+        ])
         response = self.client.get("/optimizations/job-1/events")
         self.assertEqual(200, response.status_code)
         self.assertEqual("text/event-stream; charset=utf-8", response.content_type)
         payload = response.get_data(as_text=True)
         self.assertIn("event: status_changed", payload)
         self.assertIn("\"status\": \"completed\"", payload)
+        self.manager.subscribe_events.assert_called_once_with("job-1")
 
 
 class LogPathNormalizationTest(unittest.TestCase):

@@ -8,20 +8,19 @@ from process_miner import OptimizedProcessMiner
 
 
 class OptimizedProcessMinerTest(unittest.TestCase):
-    def test_default_excluded_miners_only_ilp(self):
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
+    def _miner(self, **options):
+        return OptimizedProcessMiner(
+            execution_name="exec", log="dummy.xes",
             metrics=["fitness", "precision", "simplicity", "generalisation"],
+            **options,
         )
+
+    def test_default_excluded_miners_only_ilp(self):
+        miner = self._miner()
         self.assertEqual(miner.excluded_miners, ("ilp",))
 
     def test_discover_requires_service_url(self):
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
-            metrics=["fitness", "precision", "simplicity", "generalisation"],
-        )
+        miner = self._miner()
         with self.assertRaises(ValueError):
             miner.discover()
 
@@ -36,26 +35,18 @@ class OptimizedProcessMinerTest(unittest.TestCase):
         mock_problem_cls,
         mock_optimizer_cls,
     ):
-        mock_space = Mock()
-        mock_space_cls.return_value = mock_space
+        mock_space = mock_space_cls.return_value
 
-        mock_client = Mock()
-        mock_client.evaluate_pipeline = Mock()
-        mock_client_cls.return_value = mock_client
+        mock_client = mock_client_cls.return_value
 
-        mock_problem = Mock()
-        mock_problem_cls.return_value = mock_problem
+        mock_problem = mock_problem_cls.return_value
 
-        mock_optimizer = Mock()
+        mock_optimizer = mock_optimizer_cls.return_value
         mock_optimizer.get_result.return_value = ["sol"]
         mock_optimizer.get_non_dominated.return_value = []
         mock_optimizer.get_population_snapshots.return_value = [{"snapshot_index": 1, "evaluations_done": 20, "solutions": []}]
-        mock_optimizer_cls.return_value = mock_optimizer
 
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
-            metrics=["fitness", "precision", "simplicity", "generalisation"],
+        miner = self._miner(
             service_url="http://service",
             excluded_miners=("split", "ilp"),
             excluded_preprocessings=("repair_log_filter",),
@@ -109,11 +100,7 @@ class OptimizedProcessMinerTest(unittest.TestCase):
                 if evaluation_id:
                     self.attributes["evaluation_id"] = evaluation_id
 
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
-            metrics=["fitness", "precision", "simplicity", "generalisation"],
-        )
+        miner = self._miner()
         miner.non_dominated = [
             Sol({"miner": {"key": "inductive"}}, {"fitness": 0.8}, evaluation_id="ev-1"),
             Sol({"miner": {"key": "heuristics"}}, {"fitness": 0.7}, evaluation_id="ev-2"),
@@ -132,11 +119,7 @@ class OptimizedProcessMinerTest(unittest.TestCase):
             def __init__(self, evaluation_id):
                 self.attributes = {"evaluation_id": evaluation_id}
 
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
-            metrics=["fitness", "precision", "simplicity", "generalisation"],
-        )
+        miner = self._miner()
         miner.non_dominated = [Sol("ev-1"), Sol("ev-2")]
         miner.service_client = Mock()
         miner.service_client.fetch_artifacts.return_value = [{"evaluation_id": "ev-1"}]
@@ -150,11 +133,7 @@ class OptimizedProcessMinerTest(unittest.TestCase):
         )
 
     def test_cleanup_experiment_artifacts(self):
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
-            metrics=["fitness", "precision", "simplicity", "generalisation"],
-        )
+        miner = self._miner()
         miner.service_client = Mock()
         miner.service_client.cleanup_experiment.return_value = {"deleted": True}
 
@@ -163,11 +142,7 @@ class OptimizedProcessMinerTest(unittest.TestCase):
         miner.service_client.cleanup_experiment.assert_called_once_with(experiment_id="exec")
 
     def test_request_cancel_propagates_to_optimizer(self):
-        miner = OptimizedProcessMiner(
-            execution_name="exec",
-            log="dummy.xes",
-            metrics=["fitness", "precision", "simplicity", "generalisation"],
-        )
+        miner = self._miner()
         miner.optimizer = Mock()
 
         miner.request_cancel()

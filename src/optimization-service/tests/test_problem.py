@@ -15,6 +15,18 @@ from api.serialization import _serialize_solution
 
 
 class PipelineOptimizationProblemTest(unittest.TestCase):
+    def _problem(self, evaluator, metrics=("fitness",), search_space=None, **options):
+        if search_space is None:
+            search_space = PipelineSearchSpace(excluded_miners=("split",))
+        return PipelineOptimizationProblem(
+            log_path="dummy.xes",
+            metrics_list=list(metrics),
+            required_metrics=list(metrics),
+            search_space=search_space,
+            evaluator=evaluator,
+            **options,
+        )
+
     @staticmethod
     def _v2_payload(evaluation_id, visible_transition_count):
         is_feasible = visible_transition_count > 0
@@ -30,8 +42,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         }
 
     def test_objectives_are_negated_for_maximization(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {
                 "experiment_id": "exp-1",
@@ -46,12 +56,9 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 },
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes",
-            metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"],
-            search_space=space,
-            evaluator=evaluator,
+        problem = self._problem(
+            evaluator,
+            metrics=["fitness", "precision", "simplicity", "generalisation"],
             maximize_metrics=[True, True, True, True],
         )
 
@@ -66,8 +73,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(evaluated.attributes["runtime_ms"], 123)
 
     def test_infeasible_feasibility_is_a_constraint_without_replacing_metrics(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {
                 "metrics": {"fitness": 0.9, "precision": 0.8, "simplicity": 0.7, "generalisation": 0.6},
@@ -76,10 +81,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 "constraint_violations": ["NO_VISIBLE_TRANSITIONS"],
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"], search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
         evaluated = problem.evaluate(problem.create_solution())
 
         self.assertEqual(1, problem.number_of_constraints())
@@ -90,8 +92,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(0, evaluated.attributes["visible_transition_count"])
 
     def test_v3_structurally_broken_model_is_infeasible_despite_good_metrics(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {
                 "model_schema_version": 3,
@@ -101,10 +101,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 "constraint_violations": ["FINAL_NOT_REACHABLE", "DEAD_VISIBLE_TRANSITION"],
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator)
         evaluated = problem.evaluate(problem.create_solution())
         self.assertEqual([-0.99], evaluated.objectives)
         self.assertEqual([-1.0], evaluated.constraints)
@@ -112,8 +109,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(3, evaluated.attributes["model_schema_version"])
 
     def test_visible_tau_is_feasible_when_semantic_flag_says_visible(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {
                 "metrics": {"fitness": 0.1},
@@ -122,15 +117,12 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 "constraint_violations": [],
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"], search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator)
         evaluated = problem.evaluate(problem.create_solution())
         self.assertEqual([0.0], evaluated.constraints)
         self.assertTrue(evaluated.attributes["is_feasible"])
 
     def test_cache_prevents_duplicate_evaluations(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         call_count = {"n": 0}
 
         def evaluator(_log, _pipeline, _metrics):
@@ -142,13 +134,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 "generalisation": 0.4,
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes",
-            metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"],
-            search_space=space,
-            evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
         solution = problem.create_solution()
 
         problem.evaluate(solution)
@@ -164,10 +150,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             calls.append(pipeline)
             return {"fitness": 0.8}
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator, on_evaluation=events.append,
-        )
+        problem = self._problem(evaluator, search_space=space, on_evaluation=events.append)
         first = problem.create_solution()
         first.variables = list(first.lower_bound)
         second = problem.create_solution()
@@ -194,10 +177,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             calls.append(pipeline)
             return {"fitness": 0.8}
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, search_space=space)
         first = problem.create_solution()
         first_variables = list(first.lower_bound)
         first_variables[space.index_by_key["miner::selected"]] = float(space.miner_keys.index("heuristics"))
@@ -229,10 +209,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             repaired["preprocessing"]["parameters"]["keep_threshold_p"] = 50
             return repaired
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, search_space=space)
         first = problem.create_solution()
         first_variables = list(first.lower_bound)
         first_variables[space.index_by_key["preprocessing::selected"]] = float(
@@ -253,7 +230,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(first.attributes["pipeline"], second.attributes["pipeline"])
 
     def test_cache_does_not_reuse_transient_evaluation_error(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         calls = {"n": 0}
 
         def evaluator(_log, _pipeline, _metrics):
@@ -262,10 +238,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 raise RuntimeError("temporary outage")
             return {"fitness": 0.8}
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator)
         solution = problem.create_solution()
         problem.evaluate(solution)
         self.assertIn("evaluation_error", solution.attributes)
@@ -278,7 +251,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(len(problem.evaluation_cache), 1)
 
     def test_concurrent_equal_pipelines_share_one_inflight_evaluation(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         started = threading.Event()
         release = threading.Event()
         calls = {"n": 0}
@@ -290,10 +262,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 raise RuntimeError("test evaluation was not released")
             return {"fitness": 0.8}
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator,
-        )
+        problem = self._problem(evaluator)
         first = problem.create_solution()
         second = problem.create_solution()
         second.variables = list(first.variables)
@@ -321,24 +290,13 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
     def test_maximize_metrics_length_mismatch_raises(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {"fitness": 0.1}
 
         with self.assertRaises(ValueError):
-            PipelineOptimizationProblem(
-                log_path="dummy.xes",
-                metrics_list=["fitness"],
-                required_metrics=["fitness"],
-                    search_space=space,
-                evaluator=evaluator,
-                maximize_metrics=[True, False],
-            )
+            self._problem(evaluator, maximize_metrics=[True, False])
 
     def test_cache_restores_attributes(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {
                 "experiment_id": "exp-1",
@@ -356,13 +314,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 },
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes",
-            metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"],
-            search_space=space,
-            evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
         solution = problem.create_solution()
         problem.evaluate(solution)
 
@@ -377,18 +329,10 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(["NO_VISIBLE_TRANSITIONS"], evaluated_cached.attributes["constraint_violations"])
 
     def test_evaluator_error_is_penalized_without_crash(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             raise RuntimeError("service unavailable")
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes",
-            metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"],
-            search_space=space,
-            evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
 
         solution = problem.create_solution()
         evaluated = problem.evaluate(solution)
@@ -400,7 +344,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertNotIn("NO_VISIBLE_TRANSITIONS", evaluated.attributes.get("constraint_violations", []))
 
     def test_infeasible_parent_metadata_is_cleared_when_child_evaluation_fails(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         calls = {"count": 0}
 
         def evaluator(_log, _pipeline, _metrics):
@@ -409,10 +352,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 return self._v2_payload("infeasible-parent", 0)
             raise RuntimeError("child failed")
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator, use_cache=False,
-        )
+        problem = self._problem(evaluator, use_cache=False)
         parent = problem.evaluate(problem.create_solution())
         child = copy.deepcopy(parent)
         child.variables[0] = child.upper_bound[0] if child.variables[0] != child.upper_bound[0] else child.lower_bound[0]
@@ -428,7 +368,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             self.assertNotIn(key, evaluated.attributes)
 
     def test_feasible_pareto_parent_id_is_not_inherited_by_failed_child(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         calls = {"count": 0}
 
         def evaluator(_log, _pipeline, _metrics):
@@ -437,10 +376,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 return self._v2_payload("pareto-parent", 1)
             raise RuntimeError("child failed")
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator, use_cache=False,
-        )
+        problem = self._problem(evaluator, use_cache=False)
         parent = problem.evaluate(problem.create_solution())
         parent.attributes["is_pareto"] = True
         child = copy.deepcopy(parent)
@@ -456,7 +392,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertFalse(serialized["is_pareto"])
 
     def test_cache_hit_replaces_all_evaluation_metadata_in_deepcopied_child(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         responses = [
             self._v2_payload("cached-target", 1),
             self._v2_payload("infeasible-parent", 0),
@@ -468,10 +403,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         def evaluator(_log, _pipeline, _metrics):
             return responses.pop(0)
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator, on_evaluation=events.append,
-        )
+        problem = self._problem(evaluator, on_evaluation=events.append)
         cached_target = problem.create_solution()
         cached_target.variables = [bound for bound in cached_target.lower_bound]
         problem.evaluate(cached_target)
@@ -495,7 +427,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual("safe-dfg", _serialize_solution(evaluated, set())["discovery_metadata"]["route"])
 
     def test_successful_reevaluation_replaces_previous_evaluation_state(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
         responses = [
             self._v2_payload("first-evaluation", 0),
             self._v2_payload("second-evaluation", 1),
@@ -504,10 +435,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         def evaluator(_log, _pipeline, _metrics):
             return responses.pop(0)
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=space, evaluator=evaluator, use_cache=False,
-        )
+        problem = self._problem(evaluator, use_cache=False)
         solution = problem.evaluate(problem.create_solution())
         solution.attributes["evaluation_error"] = "stale error"
         solution.variables[0] = solution.upper_bound[0] if solution.variables[0] != solution.upper_bound[0] else solution.lower_bound[0]
@@ -521,8 +449,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertNotIn("evaluation_error", reevaluated.attributes)
 
     def test_non_finite_metric_values_are_sanitized(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             return {
                 "metrics": {
@@ -533,12 +459,9 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                 }
             }
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes",
-            metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"],
-            search_space=space,
-            evaluator=evaluator,
+        problem = self._problem(
+            evaluator,
+            metrics=["fitness", "precision", "simplicity", "generalisation"],
             maximize_metrics=[True, True, True, True],
         )
 
@@ -558,10 +481,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
                     payload = self._v2_payload("invalid-metric", 1)
                     payload["model_schema_version"] = schema
                     payload["metrics"]["fitness"] = invalid
-                    problem = PipelineOptimizationProblem(
-                        log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-                        search_space=space, evaluator=lambda *_: payload,
-                    )
+                    problem = self._problem(lambda *_: payload, search_space=space)
                     evaluated = problem.evaluate(problem.create_solution())
                     self.assertEqual([-1.0], evaluated.constraints)
                     self.assertTrue(evaluated.attributes["is_feasible"])
@@ -574,28 +494,17 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         def evaluator(*_):
             raise RuntimeError()
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes", metrics_list=["fitness"], required_metrics=["fitness"],
-            search_space=PipelineSearchSpace(), evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, search_space=PipelineSearchSpace())
         evaluated = problem.evaluate(problem.create_solution())
         self.assertEqual([-1.0], evaluated.constraints)
         self.assertEqual("RuntimeError", evaluated.attributes["evaluation_error"])
         self.assertEqual({}, problem.evaluation_cache)
 
     def test_job_cancelled_is_propagated(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-
         def evaluator(_log, _pipeline, _metrics):
             raise JobCancelled("job cancelled")
 
-        problem = PipelineOptimizationProblem(
-            log_path="dummy.xes",
-            metrics_list=["fitness", "precision", "simplicity", "generalisation"],
-            required_metrics=["fitness", "precision", "simplicity", "generalisation"],
-            search_space=space,
-            evaluator=evaluator,
-        )
+        problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
 
         with self.assertRaises(JobCancelled):
             problem.evaluate(problem.create_solution())
