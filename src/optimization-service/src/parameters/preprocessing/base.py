@@ -3,26 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
-
-@dataclass(frozen=True)
-class ParamSpec:
-    name: str
-    ptype: str  # "float", "int", "bool", "enum", "str"
-    bounds: Optional[Tuple[float, float]] = None
-    choices: Optional[List[str]] = None
-    default: Any = None
-    prom_field: Optional[str] = None
-    optimize: bool = True
-
-
-@dataclass(frozen=True)
-class VariantSpec:
-    key: str
-    label: str
-    prom_ref: Optional[str] = None
-    parameters: Optional[List[str]] = None  # names of active params for this variant
+from ..base import ParamSpec, VariantSpec
 
 
 @dataclass(frozen=True)
