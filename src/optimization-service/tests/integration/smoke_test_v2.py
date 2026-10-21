@@ -152,7 +152,7 @@ def dominates(left: list[float], right: list[float]) -> bool:
 def validate_pareto(solutions: list[dict[str, Any]]) -> set[int]:
     feasible_indexes = [
         index for index, solution in enumerate(solutions)
-        if solution.get("model_schema_version") in (2, 3) and solution.get("is_feasible") is True
+        if solution.get("model_schema_version") == 3 and solution.get("is_feasible") is True
     ]
     for index in feasible_indexes:
         solution = solutions[index]

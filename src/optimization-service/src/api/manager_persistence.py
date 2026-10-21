@@ -109,19 +109,16 @@ def persist_completed_experiment(
         metadata = {key: solution.get(key) for key in SEMANTIC_FIELDS}
         metadata["constraint_violations"] = solution.get("constraint_violations", [])
         model_schema_version = metadata["model_schema_version"]
+        if model_schema_version is not None and (type(model_schema_version) is not int or model_schema_version != 3):
+            raise ValueError(f"unsupported model_schema_version: {model_schema_version}")
         evaluation_id = solution.get("evaluation_id")
         artifact = artifacts_by_evaluation_id.get(str(evaluation_id), {})
         if evaluation_id:
             if artifact:
-                artifact_schema_version = artifact["model_schema_version"]
-                if model_schema_version is not None and artifact_schema_version != model_schema_version:
-                    raise ValueError("solution and artifact model_schema_version do not match")
-                metadata["model_schema_version"] = artifact_schema_version
-                if artifact_schema_version in (2, 3):
-                    # The codec has already validated the versioned semantic fields.
-                    metadata.update({key: artifact[key] for key in SEMANTIC_FIELDS})
+                # The codec has already validated the current semantic fields.
+                metadata.update({key: artifact[key] for key in SEMANTIC_FIELDS})
                 graph = {key: artifact[key] for key in GRAPH_FIELDS}
-            elif model_schema_version in (2, 3):
+            else:
                 raise ValueError("versioned solution is missing its semantic artifact")
         is_feasible = metadata["is_feasible"]
 

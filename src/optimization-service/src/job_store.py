@@ -18,12 +18,9 @@ from sqlalchemy import (
     Text,
     create_engine,
     func,
-    inspect,
     or_,
     select,
-    text,
 )
-from sqlalchemy.engine import Connection
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 from pareto import is_eligible_payload
 
@@ -187,120 +184,6 @@ class JobStore:
         self.engine = create_engine(db_url, future=True, pool_pre_ping=True)
         self._session_factory = sessionmaker(bind=self.engine, expire_on_commit=False, future=True)
         Base.metadata.create_all(self.engine)
-        self._ensure_schema_columns()
-
-    def _ensure_schema_columns(self) -> None:
-        inspector = inspect(self.engine)
-        table_names = set(inspector.get_table_names())
-        with self.engine.begin() as connection:
-            if "experiments" in table_names:
-                experiment_columns = {
-                    column["name"]: column for column in inspector.get_columns("experiments")
-                }
-                if "seed" not in experiment_columns:
-                    connection.execute(text("ALTER TABLE experiments ADD COLUMN seed BIGINT"))
-                for name, sql_type in {
-                    "actual_evaluations": "INTEGER",
-                    "conformance_mode": "VARCHAR(32)",
-                    "log_sha256": "VARCHAR(64)",
-                    "optimizer_source_sha256": "VARCHAR(64)",
-                    "prom_revision": "VARCHAR(128)",
-                    "quality_policy_version": "VARCHAR(128)",
-                    "optimizer_config": "JSON",
-                    "constraints": "JSON",
-                }.items():
-                    if name not in experiment_columns:
-                        connection.execute(text(f"ALTER TABLE experiments ADD COLUMN {name} {sql_type}"))
-                if (
-                    "constraints" in experiment_columns
-                    and self.engine.dialect.name == "postgresql"
-                    and experiment_columns["constraints"].get("default") is None
-                ):
-                    # Preserve historical rules and provide a default for older
-                    # writers that do not yet send experiment constraints.
-                    connection.execute(
-                        text("ALTER TABLE experiments ALTER COLUMN constraints SET DEFAULT '[]'::json")
-                    )
-
-            for table in ("solutions", "snapshot_solutions"):
-                if table in table_names:
-                    columns = {column["name"]: column for column in inspector.get_columns(table)}
-                    self._ensure_member_schema_columns(connection, table, columns)
-
-            if "snapshot_solutions" in table_names:
-                # Historical members remain valid: reconstruct their parent
-                # snapshots, but leave unavailable evaluation counters NULL.
-                old_snapshots = connection.execute(text(
-                    "SELECT DISTINCT experiment_id, snapshot_index, evaluations_done "
-                    "FROM snapshot_solutions WHERE snapshot_id IS NULL"
-                )).all()
-                for experiment_id, snapshot_index, evaluations_done in old_snapshots:
-                    parent_id = connection.execute(text(
-                        "SELECT snapshot_id FROM population_snapshots "
-                        "WHERE experiment_id=:experiment_id AND snapshot_index=:snapshot_index"
-                    ), {"experiment_id": experiment_id, "snapshot_index": snapshot_index}).scalar_one_or_none()
-                    if parent_id is None:
-                        connection.execute(text(
-                            "INSERT INTO population_snapshots "
-                            "(experiment_id, snapshot_index, evaluations_done) "
-                            "VALUES (:experiment_id, :snapshot_index, :evaluations_done)"
-                        ), {
-                            "experiment_id": experiment_id,
-                            "snapshot_index": snapshot_index,
-                            "evaluations_done": evaluations_done,
-                        })
-                        parent_id = connection.execute(text(
-                            "SELECT snapshot_id FROM population_snapshots "
-                            "WHERE experiment_id=:experiment_id AND snapshot_index=:snapshot_index"
-                        ), {"experiment_id": experiment_id, "snapshot_index": snapshot_index}).scalar_one()
-                    connection.execute(text(
-                        "UPDATE snapshot_solutions SET snapshot_id=:snapshot_id "
-                        "WHERE experiment_id=:experiment_id AND snapshot_index=:snapshot_index AND snapshot_id IS NULL"
-                    ), {
-                        "snapshot_id": parent_id,
-                        "experiment_id": experiment_id,
-                        "snapshot_index": snapshot_index,
-                    })
-
-    def _ensure_member_schema_columns(
-        self, connection: Connection, table: str, columns: Dict[str, Any]
-    ) -> None:
-        # Preserve historical DDL order and the columns specific to each table.
-        leading_columns = {"runtime_ms": "INTEGER"} if table == "solutions" else {}
-        for name, sql_type in {
-            **leading_columns,
-            "metrics": "JSON NOT NULL DEFAULT '{}'",
-            "initial_marking": "JSON NOT NULL DEFAULT '[]'",
-            "final_markings": "JSON NOT NULL DEFAULT '[]'",
-            "model_schema_version": "INTEGER",
-            "final_marking": "JSON",
-            "visible_transition_count": "INTEGER",
-        }.items():
-            if name not in columns:
-                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
-
-        if "is_feasible" not in columns:
-            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN is_feasible BOOLEAN"))
-        elif self.engine.dialect.name == "postgresql" and not columns["is_feasible"]["nullable"]:
-            connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN is_feasible DROP NOT NULL"))
-
-        snapshot_columns = {
-            "snapshot_id": "INTEGER REFERENCES population_snapshots(snapshot_id) ON DELETE CASCADE"
-        } if table == "snapshot_solutions" else {}
-        for name, sql_type in {
-            "constraint_violations": "JSON NOT NULL DEFAULT '[]'",
-            **snapshot_columns,
-            "pipeline_full": "JSON",
-            "evaluation_id": "VARCHAR(128)",
-            "fingerprint": "TEXT",
-            "evaluation_error": "TEXT",
-            "evaluation_status": "VARCHAR(32)",
-            "metrics_status": "VARCHAR(32)",
-            "reproducibility_metadata": "JSON",
-            "model_id": "INTEGER REFERENCES model_artifacts(model_id)",
-        }.items():
-            if name not in columns:
-                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
 
     @staticmethod
     def _to_int_or_none(value: Any) -> int | None:

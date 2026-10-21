@@ -181,31 +181,21 @@ class PipelineOptimizationProblem(FloatProblem):
             evaluation_payload = self.evaluator(self.log_path, decoded_pipeline, self.required_metrics)
             self.raise_if_cancel_requested()
             runtime_ms = int((time.perf_counter_ns() - eval_started_ns) / 1_000_000)
-            if "metrics" in evaluation_payload and isinstance(evaluation_payload["metrics"], dict):
-                metric_values = evaluation_payload["metrics"]
-                metrics_status = evaluation_payload.get("metrics_status", "computed")
-                evaluation_id = evaluation_payload.get("evaluation_id")
-                experiment_id = evaluation_payload.get("experiment_id")
-                fingerprint = evaluation_payload.get("fingerprint")
-                model_schema_version = evaluation_payload.get("model_schema_version")
-                payload_runtime_ms = evaluation_payload.get("runtime_ms")
-                if payload_runtime_ms is not None:
-                    try:
-                        runtime_ms = int(payload_runtime_ms)
-                    except (TypeError, ValueError):
-                        pass
-                visible_transition_count = evaluation_payload.get("visible_transition_count")
-                is_feasible = evaluation_payload.get("is_feasible")
-                constraint_violations = evaluation_payload.get("constraint_violations")
-            else:
-                metric_values = evaluation_payload
-                evaluation_id = None
-                experiment_id = None
-                fingerprint = None
-                model_schema_version = None
-                visible_transition_count = None
-                is_feasible = None
-                constraint_violations = None
+            metric_values = evaluation_payload.get("metrics")
+            metrics_status = evaluation_payload.get("metrics_status", "computed")
+            evaluation_id = evaluation_payload.get("evaluation_id")
+            experiment_id = evaluation_payload.get("experiment_id")
+            fingerprint = evaluation_payload.get("fingerprint")
+            model_schema_version = evaluation_payload.get("model_schema_version")
+            payload_runtime_ms = evaluation_payload.get("runtime_ms")
+            if payload_runtime_ms is not None:
+                try:
+                    runtime_ms = int(payload_runtime_ms)
+                except (TypeError, ValueError):
+                    pass
+            visible_transition_count = evaluation_payload.get("visible_transition_count")
+            is_feasible = evaluation_payload.get("is_feasible")
+            constraint_violations = evaluation_payload.get("constraint_violations")
             evaluation_error = None
         except (EvaluationTerminationUnconfirmed, ReproducibilityError, EvaluationInfrastructureError) as error:
             if self.execution_control is not None:
@@ -228,6 +218,8 @@ class PipelineOptimizationProblem(FloatProblem):
             is_feasible = None
             constraint_violations = None
 
+        if evaluation_error is None and (type(model_schema_version) is not int or model_schema_version != 3):
+            raise ValueError(f"unsupported model_schema_version: {model_schema_version}")
         if not isinstance(metric_values, dict):
             raise ValueError("evaluator returned an invalid metrics payload")
         metric_values = dict(metric_values)
@@ -277,29 +269,12 @@ class PipelineOptimizationProblem(FloatProblem):
         solution.attributes["objective_metrics"] = objective_metrics
         solution.attributes["runtime_ms"] = runtime_ms
         if model_schema_version is not None:
-            if not isinstance(model_schema_version, int) or isinstance(model_schema_version, bool):
-                raise ValueError("evaluator returned an invalid model_schema_version")
-            if model_schema_version not in (2, 3):
-                raise ValueError(f"unsupported model_schema_version: {model_schema_version}")
             solution.attributes["model_schema_version"] = model_schema_version
             if not isinstance(is_feasible, bool):
                 raise ValueError("versioned evaluator response is missing feasibility metadata")
 
         if isinstance(is_feasible, bool):
-            if not isinstance(visible_transition_count, int) or isinstance(visible_transition_count, bool):
-                raise ValueError("evaluator returned an invalid visible_transition_count")
-            if not isinstance(constraint_violations, list) or not all(
-                isinstance(item, str) for item in constraint_violations
-            ):
-                raise ValueError("evaluator returned invalid constraint_violations")
-            if model_schema_version == 3:
-                validate_v3_feasibility(visible_transition_count, is_feasible, constraint_violations)
-            else:
-                expected_violations = [] if is_feasible else ["NO_VISIBLE_TRANSITIONS"]
-                if constraint_violations != expected_violations:
-                    raise ValueError("evaluator returned inconsistent feasibility metadata")
-                if is_feasible != (visible_transition_count > 0):
-                    raise ValueError("evaluator returned inconsistent visible_transition_count")
+            validate_v3_feasibility(visible_transition_count, is_feasible, constraint_violations)
             solution.constraints[0] = 0.0 if is_feasible else -1.0
             solution.attributes["is_feasible"] = is_feasible
             solution.attributes["constraint_violations"] = constraint_violations

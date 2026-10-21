@@ -53,7 +53,7 @@ class ProMServiceClient:
             response.raise_for_status()
             limits = response.json()
             if limits.get("mode") != "isolated-jvm-pool-v1":
-                return {}  # Compatibility with an older, healthy ProM service.
+                raise ValueError("Unsupported ProM worker protocol")
             workers = int(limits["workers"])
             transport = float(limits["http_timeout_seconds"])
             if not 1 <= workers <= 32 or not 0 < transport <= 86400:
@@ -139,7 +139,7 @@ class ProMServiceClient:
         self._raise_for_status_with_details(response)
         body = response.json()
 
-        metrics_payload = body.get("metrics", body)
+        metrics_payload = body["metrics"]
         metrics_status = body.get("metrics_status") or "computed"
         if metrics_status == "skipped_infeasible":
             if body.get("is_feasible") is not False or metrics_payload:

@@ -1,12 +1,8 @@
-"""HTTP rendering adapter; data helpers remain available as compatibility imports."""
+"""HTTP adapter for Petri rendering."""
 from typing import Any, Tuple
 
 from petri import (
-    _local_xml_name, _xml_node_label, _xml_bool_descendant,
-    _xml_marking_tokens, _marking_entry, _arc_weight,
-    _is_invisible_transition, _petri_from_pnml, _petri_structure_from_pnml,
-    _validate_v2_marking, _petri_from_v2_artifact, _ensure_pm4py_loaded,
-    _extract_node_id, _normalize_transition_label, _build_petri_net_from_payload,
+    _ensure_pm4py_loaded, _build_petri_net_from_payload,
     _marking_from_payload, _final_marking_payload,
 )
 

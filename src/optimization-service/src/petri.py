@@ -1,4 +1,4 @@
-"""Petri data, PNML compatibility and PM4Py adapters, independent of HTTP."""
+"""Petri data and PM4Py adapters, independent of HTTP."""
 from __future__ import annotations
 
 import os
@@ -32,39 +32,6 @@ def _xml_node_label(element: ET.Element) -> str:
     return ""
 
 
-def _xml_bool_descendant(element: ET.Element, names: set[str]) -> bool | None:
-    for child in element.iter():
-        if _local_xml_name(child.tag) not in names:
-            continue
-        text = (child.text or "").strip().lower()
-        if text in {"true", "1", "yes"}:
-            return True
-        if text in {"false", "0", "no"}:
-            return False
-    return None
-
-
-def _xml_marking_tokens(element: ET.Element) -> int:
-    for child in element.iter():
-        if _local_xml_name(child.tag) != "text":
-            continue
-        text = (child.text or "").strip()
-        if not text:
-            continue
-        try:
-            return max(0, int(text))
-        except ValueError:
-            continue
-    return 0
-
-
-def _marking_entry(place_id: str, tokens: int) -> Dict[str, Any] | None:
-    place_id = str(place_id or "").strip()
-    if not place_id or tokens <= 0:
-        return None
-    return {"place_id": place_id, "tokens": int(tokens)}
-
-
 def _arc_weight(element: ET.Element) -> int:
     for child in element:
         if _local_xml_name(child.tag) == "inscription":
@@ -79,37 +46,17 @@ def _arc_weight(element: ET.Element) -> int:
     return 1
 
 
-def _is_invisible_transition(label: str, transition: ET.Element) -> bool:
-    explicit = _xml_bool_descendant(transition, {"invisible", "isinvisible"})
-    if explicit is not None:
-        return explicit
-    normalized = str(label or "").strip().lower()
-    return normalized in {"", "tau", "silent", "invisible"} or normalized.startswith("tau ")
-
-
-def _read_pnml_structure(root: ET.Element, *, legacy: bool = False):
-    places, transitions, arcs, initial_marking, final_marking = [], [], [], [], []
+def _read_pnml_structure(root: ET.Element):
+    places, transitions, arcs = [], [], []
     for node in root.iter():
         tag = _local_xml_name(node.tag)
         if tag == "place" and "idref" in node.attrib:
             continue  # Accepting-marking references do not declare graph nodes.
         node_id = (node.attrib.get("id") or "").strip()
         if tag == "place":
-            if legacy:
-                for child in node:
-                    child_tag = _local_xml_name(child.tag).lower()
-                    if child_tag in {"initialmarking", "finalmarking"}:
-                        entry = _marking_entry(node_id, _xml_marking_tokens(child))
-                        if entry:
-                            target = initial_marking if child_tag == "initialmarking" else final_marking
-                            target.append(entry)
             places.append({"id": node_id, "label": _xml_node_label(node)})
         elif tag == "transition":
-            transition = {"id": node_id}
-            if legacy:
-                label = _xml_node_label(node)
-                transition.update(label=label, is_invisible=_is_invisible_transition(label, node))
-            transitions.append(transition)
+            transitions.append({"id": node_id})
         elif tag == "arc":
             arcs.append({
                 "id": node_id,
@@ -117,81 +64,52 @@ def _read_pnml_structure(root: ET.Element, *, legacy: bool = False):
                 "target": (node.attrib.get("target") or "").strip(),
                 "weight": _arc_weight(node),
             })
-    return places, transitions, arcs, initial_marking, final_marking
-
-
-def _petri_from_pnml(
-    pnml_text: str,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[List[Dict[str, Any]]]]:
-    if not pnml_text:
-        return [], [], [], [], []
-
-    try:
-        root = ET.fromstring(pnml_text)
-    except ET.ParseError:
-        return [], [], [], [], []
-
-    places, transitions, arcs, initial_marking, final_marking = _read_pnml_structure(root, legacy=True)
-
-    place_ids = {str(place.get("id") or "").strip() for place in places}
-    source_ids = {str(arc.get("source") or "").strip() for arc in arcs}
-    target_ids = {str(arc.get("target") or "").strip() for arc in arcs}
-    if not initial_marking:
-        initial_marking = [
-            {"place_id": place_id, "tokens": 1}
-            for place_id in sorted(place_ids)
-            if place_id and place_id not in target_ids and place_id in source_ids
-        ]
-    if not final_marking:
-        final_marking = [
-            {"place_id": place_id, "tokens": 1}
-            for place_id in sorted(place_ids)
-            if place_id and place_id not in source_ids and place_id in target_ids
-        ]
-
-    return places, transitions, arcs, initial_marking, [final_marking] if final_marking else []
+    return places, transitions, arcs
 
 
 def _petri_structure_from_pnml(pnml_text: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Read only graph structure; semantic fields belong to the v2 artifact."""
+    """Read only graph structure; semantic fields belong to the v3 artifact."""
     if not pnml_text:
-        raise ValueError("v2 artifact is missing PNML")
+        raise ValueError("v3 artifact is missing PNML")
     try:
         root = ET.fromstring(pnml_text)
     except ET.ParseError as exc:
-        raise ValueError("v2 artifact contains invalid PNML") from exc
+        raise ValueError("v3 artifact contains invalid PNML") from exc
 
-    return _read_pnml_structure(root)[:3]
+    return _read_pnml_structure(root)
 
 
-def _validate_v2_marking(payload: Any, place_ids: set[str], field_name: str) -> List[Dict[str, Any]]:
+def _validate_marking(payload: Any, place_ids: set[str], field_name: str) -> List[Dict[str, Any]]:
     if not isinstance(payload, list):
-        raise ValueError(f"v2 artifact field '{field_name}' must be a list")
+        raise ValueError(f"v3 artifact field '{field_name}' must be a list")
     normalized: List[Dict[str, Any]] = []
     seen = set()
     for entry in payload:
         if not isinstance(entry, dict):
-            raise ValueError(f"v2 artifact field '{field_name}' contains an invalid entry")
+            raise ValueError(f"v3 artifact field '{field_name}' contains an invalid entry")
         place_id = str(entry.get("place_id") or "").strip()
         if not place_id or place_id not in place_ids or place_id in seen:
-            raise ValueError(f"v2 artifact field '{field_name}' references an invalid place")
+            raise ValueError(f"v3 artifact field '{field_name}' references an invalid place")
         tokens = entry.get("tokens")
         if isinstance(tokens, bool):
-            raise ValueError(f"v2 artifact field '{field_name}' contains an invalid token count")
+            raise ValueError(f"v3 artifact field '{field_name}' contains an invalid token count")
         try:
             tokens = int(tokens)
         except (TypeError, ValueError):
-            raise ValueError(f"v2 artifact field '{field_name}' contains an invalid token count") from None
+            raise ValueError(f"v3 artifact field '{field_name}' contains an invalid token count") from None
         if tokens <= 0:
-            raise ValueError(f"v2 artifact field '{field_name}' contains a non-positive token count")
+            raise ValueError(f"v3 artifact field '{field_name}' contains a non-positive token count")
         seen.add(place_id)
         normalized.append({"place_id": place_id, "tokens": tokens})
     return normalized
 
 
-def _petri_from_v2_artifact(artifact: Dict[str, Any]) -> Tuple[
+def _petri_from_artifact(artifact: Dict[str, Any]) -> Tuple[
     List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[List[Dict[str, Any]]]
 ]:
+    schema = artifact.get("model_schema_version")
+    if type(schema) is not int or schema != 3:
+        raise ValueError(f"unsupported model_schema_version: {schema}")
     required = {
         "initial_marking",
         "final_marking",
@@ -203,31 +121,31 @@ def _petri_from_v2_artifact(artifact: Dict[str, Any]) -> Tuple[
     }
     missing = sorted(field for field in required if field not in artifact)
     if missing:
-        raise ValueError("v2 artifact is missing semantic fields: " + ", ".join(missing))
+        raise ValueError("v3 artifact is missing semantic fields: " + ", ".join(missing))
     places, pnml_transitions, arcs = _petri_structure_from_pnml(str(artifact.get("pnml") or ""))
     place_ids = {str(place.get("id") or "").strip() for place in places}
-    initial_marking = _validate_v2_marking(artifact["initial_marking"], place_ids, "initial_marking")
-    final_marking = _validate_v2_marking(artifact["final_marking"], place_ids, "final_marking")
+    initial_marking = _validate_marking(artifact["initial_marking"], place_ids, "initial_marking")
+    final_marking = _validate_marking(artifact["final_marking"], place_ids, "final_marking")
     if not isinstance(artifact["final_markings"], list):
-        raise ValueError("v2 artifact field 'final_markings' must be a list")
+        raise ValueError("v3 artifact field 'final_markings' must be a list")
     final_markings = [
-        _validate_v2_marking(marking, place_ids, "final_markings") for marking in artifact["final_markings"]
+        _validate_marking(marking, place_ids, "final_markings") for marking in artifact["final_markings"]
     ]
     if not final_markings or final_markings[0] != final_marking:
-        raise ValueError("v2 artifact final_marking does not match the marking used for evaluation")
+        raise ValueError("v3 artifact final_marking does not match the marking used for evaluation")
 
     transitions_payload = artifact["transitions"]
     if not isinstance(transitions_payload, list):
-        raise ValueError("v2 artifact field 'transitions' must be a list")
+        raise ValueError("v3 artifact field 'transitions' must be a list")
     pnml_transition_ids = {str(transition.get("id") or "").strip() for transition in pnml_transitions}
     transitions: List[Dict[str, Any]] = []
     transition_ids = set()
     for transition in transitions_payload:
         if not isinstance(transition, dict) or not isinstance(transition.get("invisible"), bool):
-            raise ValueError("v2 artifact transition is missing boolean 'invisible'")
+            raise ValueError("v3 artifact transition is missing boolean 'invisible'")
         transition_id = str(transition.get("id") or "").strip()
         if not transition_id or transition_id not in pnml_transition_ids or transition_id in transition_ids:
-            raise ValueError("v2 artifact transition does not match PNML")
+            raise ValueError("v3 artifact transition does not match PNML")
         transition_ids.add(transition_id)
         transitions.append(
             {
@@ -237,7 +155,7 @@ def _petri_from_v2_artifact(artifact: Dict[str, Any]) -> Tuple[
             }
         )
     if transition_ids != pnml_transition_ids:
-        raise ValueError("v2 artifact transitions do not exactly match PNML")
+        raise ValueError("v3 artifact transitions do not exactly match PNML")
 
     visible_transition_count = artifact["visible_transition_count"]
     is_feasible = artifact["is_feasible"]
@@ -247,29 +165,22 @@ def _petri_from_v2_artifact(artifact: Dict[str, Any]) -> Tuple[
         or isinstance(visible_transition_count, bool)
         or visible_transition_count < 0
     ):
-        raise ValueError("v2 artifact is missing visible_transition_count")
+        raise ValueError("v3 artifact is missing visible_transition_count")
     if not isinstance(is_feasible, bool):
-        raise ValueError("v2 artifact is missing is_feasible")
+        raise ValueError("v3 artifact is missing is_feasible")
     if not isinstance(constraint_violations, list) or not all(
         isinstance(item, str) for item in constraint_violations
     ):
-        raise ValueError("v2 artifact has invalid constraint_violations")
+        raise ValueError("v3 artifact has invalid constraint_violations")
 
     actual_visible_count = sum(1 for transition in transitions if transition["invisible"] is False)
     if actual_visible_count != visible_transition_count:
-        raise ValueError("v2 artifact visible_transition_count does not match transitions")
-    if artifact.get("model_schema_version") == 3:
-        validate_v3_feasibility(visible_transition_count, is_feasible, constraint_violations)
-        if len(final_markings) != 1 and "MULTIPLE_FINAL_MARKINGS" not in constraint_violations:
-            raise ValueError("v3 artifact is missing MULTIPLE_FINAL_MARKINGS violation")
-        if len(final_markings) == 1 and "MULTIPLE_FINAL_MARKINGS" in constraint_violations:
-            raise ValueError("v3 artifact has spurious MULTIPLE_FINAL_MARKINGS violation")
-    else:
-        if is_feasible != (visible_transition_count > 0):
-            raise ValueError("v2 artifact is_feasible does not match visible_transition_count")
-        expected_violations = [] if is_feasible else ["NO_VISIBLE_TRANSITIONS"]
-        if constraint_violations != expected_violations:
-            raise ValueError("v2 artifact constraint_violations do not match feasibility")
+        raise ValueError("v3 artifact visible_transition_count does not match transitions")
+    validate_v3_feasibility(visible_transition_count, is_feasible, constraint_violations)
+    if len(final_markings) != 1 and "MULTIPLE_FINAL_MARKINGS" not in constraint_violations:
+        raise ValueError("v3 artifact is missing MULTIPLE_FINAL_MARKINGS violation")
+    if len(final_markings) == 1 and "MULTIPLE_FINAL_MARKINGS" in constraint_violations:
+        raise ValueError("v3 artifact has spurious MULTIPLE_FINAL_MARKINGS violation")
     return places, transitions, arcs, initial_marking, final_marking, final_markings
 
 
@@ -453,16 +364,7 @@ def validate_graph(row):
 
 
 def prepare_artifact(artifact: Dict[str, Any]) -> Dict[str, Any]:
-    schema = artifact.get("model_schema_version")
-    if schema in (2, 3):
-        graph = _petri_from_v2_artifact(artifact)
-    elif schema is None:
-        places, transitions, arcs, initial, finals = _petri_from_pnml(str(artifact.get("pnml") or ""))
-        initial = artifact["initial_marking"] if isinstance(artifact.get("initial_marking"), list) else initial
-        finals = artifact["final_markings"] if isinstance(artifact.get("final_markings"), list) else finals
-        graph = places, transitions, arcs, initial, finals[0] if finals else [], finals
-    else:
-        raise ValueError(f"unsupported model_schema_version: {schema}")
+    graph = _petri_from_artifact(artifact)
     return {
         **dict(zip(GRAPH_FIELDS, graph)),
         **{key: artifact.get(key) for key in SEMANTIC_FIELDS},

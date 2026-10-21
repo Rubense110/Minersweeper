@@ -110,45 +110,20 @@ class ManagerPersistenceTest(unittest.TestCase):
         manager.job_store.save_completed_experiment.assert_called_once()
 
     def test_persist_completed_experiment_uses_artifact_markings(self):
+        from exploration_fixtures import source
+        row = source(1, weight=2)
+        artifact = {**row["original_metadata"], "pnml": row["original_pnml"]}
         manager = _FakeManager()
-        manager._jobs["job-1"] = _completed_job({'all_solutions': [{'evaluation_id': 'eval-1',
-                            'variables': [0.1],
-                            'objectives': [-1.0],
-                            'metrics': {'fitness': 1.0},
-                            'pipeline': {},
-                            'runtime_ms': 12,
-                            'is_pareto': True}],
-         'population_snapshots': [],
-         'catalogs': {'miners': [], 'preprocessing': []},
-         'metrics_order': ['fitness']})
-
-        pnml = """
-        <pnml>
-          <net id="n1">
-            <place id="p1" />
-            <transition id="t1"><name><text>A</text></name></transition>
-            <arc id="a1" source="p1" target="t1" />
-          </net>
-        </pnml>
-        """
-        with patch("api.manager_persistence.ProMServiceClient") as client_cls:
-            client = client_cls.return_value
-            client.fetch_artifacts.return_value = [
-                {
-                    "evaluation_id": "eval-1",
-                    "pnml": pnml,
-                    "initial_marking": [{"place_id": "real-start", "tokens": 1}],
-                    "final_markings": [[{"place_id": "real-end", "tokens": 1}]],
-                }
-            ]
+        manager._jobs["job-1"] = _completed_job({"all_solutions": [dict(row, initial_marking=[])]})
+        with patch("api.manager_persistence.ProMServiceClient") as client:
+            client.return_value.fetch_artifacts.return_value = [artifact]
             persist_completed_experiment(manager, "job-1")
+        _experiment, solutions, _members, _snapshots = manager.job_store.save_completed_experiment.call_args.args
+        self.assertEqual(row["initial_marking"], solutions[0]["initial_marking"])
+        self.assertEqual(row["final_markings"], solutions[0]["final_markings"])
+        self.assertEqual(row["evaluation_id"], solutions[0]["evaluation_id"])
 
-        _experiment_data, solutions, _snapshots, _snapshot_stats = manager.job_store.save_completed_experiment.call_args.args
-        self.assertEqual([{"place_id": "real-start", "tokens": 1}], solutions[0]["initial_marking"])
-        self.assertEqual([[{"place_id": "real-end", "tokens": 1}]], solutions[0]["final_markings"])
-        self.assertEqual("eval-1", solutions[0]["evaluation_id"])
-
-    def test_persist_completed_experiment_keeps_v2_empty_markings_without_inference(self):
+    def test_persist_completed_experiment_keeps_empty_markings_without_inference(self):
         manager = _FakeManager()
         manager._jobs["job-1"] = _completed_job({'all_solutions': [{'evaluation_id': 'eval-1',
                             'variables': [],
@@ -159,7 +134,7 @@ class ManagerPersistenceTest(unittest.TestCase):
          'catalogs': {'miners': [], 'preprocessing': []},
          'metrics_order': ['fitness']}, discover={'max_evaluations': 1, 'population_size': 1, 'n_workers': 1})
         artifact = {
-            "evaluation_id": "eval-1", "model_schema_version": 2,
+            "evaluation_id": "eval-1", "model_schema_version": 3,
             "pnml": "<pnml><net><place id='source'/><place id='sink'/><transition id='t'/><arc id='a1' source='source' target='t'/><arc id='a2' source='t' target='sink'/></net></pnml>",
             "initial_marking": [], "final_marking": [], "final_markings": [[]],
             "transitions": [{"id": "t", "label": "tau", "invisible": False}],
@@ -170,7 +145,7 @@ class ManagerPersistenceTest(unittest.TestCase):
             persist_completed_experiment(manager, "job-1")
 
         _experiment_data, solutions, _snapshots, _snapshot_stats = manager.job_store.save_completed_experiment.call_args.args
-        self.assertEqual(2, solutions[0]["model_schema_version"])
+        self.assertEqual(3, solutions[0]["model_schema_version"])
         self.assertEqual([], solutions[0]["initial_marking"])
         self.assertEqual([], solutions[0]["final_marking"])
         self.assertEqual([[]], solutions[0]["final_markings"])
@@ -228,7 +203,7 @@ class ManagerPersistenceTest(unittest.TestCase):
         from exploration_fixtures import source
         row = source(1)
         artifact = {**row['original_metadata'], 'pnml': row['original_pnml']}
-        for artifacts in ([], [dict(artifact, model_schema_version=3)],
+        for artifacts in ([], [dict(artifact, model_schema_version=2)],
                           [dict(artifact, visible_transition_count=999)]):
             with self.subTest(artifacts=artifacts):
                 manager = _FakeManager()

@@ -575,7 +575,7 @@ export default function ResultsPage() {
                       <strong>Model quality:</strong>{' '}
                       {selectedSolution.modelSchemaVersion === 3
                         ? (selectedSolution.isFeasible === true ? 'Feasible' : 'Excluded')
-                        : (selectedSolution.modelSchemaVersion === 2 ? 'Legacy (visibility-only check)' : 'Unknown (legacy)')}
+                        : 'Unavailable (no model)'}
                       {selectedSolution.modelSchemaVersion ? ` (schema v${selectedSolution.modelSchemaVersion})` : ''}
                     </p>
                     {selectedSolution.constraintViolations.length > 0 ? (

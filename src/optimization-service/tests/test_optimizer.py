@@ -31,12 +31,12 @@ class PipelineNSGAIIIOptimizerTest(test_support.OptimizerTestCase):
         def evaluator(_log, pipeline, _metrics):
             params = pipeline["miner"]["parameters"]
             quality = float(len(params)) / 10.0
-            return {
+            return test_support.evaluation_result({
                 "fitness": quality,
                 "precision": quality * 0.9,
                 "simplicity": quality * 0.8,
                 "generalisation": quality * 0.7,
-            }
+            })
 
         return PipelineOptimizationProblem(
             log_path="dummy.xes",

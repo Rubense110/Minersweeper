@@ -70,9 +70,7 @@ def graph_signature(graph):
 
 
 def validate_original(row, pnml: bytes, metadata: dict) -> dict:
-    from petri import _petri_from_v2_artifact
-    if metadata.get('model_schema_version') not in (2, 3):
-        raise ValueError('La exploración requiere metadata semántica de versión 2 o 3.')
+    from petri import _petri_from_artifact
     if metadata.get('evaluation_id') != row.get('evaluation_id'):
         raise ValueError('El evaluation_id del original no coincide con la solución.')
     for field in ('model_schema_version', 'visible_transition_count', 'is_feasible', 'constraint_violations'):
@@ -81,7 +79,7 @@ def validate_original(row, pnml: bytes, metadata: dict) -> dict:
     if len(pnml) > 2 * 1024 * 1024 or b'<!DOCTYPE' in pnml.upper() or b'<!ENTITY' in pnml.upper():
         raise ValueError('PNML demasiado grande o con declaraciones XML no permitidas.')
     text = pnml.decode('utf-8')
-    parts = _petri_from_v2_artifact({**metadata, 'pnml': text})
+    parts = _petri_from_artifact({**metadata, 'pnml': text})
     graph = dict(zip(GRAPH_FIELDS, parts))
     if graph_signature(graph) != graph_signature(row):
         raise ValueError(f"El PNML/metadata y el grafo CSV difieren para {row.get('evaluation_id')}.")

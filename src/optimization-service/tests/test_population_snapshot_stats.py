@@ -37,7 +37,7 @@ class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
             }
             with patch.dict(os.environ, {"OPT_MAX_EVALUATION_WORKERS": str(max_workers)}), \
                  patch("java_service_client.ProMServiceClient.configure_pool", return_value={}), \
-                 patch("java_service_client.ProMServiceClient.evaluate_pipeline", return_value=evaluation) as mocked:
+                 patch("java_service_client.ProMServiceClient.evaluate_pipeline", return_value=test_support.evaluation_result(**evaluation)) as mocked:
                 result = execute_job(manager, "job-1", config)
 
             self.assertGreater(mocked.call_count, 0)

@@ -313,8 +313,9 @@ class ExplorationPersistenceTest(ExplorationStoreTestCase):
         self.assertEqual(2, len(imported))
         self.assertEqual(row['final_markings'], imported[0]['final_markings'])
         self.assertTrue(imported[0]['transitions'][0]['invisible'])
-        self.assertTrue(imported[0]['is_feasible'])
-        self.assertTrue(imported[0]['is_pareto'])
+        self.assertFalse(imported[0]['is_feasible'])
+        self.assertEqual(['MULTIPLE_FINAL_MARKINGS'], imported[0]['constraint_violations'])
+        self.assertFalse(imported[0]['is_pareto'])
         self.assertEqual(stored[0]['solution_id'], imported[0]['import_provenance']['solution_id'])
         self.assertEqual(row['original_pnml'], self.store.get_original_artifacts(eid)['e-1']['pnml'])
 

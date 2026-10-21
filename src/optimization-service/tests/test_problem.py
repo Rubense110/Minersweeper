@@ -28,13 +28,13 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         )
 
     @staticmethod
-    def _v2_payload(evaluation_id, visible_transition_count):
+    def _payload(evaluation_id, visible_transition_count):
         is_feasible = visible_transition_count > 0
         return {
             "experiment_id": "exp-1",
             "evaluation_id": evaluation_id,
             "fingerprint": f"fp-{evaluation_id}",
-            "model_schema_version": 2,
+            "model_schema_version": 3,
             "visible_transition_count": visible_transition_count,
             "is_feasible": is_feasible,
             "constraint_violations": [] if is_feasible else ["NO_VISIBLE_TRANSITIONS"],
@@ -43,18 +43,15 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_objectives_are_negated_for_maximization(self):
         def evaluator(_log, _pipeline, _metrics):
-            return {
-                "experiment_id": "exp-1",
-                "evaluation_id": "ev-1",
-                "fingerprint": "fp-1",
-                "runtime_ms": 123,
-                "metrics": {
+            return test_support.evaluation_result(
+                {
                     "fitness": 0.9,
                     "precision": 0.8,
                     "simplicity": 0.7,
                     "generalisation": 0.6,
                 },
-            }
+                experiment_id="exp-1", evaluation_id="ev-1", fingerprint="fp-1", runtime_ms=123,
+            )
 
         problem = self._problem(
             evaluator,
@@ -74,12 +71,10 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_infeasible_feasibility_is_a_constraint_without_replacing_metrics(self):
         def evaluator(_log, _pipeline, _metrics):
-            return {
-                "metrics": {"fitness": 0.9, "precision": 0.8, "simplicity": 0.7, "generalisation": 0.6},
-                "visible_transition_count": 0,
-                "is_feasible": False,
-                "constraint_violations": ["NO_VISIBLE_TRANSITIONS"],
-            }
+            return test_support.evaluation_result(
+                {"fitness": 0.9, "precision": 0.8, "simplicity": 0.7, "generalisation": 0.6},
+                visible_transition_count=0, is_feasible=False, constraint_violations=["NO_VISIBLE_TRANSITIONS"],
+            )
 
         problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
         evaluated = problem.evaluate(problem.create_solution())
@@ -110,12 +105,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_visible_tau_is_feasible_when_semantic_flag_says_visible(self):
         def evaluator(_log, _pipeline, _metrics):
-            return {
-                "metrics": {"fitness": 0.1},
-                "visible_transition_count": 1,
-                "is_feasible": True,
-                "constraint_violations": [],
-            }
+            return test_support.evaluation_result({"fitness": 0.1})
 
         problem = self._problem(evaluator)
         evaluated = problem.evaluate(problem.create_solution())
@@ -129,7 +119,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
         def evaluator(_log, pipeline, _metrics):
             calls.append(pipeline)
-            return {"fitness": 0.8}
+            return test_support.evaluation_result({"fitness": 0.8})
 
         problem = self._problem(evaluator, search_space=space, on_evaluation=events.append)
         first = problem.create_solution()
@@ -156,7 +146,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
         def evaluator(_log, pipeline, _metrics):
             calls.append(pipeline)
-            return {"fitness": 0.8}
+            return test_support.evaluation_result({"fitness": 0.8})
 
         problem = self._problem(evaluator, search_space=space)
         first = problem.create_solution()
@@ -183,7 +173,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
         def evaluator(_log, _pipeline, _metrics):
             calls["n"] += 1
-            return {"fitness": 0.8}
+            return test_support.evaluation_result({"fitness": 0.8})
 
         def repair(_log, pipeline):
             repaired = copy.deepcopy(pipeline)
@@ -217,7 +207,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise RuntimeError("temporary outage")
-            return {"fitness": 0.8}
+            return test_support.evaluation_result({"fitness": 0.8})
 
         problem = self._problem(evaluator)
         solution = problem.create_solution()
@@ -241,7 +231,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             started.set()
             if not release.wait(timeout=5):
                 raise RuntimeError("test evaluation was not released")
-            return {"fitness": 0.8}
+            return test_support.evaluation_result({"fitness": 0.8})
 
         problem = self._problem(evaluator)
         first = problem.create_solution()
@@ -272,28 +262,23 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_maximize_metrics_length_mismatch_raises(self):
         def evaluator(_log, _pipeline, _metrics):
-            return {"fitness": 0.1}
+            return test_support.evaluation_result({"fitness": 0.1})
 
         with self.assertRaises(ValueError):
             self._problem(evaluator, maximize_metrics=[True, False])
 
     def test_cache_restores_attributes(self):
         def evaluator(_log, _pipeline, _metrics):
-            return {
-                "experiment_id": "exp-1",
-                "evaluation_id": "ev-2",
-                "fingerprint": "fp-2",
-                "runtime_ms": 77,
-                "visible_transition_count": 0,
-                "is_feasible": False,
-                "constraint_violations": ["NO_VISIBLE_TRANSITIONS"],
-                "metrics": {
+            return test_support.evaluation_result(
+                {
                     "fitness": 0.4,
                     "precision": 0.3,
                     "simplicity": 0.2,
                     "generalisation": 0.1,
                 },
-            }
+                experiment_id="exp-1", evaluation_id="ev-2", fingerprint="fp-2", runtime_ms=77,
+                visible_transition_count=0, is_feasible=False, constraint_violations=["NO_VISIBLE_TRANSITIONS"],
+            )
 
         problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
         solution = problem.create_solution()
@@ -327,7 +312,7 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
     def test_failed_child_clears_parent_metadata_and_pareto_membership(self):
         for visible_count in (0, 1):
             with self.subTest(visible_count=visible_count):
-                evaluator = Mock(side_effect=[self._v2_payload("parent", visible_count), RuntimeError("child failed")])
+                evaluator = Mock(side_effect=[self._payload("parent", visible_count), RuntimeError("child failed")])
                 problem = self._problem(evaluator, use_cache=False)
                 parent = problem.evaluate(problem.create_solution())
                 parent.attributes["is_pareto"] = True
@@ -349,8 +334,8 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_cache_hit_replaces_all_evaluation_metadata_in_deepcopied_child(self):
         responses = [
-            self._v2_payload("cached-target", 1),
-            self._v2_payload("infeasible-parent", 0),
+            self._payload("cached-target", 1),
+            self._payload("infeasible-parent", 0),
         ]
         responses[0]["discovery_metadata"] = {"policy_version": "minersweeper-split-v1", "route": "safe-dfg"}
         responses[1]["discovery_metadata"] = {"policy_version": "minersweeper-split-v1", "route": "standard"}
@@ -384,8 +369,8 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_successful_reevaluation_replaces_previous_evaluation_state(self):
         responses = [
-            self._v2_payload("first-evaluation", 0),
-            self._v2_payload("second-evaluation", 1),
+            self._payload("first-evaluation", 0),
+            self._payload("second-evaluation", 1),
         ]
 
         def evaluator(_log, _pipeline, _metrics):
@@ -406,14 +391,14 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_non_finite_metric_values_are_sanitized(self):
         def evaluator(_log, _pipeline, _metrics):
-            return {
-                "metrics": {
+            return test_support.evaluation_result(
+                {
                     "fitness": 0.5,
                     "precision": float("nan"),
                     "simplicity": 0.8,
                     "generalisation": 1.0,
                 }
-            }
+            )
 
         problem = self._problem(
             evaluator,
@@ -431,20 +416,27 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
 
     def test_invalid_metrics_penalize_even_a_feasible_versioned_model(self):
         space = PipelineSearchSpace(excluded_miners=("ilp", "hybrid_ilp"))
-        for schema in (2, 3):
-            for invalid in (None, "invalid", float("nan"), float("inf"), float("-inf")):
-                with self.subTest(schema=schema, metric=invalid):
-                    payload = self._v2_payload("invalid-metric", 1)
-                    payload["model_schema_version"] = schema
-                    payload["metrics"]["fitness"] = invalid
-                    problem = self._problem(lambda *_: payload, search_space=space)
-                    evaluated = problem.evaluate(problem.create_solution())
-                    self.assertEqual([-1.0], evaluated.constraints)
-                    self.assertTrue(evaluated.attributes["is_feasible"])
-                    self.assertEqual([], evaluated.attributes["constraint_violations"])
-                    self.assertIn("evaluation_error", evaluated.attributes)
-                    self.assertFalse(_serialize_solution(evaluated, {"invalid-metric"})["is_pareto"])
-                    self.assertEqual({}, problem.evaluation_cache)
+        for invalid in (None, "invalid", float("nan"), float("inf"), float("-inf")):
+            with self.subTest(metric=invalid):
+                payload = self._payload("invalid-metric", 1)
+                payload["metrics"]["fitness"] = invalid
+                problem = self._problem(lambda *_: payload, search_space=space)
+                evaluated = problem.evaluate(problem.create_solution())
+                self.assertEqual([-1.0], evaluated.constraints)
+                self.assertTrue(evaluated.attributes["is_feasible"])
+                self.assertEqual([], evaluated.attributes["constraint_violations"])
+                self.assertIn("evaluation_error", evaluated.attributes)
+                self.assertFalse(_serialize_solution(evaluated, {"invalid-metric"})["is_pareto"])
+                self.assertEqual({}, problem.evaluation_cache)
+
+    def test_successful_response_requires_the_current_model_contract(self):
+        for schema in (None, 1, 2, True, "3", 3.0, 4):
+            with self.subTest(schema=schema):
+                payload = dict(self._payload("unsupported", 1), model_schema_version=schema)
+                problem = self._problem(lambda *_: payload)
+                with self.assertRaisesRegex(ValueError, "unsupported model_schema_version"):
+                    problem.evaluate(problem.create_solution())
+                self.assertEqual({}, problem.evaluation_cache)
 
     def test_exception_without_message_is_still_recorded_as_error(self):
         def evaluator(*_):

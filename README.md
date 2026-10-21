@@ -312,11 +312,14 @@ These are JVM-wide observations, not per-evaluation peak memory or GC attributio
 ## Persistence and Outputs
 
 New persisted results store each evaluation graph once in `model_artifacts`.
-Population and snapshot members reference it. Existing inline graphs remain
-readable; schema initialization adds nullable references without rewriting old
-experiments. Artifact transfer uses batches of 16; Java bulk requests accept at
-most 32 IDs. Completed jobs release their populations and load results from the
-database when requested.
+Population and snapshot members reference it. Existing v3 inline graphs remain
+readable. An empty database is initialized from the current ORM schema; existing
+databases must already have the current tables and columns. Historical schema
+upgrades are no longer performed at startup. New evaluations and artifact imports
+require model schema 3 with explicit semantic metadata; unversioned/v2 models
+and flat metrics responses are no longer supported. Artifact transfer uses batches
+of 16; Java bulk requests accept at most 32 IDs. Completed jobs release their
+populations and load results from the database when requested.
 
 Completed experiments are stored in PostgreSQL by the optimization service.
 
@@ -571,7 +574,7 @@ To include PostgreSQL compatibility, foreign-key and rollback checks, set
 `TEST_POSTGRES_URL` to a disposable test database and pass `--require-postgres` to
 the Python runner. That mode rejects missing configuration and skipped tests.
 Each PostgreSQL test creates and removes its own schema. CI supplies PostgreSQL 16.
-Without that configuration, the two PostgreSQL tests are explicitly skipped.
+Without that configuration, the PostgreSQL test is explicitly skipped.
 
 ```bash
 cd src/frontend-service

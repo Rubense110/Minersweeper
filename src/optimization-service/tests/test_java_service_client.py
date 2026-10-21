@@ -25,7 +25,7 @@ class ProMServiceClientTest(unittest.TestCase):
             "evaluation_id": "eval-1",
             "fingerprint": "fp-1",
             "discovery_metadata": {"policy_version": "minersweeper-split-v1", "route": "safe-dfg"},
-            "model_schema_version": 2,
+            "model_schema_version": 3,
             "visible_transition_count": 0,
             "is_feasible": False,
             "constraint_violations": ["NO_VISIBLE_TRANSITIONS"],
@@ -50,7 +50,7 @@ class ProMServiceClientTest(unittest.TestCase):
         self.assertEqual(result["fingerprint"], "fp-1")
         self.assertEqual(result["discovery_metadata"],
                          {"policy_version": "minersweeper-split-v1", "route": "safe-dfg"})
-        self.assertEqual(2, result["model_schema_version"])
+        self.assertEqual(3, result["model_schema_version"])
         self.assertEqual(0, result["visible_transition_count"])
         self.assertFalse(result["is_feasible"])
         self.assertEqual(["NO_VISIBLE_TRANSITIONS"], result["constraint_violations"])
@@ -62,21 +62,10 @@ class ProMServiceClientTest(unittest.TestCase):
         )
         self.assertEqual(self.post.call_args.kwargs["json"]["excluded_miners"], ["split", "ilp"])
 
-    def test_evaluate_pipeline_works_with_flat_body(self):
-        self.response.json.return_value = {
-            "fitness": 0.1,
-            "precision": 0.2,
-            "simplicity": 0.3,
-            "generalisation": 0.4,
-        }
-
-        result = self._evaluate(["fitness", "precision", "simplicity", "generalisation"])
-        self.assertEqual(result["metrics"]["generalisation"], 0.4)
-        sent_metrics = self.post.call_args.kwargs["json"]["metrics"]
-        self.assertEqual(
-            sent_metrics,
-            ["fitness", "precision", "simplicity", "generalisation"],
-        )
+    def test_evaluate_pipeline_rejects_flat_metrics_response(self):
+        self.response.json.return_value = {"fitness": 0.1}
+        with self.assertRaises(KeyError):
+            self._evaluate(["fitness"])
 
     def test_missing_metric_raises(self):
         self.response.json.return_value = {"metrics": {"fitness": 0.9}}

@@ -37,6 +37,15 @@ logging.disable(logging.INFO)
 atexit.register(_cleanup)
 
 
+def evaluation_result(metrics, **metadata):
+    """A fresh response in the current model contract for synthetic evaluators."""
+    return {
+        "metrics": metrics, "model_schema_version": 3,
+        "visible_transition_count": 1, "is_feasible": True, "constraint_violations": [],
+        **metadata,
+    }
+
+
 class OptimizerTestCase(unittest.TestCase):
     """Exercise actual worker counts independently of the host and restore RNGs."""
     def setUp(self):

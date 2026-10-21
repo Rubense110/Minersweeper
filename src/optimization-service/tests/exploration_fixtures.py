@@ -24,11 +24,13 @@ def source(sid, labels=('A', 'B'), invisible=False, weight=1, finals=None):
                      {'id': f'a{i}o', 'source': f't{i}', 'target': f'p{i+1}', 'weight': weight}])
     initial = [{'place_id': 'p0', 'tokens': weight}]
     finals = finals or [[{'place_id': f'p{len(labels)}', 'tokens': weight}]]
+    visible = sum(not t['invisible'] for t in transitions)
+    violations = ([] if visible else ['NO_VISIBLE_TRANSITIONS']) + ([] if len(finals) == 1 else ['MULTIPLE_FINAL_MARKINGS'])
     row = {'solution_id': sid, 'experiment_id': 'original-exp', 'evaluation_id': f'e-{sid}',
            'places': places, 'transitions': transitions, 'arcs': arcs, 'initial_marking': initial,
-           'final_marking': finals[0], 'final_markings': finals, 'model_schema_version': 2,
-           'visible_transition_count': sum(not t['invisible'] for t in transitions), 'is_feasible': True,
-           'constraint_violations': [], 'metrics': {'fitness': .9, 'precision': .8}, 'metrics_status': 'computed', 'is_pareto': True}
+           'final_marking': finals[0], 'final_markings': finals, 'model_schema_version': 3,
+           'visible_transition_count': visible, 'is_feasible': not violations,
+           'constraint_violations': violations, 'metrics': {'fitness': .9, 'precision': .8}, 'metrics_status': 'computed', 'is_pareto': True}
     metadata = {k: row[k] for k in ('evaluation_id', 'model_schema_version', 'transitions', 'initial_marking', 'final_marking', 'final_markings', 'visible_transition_count', 'is_feasible', 'constraint_violations', 'metrics_status')}
     pnml = '<pnml><net id="n"><page id="page">' + ''.join(f'<place id="{p["id"]}"/>' for p in places)
     pnml += ''.join(f'<transition id="{t["id"]}"/>' for t in transitions)

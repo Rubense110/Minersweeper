@@ -1,19 +1,13 @@
 import os
 from contextlib import ExitStack
-import sqlite3
 import tempfile
 import unittest
 import math
-import uuid
 from datetime import datetime, timezone
-
-from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import make_url
-
 
 import test_support  # Configure isolation before importing application modules.
 
-from job_store import Base, JobStore, PopulationSnapshot, SnapshotSolution, Solution
+from job_store import JobStore, PopulationSnapshot, SnapshotSolution, Solution
 
 
 def _experiment_data(experiment_id, **overrides):
@@ -37,99 +31,34 @@ def _solution(**overrides):
 
 
 class JobStoreRuntimeTest(unittest.TestCase):
-    @unittest.skipUnless(
-        os.getenv("TEST_POSTGRES_URL"),
-        "TEST_POSTGRES_URL is required for the PostgreSQL legacy-schema compatibility test",
-    )
-    def test_postgres_legacy_constraints_schema_can_persist_current_experiment(self):
-        admin_url = os.environ["TEST_POSTGRES_URL"]
-        schema = f"job_store_legacy_{uuid.uuid4().hex}"
-        admin_engine = create_engine(admin_url, future=True)
-        scoped_url = make_url(admin_url).update_query_dict(
-            {"options": f"-csearch_path={schema}"}
-        )
-        scoped_engine = create_engine(scoped_url, future=True)
-
-        store = None
-        try:
-            with admin_engine.begin() as connection:
-                connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-            Base.metadata.create_all(scoped_engine)
-            with scoped_engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE experiments ALTER COLUMN constraints SET NOT NULL")
-                )
-                connection.execute(
-                    text("ALTER TABLE solutions ALTER COLUMN is_feasible SET NOT NULL")
-                )
-                connection.execute(
-                    text("ALTER TABLE snapshot_solutions ALTER COLUMN is_feasible SET NOT NULL")
-                )
-
-            store = JobStore(db_url=scoped_url)
-            experiment_columns = {
-                column["name"]: column
-                for column in inspect(store.engine).get_columns("experiments")
-            }
-            solution_columns = {
-                column["name"]: column
-                for column in inspect(store.engine).get_columns("solutions")
-            }
-            snapshot_columns = {
-                column["name"]: column
-                for column in inspect(store.engine).get_columns("snapshot_solutions")
-            }
-            self.assertIsNotNone(experiment_columns["constraints"]["default"])
-            self.assertTrue(solution_columns["is_feasible"]["nullable"])
-            self.assertTrue(snapshot_columns["is_feasible"]["nullable"])
-
-            now = datetime.now(timezone.utc)
-            store.save_completed_experiment(
-                _experiment_data(
-                    "legacy-compatible",
-                    start_at=now,
-                    end_at=now,
-                    seed=1,
-                    miners=["alpha"],
-                ),
-                [
-                    _solution(
-                        variables=[],
-                        objectives=[0.0],
-                        metrics={},
-                        pipeline={},
-                        is_pareto=False,
-                        is_feasible=None,
-                    )
-                ],
-            )
-
-            with store.engine.connect() as connection:
-                constraints = connection.execute(
-                    text(
-                        "SELECT constraints::text FROM experiments "
-                        "WHERE experiment_id = 'legacy-compatible'"
-                    )
-                ).scalar_one()
-                persisted_feasibility = connection.execute(
-                    text(
-                        "SELECT is_feasible FROM solutions "
-                        "WHERE experiment_id = 'legacy-compatible'"
-                    )
-                ).scalar_one()
-            self.assertEqual("[]", constraints)
-            self.assertIsNone(persisted_feasibility)
-        finally:
-            if store is not None:
-                store.engine.dispose()
-            scoped_engine.dispose()
-            admin_engine.dispose()
-            cleanup_engine = create_engine(admin_url, future=True)
-            try:
-                with cleanup_engine.begin() as connection:
-                    connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-            finally:
-                cleanup_engine.dispose()
+    def test_reopening_current_database_keeps_v3_inline_models_and_snapshots(self):
+        from exploration_fixtures import source
+        original = source(1, weight=2)
+        fields = ("places", "transitions", "arcs", "initial_marking", "final_marking", "final_markings",
+                  "metrics", "model_schema_version", "visible_transition_count", "is_feasible", "constraint_violations")
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
+            url = f"sqlite:///{directory}/inline.db"
+            store = JobStore(url)
+            cleanup.callback(store.engine.dispose)
+            store.save_completed_experiment(_experiment_data("inline"), [])
+            values = {key: original[key] for key in fields}
+            values.update(variables=[], objectives=[-0.9], pipeline={}, is_pareto=True, evaluation_id="e-1")
+            with store._session_factory() as session:
+                parent = PopulationSnapshot(experiment_id="inline", snapshot_index=1, evaluations_done=1)
+                session.add(parent)
+                session.flush()
+                session.add(Solution(experiment_id="inline", **values))
+                session.add(SnapshotSolution(experiment_id="inline", snapshot_id=parent.snapshot_id,
+                                            snapshot_index=1, evaluations_done=1, member_index=1, **values))
+                session.commit()
+            store.engine.dispose()
+            reopened = JobStore(url)
+            cleanup.callback(reopened.engine.dispose)
+            for row in reopened.get_experiment_solutions("inline") + reopened.get_experiment_snapshot_solutions("inline"):
+                with self.subTest(member=row.get("snapshot_solution_id", "final")):
+                    for field in fields:
+                        self.assertEqual(original[field], row[field], field)
+                    self.assertFalse(row["original_pnml_available"])
 
     def test_save_completed_experiment_persists_runtime_ms(self):
         with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
@@ -243,95 +172,6 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 )
                 self.assertFalse(JobStore._serialize_snapshot_solution(solution)["is_pareto"])
 
-    def test_init_adds_runtime_ms_column_for_existing_schema(self):
-        with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
-            db_path = os.path.join(tmp_dir, "legacy.db")
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.executescript(
-                    """
-                    CREATE TABLE experiments (
-                        experiment_id VARCHAR(64) PRIMARY KEY,
-                        experiment_name VARCHAR(255) NOT NULL,
-                        start_at DATETIME NOT NULL,
-                        end_at DATETIME NOT NULL,
-                        max_evals INTEGER NOT NULL,
-                        pop_size INTEGER,
-                        miners JSON NOT NULL,
-                        preprocessing JSON NOT NULL,
-                        log_path TEXT NOT NULL,
-                        metrics JSON NOT NULL,
-                        workers INTEGER NOT NULL
-                    );
-                    CREATE TABLE solutions (
-                        solution_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        experiment_id VARCHAR(64) NOT NULL,
-                        variables JSON NOT NULL,
-                        objectives JSON NOT NULL,
-                        pipeline JSON NOT NULL,
-                        is_pareto BOOLEAN NOT NULL DEFAULT 0,
-                        places JSON NOT NULL,
-                        transitions JSON NOT NULL,
-                        arcs JSON NOT NULL,
-                        FOREIGN KEY(experiment_id) REFERENCES experiments(experiment_id) ON DELETE CASCADE
-                    );
-                    CREATE TABLE snapshot_solutions (
-                        snapshot_solution_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        experiment_id VARCHAR(64) NOT NULL,
-                        snapshot_index INTEGER NOT NULL,
-                        evaluations_done INTEGER NOT NULL,
-                        member_index INTEGER NOT NULL,
-                        variables JSON NOT NULL,
-                        objectives JSON NOT NULL,
-                        pipeline JSON NOT NULL,
-                        runtime_ms INTEGER,
-                        is_pareto BOOLEAN NOT NULL,
-                        places JSON NOT NULL,
-                        transitions JSON NOT NULL,
-                        arcs JSON NOT NULL
-                    );
-                    INSERT INTO experiments
-                    (experiment_id, experiment_name, start_at, end_at, max_evals, pop_size,
-                     miners, preprocessing, log_path, metrics, workers)
-                    VALUES ('old', 'old', '2026-01-01', '2026-01-01', 2, 1,
-                            '[]', '[]', '/data/old.xes', '["fitness"]', 1);
-                    INSERT INTO snapshot_solutions
-                    (experiment_id, snapshot_index, evaluations_done, member_index,
-                     variables, objectives, pipeline, is_pareto, places, transitions, arcs)
-                    VALUES ('old', 1, 1, 1, '[]', '[-0.5]', '{}', 0, '[]', '[]', '[]');
-                    """
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
-            store = JobStore(db_url=f"sqlite:///{db_path}")
-            cleanup.callback(store.engine.dispose)
-            columns = {column["name"] for column in inspect(store.engine).get_columns("solutions")}
-            self.assertIn("runtime_ms", columns)
-            self.assertIn("metrics", columns)
-            self.assertIn("initial_marking", columns)
-            self.assertIn("final_marking", columns)
-            self.assertIn("final_markings", columns)
-            self.assertIn("model_schema_version", columns)
-            self.assertIn("reproducibility_metadata", columns)
-            self.assertIn("visible_transition_count", columns)
-            self.assertIn("is_feasible", columns)
-            self.assertIn("constraint_violations", columns)
-            self.assertIn("pipeline_full", columns)
-            self.assertIn("evaluation_status", columns)
-            experiment_columns = {column["name"] for column in inspect(store.engine).get_columns("experiments")}
-            self.assertIn("seed", experiment_columns)
-            self.assertIn("optimizer_config", experiment_columns)
-            old = store.get_experiment("old")
-            self.assertIsNone(old["optimizer_config"])
-            self.assertEqual(1, old["population_snapshots"][0]["snapshot_index"])
-            self.assertIsNone(old["population_snapshots"][0]["cache_hits_since_previous"])
-            self.assertEqual(
-                old["population_snapshots"][0]["snapshot_id"],
-                store.get_experiment_snapshot_solutions("old")[0]["snapshot_id"],
-            )
-
     def test_save_completed_experiment_sanitizes_non_finite_json_values(self):
         with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
             db_path = os.path.join(tmp_dir, "nan.db")
@@ -405,7 +245,7 @@ class JobStoreRuntimeTest(unittest.TestCase):
                     visible_transition_count=1,
                     is_feasible=True,
                     constraint_violations=[],
-                    model_schema_version=2,
+                    model_schema_version=3,
                     initial_marking=[{"place_id": "p1", "tokens": 1}],
                     final_marking=[{"place_id": "p2", "tokens": 2}],
                     final_markings=[[{"place_id": "p2", "tokens": 1}]],
@@ -444,7 +284,7 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 self.assertEqual([{"place_id": "p1", "tokens": 1}], persisted[0].model.payload["initial_marking"])
                 self.assertEqual([{"place_id": "p2", "tokens": 2}], persisted[0].model.payload["final_marking"])
                 self.assertEqual([[{"place_id": "p2", "tokens": 1}]], persisted[0].model.payload["final_markings"])
-                self.assertEqual(2, persisted[0].model_schema_version)
+                self.assertEqual(3, persisted[0].model_schema_version)
                 self.assertEqual(1, persisted[0].visible_transition_count)
                 self.assertTrue(persisted[0].is_feasible)
                 self.assertEqual([], persisted[0].constraint_violations)
