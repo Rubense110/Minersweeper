@@ -2,6 +2,9 @@
 import atexit
 import logging
 import os
+import random
+import unittest
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import tempfile
@@ -32,11 +35,6 @@ def _cleanup():
 
 logging.disable(logging.INFO)
 atexit.register(_cleanup)
-
-
-import random
-import unittest
-from unittest.mock import patch
 
 
 class OptimizerTestCase(unittest.TestCase):

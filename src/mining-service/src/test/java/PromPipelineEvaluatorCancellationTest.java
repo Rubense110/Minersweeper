@@ -11,12 +11,15 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 
 public class PromPipelineEvaluatorCancellationTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
     @Test
     public void normalizeCancellationFailureMapsInterruptedErrorsToCancelled() throws Exception {
-        Path tmp = Files.createTempDirectory("prom-cancel-test");
+        Path tmp = temporary.newFolder().toPath();
         ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
         PromPipelineEvaluator evaluator = new PromPipelineEvaluator(new ArtifactStore(tmp.toString()), tmp, registry);
         Method method = PromPipelineEvaluator.class.getDeclaredMethod(
@@ -43,7 +46,7 @@ public class PromPipelineEvaluatorCancellationTest {
 
     @Test
     public void normalizeCancellationFailurePreservesRegularErrors() throws Exception {
-        Path tmp = Files.createTempDirectory("prom-cancel-pass-through-test");
+        Path tmp = temporary.newFolder().toPath();
         ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
         PromPipelineEvaluator evaluator = new PromPipelineEvaluator(new ArtifactStore(tmp.toString()), tmp, registry);
         Method method = PromPipelineEvaluator.class.getDeclaredMethod(

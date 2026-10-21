@@ -54,3 +54,4 @@ __pycache__/*
 !.coveragerc
 /src/frontend-service/test-results/
 /src/frontend-service/playwright-report/
+/src/frontend-service/node-coverage.txt

@@ -38,7 +38,7 @@ def problem(constraints=None, feasible=True, missing=False):
                                        constraints=constraints)
 
 
-class UserConstraintIntegrationTest(unittest.TestCase):
+class UserConstraintIntegrationTest(test_support.OptimizerTestCase):
     def test_observation_metrics_do_not_add_objectives_or_constraints(self):
         from process_miner import OptimizedProcessMiner
         miner = OptimizedProcessMiner('observed', 'dummy.xes', metrics=['fitness'],

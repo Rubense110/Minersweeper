@@ -1,4 +1,3 @@
-import os
 import math
 import itertools
 import unittest
@@ -61,6 +60,36 @@ class ConstraintsTest(unittest.TestCase):
         self.assertEqual(2, len(values))
         self.assertLess(values[0], 0.0)
         self.assertLess(values[1], 0.0)
+
+    def test_equality_tolerance_accepts_boundary_and_rejects_adjacent_outside(self):
+        tolerance = 1e-9
+        rule = [{"metric": "fitness", "operator": "==", "value": 0}]
+        for value in (0, tolerance, -tolerance, math.nextafter(tolerance, 0)):
+            with self.subTest(value=value):
+                self.assertTrue(is_feasible_constraint_values(evaluate_constraints({"fitness": value}, rule)))
+        for value in (math.nextafter(tolerance, math.inf), math.nextafter(-tolerance, -math.inf)):
+            with self.subTest(value=value):
+                self.assertLess(evaluate_constraints({"fitness": value}, rule)[0], 0)
+        self.assertEqual([0.], evaluate_constraints({"fitness": .01}, rule, equality_tolerance=.01))
+
+    def test_extreme_finite_margins_keep_sign_without_json_infinity(self):
+        for operator, expected_sign in ((">=", 1), ("<=", -1), ("==", -1)):
+            with self.subTest(operator=operator):
+                margin = evaluate_constraints({"fitness": 1e308}, [
+                    {"metric": "fitness", "operator": operator, "value": -1e308}
+                ])[0]
+                self.assertTrue(math.isfinite(margin))
+                self.assertEqual(expected_sign, math.copysign(1, margin))
+
+    def test_tree_limits_accept_exact_boundary_and_reject_one_more(self):
+        leaf = {"metric": "fitness", "operator": ">=", "value": 0}
+        deepest = leaf
+        for _ in range(7): deepest = {"all": [deepest]}
+        self.assertEqual([deepest], normalize_constraints([deepest]))
+        with self.assertRaises(ValueError): normalize_constraints([{"all": [deepest]}])
+        leaves = [{**leaf, "value": index} for index in range(256)]
+        self.assertEqual(256, len(normalize_constraints(leaves)))
+        with self.assertRaises(ValueError): normalize_constraints(leaves + [{**leaf, "value": 256}])
 
 
 class CompoundConstraintsTest(unittest.TestCase):

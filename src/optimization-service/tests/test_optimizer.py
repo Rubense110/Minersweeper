@@ -202,6 +202,46 @@ class PipelineNSGAIIIOptimizerTest(test_support.OptimizerTestCase):
 
         self.assertEqual(run_once(), run_once())
 
+    def test_seeded_operators_match_upstream_values_and_random_stream(self):
+        import copy
+        from unittest.mock import patch
+        from jmetal.operator.crossover import SBXCrossover
+        from jmetal.operator.mutation import PolynomialMutation
+        lower, upper = [0., -1., .5, 0.], [1., 1., .5, 1.]
+        parents = [FloatSolution(lower, upper, 2, 0) for _ in range(2)]
+        parents[0].variables, parents[1].variables = [0., -.8, .5, 1.], [1., .7, .5, 0.]
+        originals = [list(p.variables) for p in parents]
+        for probability in (0., .9, 1.):
+            for seed in (0, 1, 42, 2**53 - 1):
+                with self.subTest(probability=probability, seed=seed):
+                    reference, private = random.Random(seed), random.Random(seed)
+                    with patch('jmetal.operator.crossover.random', reference):
+                        expected = SBXCrossover(probability, 20).execute(parents)
+                    actual = SeededSBXCrossover(probability, 20, private).execute(parents)
+                    self.assertEqual([p.variables for p in expected], [p.variables for p in actual])
+                    self.assertEqual(reference.getstate(), private.getstate())
+                    reference, private = random.Random(seed), random.Random(seed)
+                    with patch('jmetal.operator.mutation.random', reference):
+                        expected = PolynomialMutation(probability, 20).execute(copy.deepcopy(parents[0]))
+                    actual = SeededPolynomialMutation(probability, 20, private).execute(copy.deepcopy(parents[0]))
+                    self.assertEqual(expected.variables, actual.variables)
+                    self.assertEqual(reference.getstate(), private.getstate())
+        self.assertEqual(originals, [p.variables for p in parents])
+
+    def test_executor_is_closed_when_algorithm_fails_or_is_cancelled(self):
+        from execution_control import JobCancelled
+        from unittest.mock import patch
+        for error in (RuntimeError('algorithm failed'), JobCancelled('cancelled'), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                optimizer = PipelineNSGAIIIOptimizer(self._build_problem(), n_workers=2)
+                evaluator = optimizer.algorithm.population_evaluator
+                evaluator.executor.submit(lambda: None).result(5)
+                with patch.object(optimizer.algorithm, 'run', side_effect=error):
+                    with self.assertRaises(type(error)):
+                        optimizer.run()
+                with self.assertRaises(RuntimeError):
+                    evaluator.executor.submit(lambda: None)
+
 
 if __name__ == "__main__":
     unittest.main()

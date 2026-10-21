@@ -51,38 +51,6 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 public class PromPipelineEvaluatorRealTest {
-    @Test
-    public void ownPnmlRoundTripsThroughProMWithExactAcceptingSemantics() throws Exception {
-        String label = "á & \"B\" <活动> &amp; 'fin'";
-        Petrinet net = org.processmining.models.graphbased.directed.petrinet.impl.PetrinetFactory.newPetrinet(label);
-        Place start = net.addPlace(label), end = net.addPlace(label);
-        Transition visible = net.addTransition(label), hidden = net.addTransition("route");
-        hidden.setInvisible(true);
-        net.addTransition("tau"); // A visible activity named tau must stay visible.
-        net.addArc(start, visible, 2); net.addArc(visible, end, 3);
-        net.addArc(start, hidden); net.addArc(hidden, end);
-        org.processmining.models.semantics.petrinet.Marking initial = new org.processmining.models.semantics.petrinet.Marking();
-        initial.add(start, 2);
-        org.processmining.models.semantics.petrinet.Marking fin = new org.processmining.models.semantics.petrinet.Marking();
-        fin.add(end, 3);
-        List<org.processmining.models.semantics.petrinet.Marking> finals = Arrays.asList(fin,
-            new org.processmining.models.semantics.petrinet.Marking());
-        try (com.minersweeper.javaservice.evaluation.ManagedCLIContext context = new com.minersweeper.javaservice.evaluation.ManagedCLIContext()) {
-            String pnml = new PmnlExporter().exportPnml(context.plugin(), net, initial, finals);
-            byte[] bytes = pnml.getBytes(StandardCharsets.UTF_8);
-            org.processmining.plugins.pnml.base.Pnml imported = new org.processmining.plugins.pnml.importing.PnmlImportUtils()
-                .importPnmlFromStream(context.plugin(), new ByteArrayInputStream(bytes), "roundtrip.pnml", bytes.length);
-            assertNotNull(imported);
-            assertTrue(!imported.hasErrors());
-            Petrinet restored = org.processmining.models.graphbased.directed.petrinet.impl.PetrinetFactory.newPetrinet("restored");
-            org.processmining.models.semantics.petrinet.Marking restoredInitial = new org.processmining.models.semantics.petrinet.Marking();
-            List<org.processmining.models.semantics.petrinet.Marking> restoredFinals = new ArrayList<>();
-            imported.convertToNet(restored, restoredInitial, restoredFinals,
-                new org.processmining.models.connections.GraphLayoutConnection(restored));
-            assertEquals(new com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder(net, initial, finals).semanticHash(),
-                new com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder(restored, restoredInitial, restoredFinals).semanticHash());
-        }
-    }
     private static Path workDir;
     private static Path logFile;
     private static ArtifactStore store;

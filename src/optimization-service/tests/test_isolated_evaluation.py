@@ -113,3 +113,22 @@ class IsolatedEvaluationTest(unittest.TestCase):
                         client.evaluate_pipeline('log', {}, ['fitness'])
                 self.assertTrue(client._pipeline_slots.acquire(blocking=False))
                 client._pipeline_slots.release()
+
+    def test_invalid_or_unavailable_capacity_never_publishes_a_pool(self):
+        valid = {'mode': 'isolated-jvm-pool-v1', 'workers': 2, 'http_timeout_seconds': 605}
+        for limits in (dict(valid, workers=0), dict(valid, workers=33),
+                       dict(valid, http_timeout_seconds=float('nan')), dict(valid, http_timeout_seconds=None), {}):
+            with self.subTest(limits=limits):
+                response = Mock()
+                response.json.return_value = limits
+                client = ProMServiceClient('http://service', timeout_seconds=10)
+                with patch('java_service_client.requests.get', return_value=response):
+                    if limits == {}:
+                        self.assertEqual({}, client.configure_pool())
+                    else:
+                        with self.assertRaises(EvaluationInfrastructureError): client.configure_pool()
+                self.assertIsNone(client._pipeline_slots)
+                self.assertEqual(10, client.timeout_seconds)
+        client = ProMServiceClient('http://service')
+        with patch('java_service_client.requests.get', side_effect=requests.ConnectionError('offline')):
+            with self.assertRaises(EvaluationInfrastructureError): client.configure_pool()

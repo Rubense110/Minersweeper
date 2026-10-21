@@ -105,10 +105,10 @@ public class CanonicalNetOrderTest {
         }
         return new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList());
     }
-    @Test public void trueTwinsArePrunedWithoutFactorialSearch() {
+    @Test(timeout = 10000) public void trueTwinsArePrunedWithoutFactorialSearch() {
         Petrinet n=PetrinetFactory.newPetrinet("twins");for(int i=0;i<40;i++)n.addPlace("");
-        assertEquals(new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList()).signature(),
-                     new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList()).signature());
+        assertEquals(new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList(),1_000_000L).signature(),
+                     new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList(),1_000_000L).signature());
     }
     @Test public void weightsAndAcceptanceArePartOfTheHash() {
         Model m=choice(1,false);String hash=new CanonicalNetOrder(m.net,m.initial,Arrays.asList(m.fin)).semanticHash();
@@ -140,6 +140,15 @@ public class CanonicalNetOrderTest {
         ExecutionChecks.check();
         try(ExecutionChecks.Deadline ignored=ExecutionChecks.within(1L)) {
             try{ExecutionChecks.check();fail();}catch(ExecutionChecks.DeadlineExceeded expected){}
+        }
+        ExecutionChecks.check();
+        try (ExecutionChecks.Work parent = ExecutionChecks.withinWork(1L)) {
+            ExecutionChecks.check();
+            try (ExecutionChecks.Work child = ExecutionChecks.withinWork(1L)) {
+                ExecutionChecks.check();
+            }
+            try { ExecutionChecks.check(); fail("Closing child must restore parent's exhausted budget"); }
+            catch (ExecutionChecks.WorkLimitExceeded expected) { }
         }
         ExecutionChecks.check();
     }

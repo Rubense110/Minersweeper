@@ -1,4 +1,5 @@
 import os
+from contextlib import ExitStack
 import sqlite3
 import tempfile
 import unittest
@@ -29,6 +30,7 @@ class JobStoreRuntimeTest(unittest.TestCase):
         )
         scoped_engine = create_engine(scoped_url, future=True)
 
+        store = None
         try:
             with admin_engine.begin() as connection:
                 connection.execute(text(f'CREATE SCHEMA "{schema}"'))
@@ -108,6 +110,8 @@ class JobStoreRuntimeTest(unittest.TestCase):
             self.assertEqual("[]", constraints)
             self.assertIsNone(persisted_feasibility)
         finally:
+            if store is not None:
+                store.engine.dispose()
             scoped_engine.dispose()
             admin_engine.dispose()
             cleanup_engine = create_engine(admin_url, future=True)
@@ -118,9 +122,10 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 cleanup_engine.dispose()
 
     def test_save_completed_experiment_persists_runtime_ms(self):
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
             db_path = os.path.join(tmp_dir, "runtime.db")
             store = JobStore(db_url=f"sqlite:///{db_path}")
+            cleanup.callback(store.engine.dispose)
 
             experiment_data = {
                 "experiment_id": "exp-1",
@@ -244,7 +249,7 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 self.assertFalse(JobStore._serialize_snapshot_solution(solution)["is_pareto"])
 
     def test_init_adds_runtime_ms_column_for_existing_schema(self):
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
             db_path = os.path.join(tmp_dir, "legacy.db")
             conn = sqlite3.connect(db_path)
             try:
@@ -306,6 +311,7 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 conn.close()
 
             store = JobStore(db_url=f"sqlite:///{db_path}")
+            cleanup.callback(store.engine.dispose)
             columns = {column["name"] for column in inspect(store.engine).get_columns("solutions")}
             self.assertIn("runtime_ms", columns)
             self.assertIn("metrics", columns)
@@ -332,9 +338,10 @@ class JobStoreRuntimeTest(unittest.TestCase):
             )
 
     def test_save_completed_experiment_sanitizes_non_finite_json_values(self):
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
             db_path = os.path.join(tmp_dir, "nan.db")
             store = JobStore(db_url=f"sqlite:///{db_path}")
+            cleanup.callback(store.engine.dispose)
 
             experiment_data = {
                 "experiment_id": "exp-nan",
@@ -372,9 +379,10 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 self.assertEqual(persisted.metrics, {"fitness": 0.5, "precision": 0.0})
 
     def test_save_completed_experiment_persists_snapshot_solutions(self):
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with tempfile.TemporaryDirectory() as tmp_dir, ExitStack() as cleanup:
             db_path = os.path.join(tmp_dir, "snapshots.db")
             store = JobStore(db_url=f"sqlite:///{db_path}")
+            cleanup.callback(store.engine.dispose)
 
             experiment_data = {
                 "experiment_id": "exp-snap",
@@ -512,6 +520,29 @@ class JobStoreRuntimeTest(unittest.TestCase):
             self.assertEqual(2, experiment["optimizer_config"]["n_partitions"])
             self.assertEqual(2, experiment["population_snapshots"][0]["cache_hits_since_previous"])
             self.assertEqual("eval-final", store.get_experiment_solutions("exp-snap")[0]["evaluation_id"])
+
+    def test_failed_replacement_restores_previous_population_snapshots_and_originals(self):
+        from exploration_fixtures import data, source
+        with tempfile.TemporaryDirectory() as directory:
+            store = JobStore("sqlite:///" + directory + "/rollback.db")
+            try:
+                old = source(1)
+                store.save_completed_experiment(data(), [old], [dict(old, snapshot_index=1, member_index=1)])
+                before = (store.get_experiment("original-exp"), store.get_experiment_solutions("original-exp"),
+                          store.get_experiment_snapshot_solutions("original-exp"), store.get_original_artifacts("original-exp"))
+                # 64 members force an intermediate SQL flush before the conflicting model.
+                replacements = [source(i, ("new", "population")) for i in range(1, 65)]
+                conflict = dict(replacements[0], arcs=[])
+                with self.assertRaisesRegex(ValueError, "conflicting graphs"):
+                    store.save_completed_experiment(data(), replacements + [conflict])
+                after = (store.get_experiment("original-exp"), store.get_experiment_solutions("original-exp"),
+                         store.get_experiment_snapshot_solutions("original-exp"), store.get_original_artifacts("original-exp"))
+                self.assertEqual(before, after)
+                with store._session_factory() as session:
+                    self.assertEqual(1, session.query(Solution).count())
+                    self.assertEqual(1, session.query(SnapshotSolution).count())
+            finally:
+                store.engine.dispose()
 
 
 if __name__ == "__main__":

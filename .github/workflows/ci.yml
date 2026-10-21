@@ -47,6 +47,11 @@ jobs:
           coverage xml
           coverage html
 
+      - name: Verify critical test oracles on disposable mutants
+        run: |
+          mkdir -p .out/coverage
+          python src/optimization-service/tests/check_mutations.py > .out/coverage/mutations.json
+
       - name: Upload Python coverage
         if: always()
         uses: actions/upload-artifact@v4
@@ -73,7 +78,16 @@ jobs:
 
       - name: Run Java service tests
         working-directory: src/mining-service
-        run: mvn -q test
+        run: mvn -q -Pcoverage test
+
+      - name: Upload Java coverage and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-coverage
+          path: |
+            src/mining-service/target/site/jacoco/
+            src/mining-service/target/surefire-reports/
 
   frontend-build:
     runs-on: ubuntu-latest
@@ -93,7 +107,27 @@ jobs:
 
       - name: Test frontend helpers with coverage
         working-directory: src/frontend-service
-        run: npm run test:coverage
+        run: |
+          set -o pipefail
+          npm run test:coverage | tee node-coverage.txt
+
+      - name: Install test browser
+        working-directory: src/frontend-service
+        run: npx playwright install --with-deps chromium
+
+      - name: Test React workflows in Chromium
+        working-directory: src/frontend-service
+        run: npm run test:browser
+
+      - name: Upload browser test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-tests
+          path: |
+            src/frontend-service/node-coverage.txt
+            src/frontend-service/playwright-report/
+            src/frontend-service/test-results/
 
       - name: Build frontend
         working-directory: src/frontend-service

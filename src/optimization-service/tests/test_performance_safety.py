@@ -1,4 +1,5 @@
 import os
+from contextlib import ExitStack
 import tempfile
 import unittest
 import uuid
@@ -19,8 +20,9 @@ from job_store import JobStore, ModelArtifact, Solution, SnapshotSolution
 class PerformanceSafetyTest(unittest.TestCase):
     def test_job_queue_has_a_bound_and_cancelled_jobs_free_capacity(self):
         from api.manager import OptimizationJobManager
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"OPT_MAX_QUEUED_JOBS": "2"}):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup, patch.dict(os.environ, {"OPT_MAX_QUEUED_JOBS": "2"}):
             manager = OptimizationJobManager("http://service", "sqlite:///" + os.path.join(directory, "jobs.db"), 30)
+            cleanup.callback(manager.job_store.engine.dispose)
             with patch("api.manager.threading.Thread"):
                 first = manager.submit({"log_path": "log.xes"})
                 manager.submit({"log_path": "log.xes"})
@@ -46,6 +48,38 @@ class PerformanceSafetyTest(unittest.TestCase):
         with patch.dict(os.environ, {"JAVA_CANCEL_GRACE_SECONDS": "0"}), patch.object(client, "cancel_evaluation", return_value={"experiment_id": "exp", "request_id": "other", "termination_confirmed": True}):
             with self.assertRaises(EvaluationTerminationUnconfirmed):
                 client._request_evaluation_cancel("exp", "req")
+
+    def test_pending_and_mismatched_statuses_require_a_matching_confirmation(self):
+        client = ProMServiceClient("http://service", experiment_id="exp")
+        responses = []
+        for experiment, request, confirmed in (("other", "req", True), ("exp", "other", True),
+                                                ("exp", "req", False), ("exp", "req", True)):
+            response = Mock()
+            response.json.return_value = dict(experiment_id=experiment, request_id=request, termination_confirmed=confirmed)
+            responses.append(response)
+        now = [0.]
+        def advance(seconds): now[0] += seconds
+        with patch.object(client, 'cancel_evaluation', return_value={}), \
+             patch('java_service_client.requests.get', side_effect=responses) as get, \
+             patch('java_service_client.time.monotonic', side_effect=lambda: now[0]), \
+             patch('java_service_client.time.sleep', side_effect=advance):
+            client._request_evaluation_cancel('exp', 'req')
+            self.assertEqual(4, get.call_count)
+
+    def test_polling_failure_or_expired_grace_never_confirms_termination(self):
+        client = ProMServiceClient("http://service", experiment_id="exp")
+        pending = Mock()
+        pending.json.return_value = {"termination_confirmed": False}
+        for failure in (None, requests.ConnectionError('status unavailable')):
+            with self.subTest(failure=failure):
+                now = [0.]
+                def advance(seconds): now[0] += seconds
+                with patch.object(client, 'cancel_evaluation', return_value={}), \
+                     patch('java_service_client.requests.get', return_value=pending, side_effect=failure), \
+                     patch('java_service_client.time.monotonic', side_effect=lambda: now[0]), \
+                     patch('java_service_client.time.sleep', side_effect=advance):
+                    with self.assertRaises(EvaluationTerminationUnconfirmed):
+                        client._request_evaluation_cancel('exp', 'req')
 
     def test_uncertain_termination_stops_other_candidates_instead_of_penalizing_one(self):
         control = ExecutionControl()
@@ -74,8 +108,9 @@ class PerformanceSafetyTest(unittest.TestCase):
         self.assertEqual(1, evaluator.call_count)
 
     def test_models_are_shared_across_snapshots_and_deleted_with_experiment(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
             store = JobStore(db_url="sqlite:///" + os.path.join(directory, "models.db"))
+            cleanup.callback(store.engine.dispose)
             self._check_shared_models(store)
 
     @unittest.skipUnless(os.getenv("TEST_POSTGRES_URL"), "TEST_POSTGRES_URL is required")
@@ -110,6 +145,11 @@ class PerformanceSafetyTest(unittest.TestCase):
             self.assertTrue(all(row.model_id == model_id and row.places == [] for row in session.query(SnapshotSolution)))
         self.assertEqual(solution["places"], store.get_experiment_solutions("exp")[0]["places"])
         store.save_completed_experiment(experiment, [solution], snapshots)
+        before = store.get_experiment_solutions("exp")
+        with self.assertRaisesRegex(ValueError, "conflicting graphs"):
+            store.save_completed_experiment(experiment, [solution, dict(solution, arcs=[{"source": "changed"}])])
+        self.assertEqual(before, store.get_experiment_solutions("exp"))
+        self.assertEqual(3, len(store.get_experiment_snapshot_solutions("exp")))
         self.assertTrue(store.delete_experiment("exp"))
         with store._session_factory() as session:
             self.assertEqual(0, session.query(ModelArtifact).count())

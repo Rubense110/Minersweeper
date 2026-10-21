@@ -1,0 +1,66 @@
+"""Check three critical test oracles on disposable source copies, never the checkout."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+SAVE = '''    manager.job_store.save_completed_experiment(
+        experiment_data, parsed_solutions, parsed_snapshot_solutions, parsed_population_snapshots
+    )'''
+CLEANUP = '''    if cleanup_artifacts:
+        _cleanup_persisted_experiment_artifacts(manager, request_data, job_id)'''
+CASES = [
+    ("SSE subscription leak", "api/job_routes.py",
+     "get_manager().unsubscribe_events(job_id, listener)", "pass",
+     "test_sse.JobEventStreamTest.test_disconnect_releases_subscription_without_waiting_for_an_event"),
+    ("Cleanup before database save", "api/manager_persistence.py",
+     SAVE + "\n" + CLEANUP, CLEANUP + "\n" + SAVE,
+     "test_manager_persistence.ManagerPersistenceTest.test_persist_completed_experiment_cleans_remote_artifacts_after_save"),
+    ("Confirmation for a different request", "java_service_client.py",
+     '                and cancelled.get("request_id") == request_id\n', "",
+     "test_performance_safety.PerformanceSafetyTest.test_cancellation_acknowledgement_for_other_request_is_not_confirmation"),
+]
+
+
+def run_test(root, test):
+    env = {**os.environ, "PYTHONPATH": str(root / "tests")}
+    return subprocess.run([sys.executable, "-m", "unittest", test], cwd=root,
+                          env=env, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=30)
+
+
+def main():
+    service = Path(__file__).resolve().parents[1]
+    report = []
+    for name, filename, original, mutant, test in CASES:
+        with tempfile.TemporaryDirectory(prefix="minersweeper-mutation-") as directory:
+            root = Path(directory)
+            shutil.copytree(service / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "tests").mkdir()
+            for path in (service / "tests").glob("*.py"):
+                shutil.copy(path, root / "tests" / path.name)
+            baseline = run_test(root, test)
+            if baseline.returncode:
+                raise AssertionError(f"Baseline failed for {name}:\n{baseline.stdout}")
+            path = root / "src" / filename
+            source = path.read_text()
+            if source.count(original) != 1:
+                raise AssertionError(f"Mutation anchor changed: {filename}")
+            path.write_text(source.replace(original, mutant))
+            # Avoid timestamp/size-dependent reuse of the baseline's bytecode.
+            for cache in (root / "src").rglob("__pycache__"):
+                shutil.rmtree(cache)
+            result = run_test(root, test)
+            method = test.rsplit(".", 1)[1]
+            if result.returncode != 1 or f"FAIL: {method} " not in result.stdout:
+                raise AssertionError(f"Mutation survived or failed outside its assertion: {name}\n{result.stdout}")
+            report.append({"mutation": name, "test": test, "baseline": "passed", "mutant": "detected"})
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()

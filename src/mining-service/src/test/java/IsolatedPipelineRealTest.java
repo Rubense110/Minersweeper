@@ -5,11 +5,14 @@ import com.minersweeper.javaservice.evaluation.isolation.*;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.*;
 
 public class IsolatedPipelineRealTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
     @Test public void realInductivePipelinePreservesSemanticDigestMetricsAndNativeArtifacts() throws Exception {
-        Path root=Files.createTempDirectory("isolated-real");Path log=TestFixtures.createTinyLog(root,"tiny.xes");
+        Path root=temporary.newFolder().toPath();Path log=TestFixtures.createTinyLog(root,"tiny.xes");
         ArtifactStore directStore=new ArtifactStore(root.resolve("direct").toString());
         PipelineRequest direct=TestFixtures.buildRequest("direct",log.toString(),TestFixtures.variantFilter(),TestFixtures.inductiveImf(),TestFixtures.defaultMetrics());
         direct.conformance_mode="replay-token";

@@ -1,4 +1,3 @@
-import os
 import unittest
 from unittest.mock import Mock, patch
 
@@ -273,6 +272,40 @@ class ProMServiceClientTest(unittest.TestCase):
                 pipeline={"miner": {}, "preprocessing": {}},
                 metrics=["fitness"],
             )
+
+    @patch("java_service_client.requests.post")
+    def test_artifact_batches_preserve_order_and_forward_options(self, post):
+        def respond(_url, *, json, timeout):
+            response = Mock()
+            response.json.return_value = {"artifacts": [{"evaluation_id": eid} for eid in json["evaluation_ids"]]}
+            return response
+        post.side_effect = respond
+        client = ProMServiceClient("http://service", experiment_id="exp")
+        for count, sizes in ((16, [16]), (17, [16, 1]), (49, [16, 16, 16, 1])):
+            with self.subTest(count=count):
+                post.reset_mock()
+                ids = [str(i) for i in range(count)]
+                artifacts = client.fetch_artifacts(ids, include_pnml=False, experiment_id="override")
+                self.assertEqual(ids, [a["evaluation_id"] for a in artifacts])
+                self.assertEqual(sizes, [len(c.kwargs["json"]["evaluation_ids"]) for c in post.call_args_list])
+                for call in post.call_args_list:
+                    self.assertEqual("override", call.kwargs["json"]["experiment_id"])
+                    self.assertFalse(call.kwargs["json"]["include_pnml"])
+
+    @patch("java_service_client.requests.post")
+    def test_artifact_batch_failure_is_not_returned_as_partial_success(self, post):
+        first = Mock()
+        first.json.return_value = {"artifacts": [{"evaluation_id": "first"}]}
+        client = ProMServiceClient("http://service", experiment_id="exp")
+        for error in (requests.ConnectionError("disconnected"), ValueError("invalid JSON")):
+            with self.subTest(error=type(error).__name__):
+                post.side_effect = [first, error]
+                with self.assertRaises(type(error)):
+                    client.fetch_artifacts([str(i) for i in range(33)])
+        post.side_effect = None
+        post.return_value.json.return_value = {"artifacts": {"wrong": "shape"}}
+        with self.assertRaisesRegex(ValueError, "format"):
+            client.fetch_artifacts(["a"])
 
 
 
