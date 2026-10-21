@@ -1,5 +1,4 @@
 import os
-import sys
 import random
 import unittest
 
@@ -8,9 +7,7 @@ from jmetal.util.comparator import DominanceWithConstraintsComparator
 from jmetal.util.evaluator import SequentialEvaluator
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from optimizer import PipelineNSGAIIIOptimizer, SeededPolynomialMutation, SeededSBXCrossover, ThreadPoolEvaluator
 from pareto import feasible_non_dominated_evaluation_ids

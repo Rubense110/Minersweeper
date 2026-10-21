@@ -12,6 +12,19 @@ jobs:
   optimization-tests:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: minersweeper_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d minersweeper_tests"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,12 +36,23 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        run: pip install -r src/optimization-service/requirements.txt
+        run: pip install -r src/optimization-service/requirements-test.txt
 
       - name: Run optimization service tests
         env:
-          PYTHONPATH: src/optimization-service/src
-        run: python -m unittest discover -s src/optimization-service/tests -p "test_*.py" -v
+          TEST_POSTGRES_URL: postgresql+psycopg://test:test@localhost:5432/minersweeper_tests
+        run: |
+          coverage run src/optimization-service/tests/run_tests.py --require-postgres
+          coverage report
+          coverage xml
+          coverage html
+
+      - name: Upload Python coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-coverage
+          path: .out/coverage/
 
   java-tests:
     runs-on: ubuntu-latest
@@ -66,6 +90,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: src/frontend-service
         run: npm install
+
+      - name: Test frontend helpers with coverage
+        working-directory: src/frontend-service
+        run: npm run test:coverage
 
       - name: Build frontend
         working-directory: src/frontend-service

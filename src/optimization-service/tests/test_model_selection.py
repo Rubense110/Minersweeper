@@ -1,13 +1,10 @@
 import os
-import sys
 import unittest
 
 import numpy as np
 from pymoo.decomposition.asf import ASF
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from model_selection import ModelSelectionUnavailable, normalize_slider_weights, select_weighted_model
 

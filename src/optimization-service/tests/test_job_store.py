@@ -1,6 +1,5 @@
 import os
 import sqlite3
-import sys
 import tempfile
 import unittest
 import math
@@ -11,9 +10,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from job_store import Base, JobStore, PopulationSnapshot, SnapshotSolution, Solution
 

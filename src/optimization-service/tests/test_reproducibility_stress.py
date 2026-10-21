@@ -3,7 +3,6 @@ import json
 import logging
 import os
 import random
-import sys
 import time
 import unittest
 import warnings
@@ -14,7 +13,7 @@ import numpy as np
 from jmetal.core.problem import FloatProblem
 from jmetal.core.solution import FloatSolution
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src')))
+import test_support  # Configure isolation before importing application modules.
 from optimizer import PipelineNSGAIIIOptimizer
 
 

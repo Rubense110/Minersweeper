@@ -48,3 +48,9 @@ __pycache__/*
 
 # Local working documentation
 /docs/
+
+# Test coverage and browser artifacts
+.coverage*
+!.coveragerc
+/src/frontend-service/test-results/
+/src/frontend-service/playwright-report/

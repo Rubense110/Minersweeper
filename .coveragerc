@@ -1,0 +1,13 @@
+[run]
+branch = True
+source = src/optimization-service/src
+
+[report]
+show_missing = True
+skip_empty = True
+
+[html]
+directory = .out/coverage/python
+
+[xml]
+output = .out/coverage/python.xml

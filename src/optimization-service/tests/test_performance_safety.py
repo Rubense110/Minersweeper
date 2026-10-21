@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import unittest
 import uuid
@@ -9,7 +8,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 import requests
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
+import test_support  # Configure isolation before importing application modules.
 from execution_control import ExecutionControl, EvaluationTerminationUnconfirmed
 from java_service_client import ProMServiceClient
 from pipeline_space import PipelineSearchSpace

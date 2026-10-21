@@ -6,14 +6,13 @@ import io
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
 import time
 import unittest
 import zipfile
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+import test_support  # Configure isolation before importing application modules.
 from job_store import JobStore, ModelArtifact
 from model_exploration.analysis import analyze, prepare_models, digest, fragment
 from model_exploration.importing import import_export, archive_files

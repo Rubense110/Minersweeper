@@ -1,14 +1,11 @@
 import os
 import queue
-import sys
 import threading
 import unittest
 from unittest.mock import Mock, patch
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from execution_control import ExecutionControl, ReproducibilityError
 from api.manager_runtime import finalize_cancelled_job, request_java_experiment_cancel, run_job

@@ -1,5 +1,4 @@
 import os
-import sys
 import unittest
 import math
 import copy
@@ -8,9 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from pipeline_space import PipelineSearchSpace
 from problem import PipelineOptimizationProblem

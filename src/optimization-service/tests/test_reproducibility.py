@@ -1,6 +1,5 @@
 import copy
 import os
-import sys
 import random
 import time
 import warnings
@@ -10,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import requests
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src')))
+import test_support  # Configure isolation before importing application modules.
 from optimizer import PipelineNSGAIIIOptimizer
 from seeded_nsgaiii import seeded_niching
 from jmetal.core.problem import FloatProblem

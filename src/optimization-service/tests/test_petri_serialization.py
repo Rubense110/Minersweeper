@@ -1,11 +1,8 @@
 import os
-import sys
 import unittest
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from api.petri import _build_petri_net_from_payload, _petri_from_pnml, _petri_from_v2_artifact
 

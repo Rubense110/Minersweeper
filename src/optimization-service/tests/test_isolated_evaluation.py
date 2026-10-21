@@ -1,5 +1,4 @@
 import os
-import sys
 import threading
 import time
 import unittest
@@ -7,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 import requests
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
+import test_support  # Configure isolation before importing application modules.
 from java_service_client import ProMServiceClient
 from execution_control import EvaluationInfrastructureError, ExecutionControl, JobCancelled
 from problem import PipelineOptimizationProblem

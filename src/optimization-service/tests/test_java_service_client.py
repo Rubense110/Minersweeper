@@ -1,14 +1,11 @@
 import os
-import sys
 import unittest
 from unittest.mock import Mock, patch
 
 import requests
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from java_service_client import ProMServiceClient
 from execution_control import JobCancelled

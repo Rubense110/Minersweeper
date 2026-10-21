@@ -1,3 +1,4 @@
+import test_support  # Configure isolation before importing application modules.
 import copy
 import time
 import unittest

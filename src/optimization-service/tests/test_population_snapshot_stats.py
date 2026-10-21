@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import threading
 import unittest
@@ -7,9 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 from api.manager_runtime import _interval_evaluation_stats, execute_job
 from execution_control import ExecutionControl

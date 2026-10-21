@@ -1,11 +1,10 @@
 import copy
 import os
-import sys
 import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src')))
+import test_support  # Configure isolation before importing application modules.
 
 from flask import Flask
 from api.petri_routes import bp

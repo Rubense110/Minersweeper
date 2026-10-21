@@ -1,12 +1,9 @@
 import os
 import queue
-import sys
 import unittest
 from unittest import mock
 
-SERVICE_SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
-if SERVICE_SRC not in sys.path:
-    sys.path.insert(0, SERVICE_SRC)
+import test_support  # Configure isolation before importing application modules.
 
 import api
 from api.manager import MAX_SAFE_SEED, _normalize_seed, OptimizationJobManager
@@ -177,7 +174,6 @@ class OptimizationApiTest(unittest.TestCase):
         body = response.get_json()
         self.assertEqual("3.1.0", body["openapi"])
         self.assertIn("/optimizations", body["paths"])
-        self.assertIn("/docs", ["/docs"])  # route existence is tested separately
         self.assertEqual("Minersweeper Optimization API", body["info"]["title"])
 
     def test_swagger_ui(self):
