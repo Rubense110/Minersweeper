@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.Test;
@@ -156,6 +157,89 @@ public class LogLoaderCacheTest {
         } finally {
             deleteRecursively(tempDir);
         }
+    }
+
+    @Test(timeout = 10000)
+    public void evictionDuringLoadStillPublishesTheCompletedLog() throws Exception {
+        Path tempDir = Files.createTempDirectory("log-loader-evict-loading");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        XLog[] parsed = new XLog[2];
+        LogLoader loader = blockingFirstLoad(tempDir, entered, release, calls, parsed);
+        LogLoader.LogAccess[] results = new LogLoader.LogAccess[1];
+        Throwable[] failures = new Throwable[1];
+        Path log = TestFixtures.createTinyLog(tempDir, "sample.xes");
+        Thread worker = new Thread(() -> runLoad(loader, log, results, failures, 0));
+        try {
+            worker.start();
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            loader.evictExperiment("run_1");
+            release.countDown();
+            worker.join(5000);
+            assertFalse(worker.isAlive());
+            assertNoFailure(failures[0]);
+
+            LogLoader.LogAccess cached = loader.loadForExperiment("run_1", log.getFileName().toString());
+            assertFalse(results[0].cacheHit());
+            assertTrue(cached.cacheHit());
+            assertSame(results[0].log(), cached.log());
+            assertEquals(1, calls.get());
+        } finally {
+            release.countDown();
+            worker.join(5000);
+            deleteRecursively(tempDir);
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void olderParseUsesTheReplacementCachedLogAfterEviction() throws Exception {
+        Path tempDir = Files.createTempDirectory("log-loader-replaced-loading");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        XLog[] parsed = new XLog[2];
+        LogLoader loader = blockingFirstLoad(tempDir, entered, release, calls, parsed);
+        LogLoader.LogAccess[] results = new LogLoader.LogAccess[1];
+        Throwable[] failures = new Throwable[1];
+        Path log = TestFixtures.createTinyLog(tempDir, "sample.xes");
+        Thread worker = new Thread(() -> runLoad(loader, log, results, failures, 0));
+        try {
+            worker.start();
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            loader.evictExperiment("run_1");
+            LogLoader.LogAccess replacement = loader.loadForExperiment("run_1", log.getFileName().toString());
+            release.countDown();
+            worker.join(5000);
+            assertFalse(worker.isAlive());
+            assertNoFailure(failures[0]);
+
+            assertFalse(replacement.cacheHit());
+            assertFalse(results[0].cacheHit());
+            assertNotSame(parsed[0], replacement.log());
+            assertSame(replacement.log(), results[0].log());
+            assertSame(replacement.log(), loader.loadForExperiment("run_1", log.getFileName().toString()).log());
+            assertEquals(2, calls.get());
+        } finally {
+            release.countDown();
+            worker.join(5000);
+            deleteRecursively(tempDir);
+        }
+    }
+
+    private static LogLoader blockingFirstLoad(Path root, CountDownLatch entered, CountDownLatch release,
+        AtomicInteger calls, XLog[] parsed) {
+        return new LogLoader(root) {
+            @Override public XLog loadLog(File file) throws Exception {
+                int index = calls.getAndIncrement();
+                if (index == 0) {
+                    entered.countDown();
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("load was not released");
+                }
+                parsed[index] = super.loadLog(file);
+                return parsed[index];
+            }
+        };
     }
 
     private static void runLoad(

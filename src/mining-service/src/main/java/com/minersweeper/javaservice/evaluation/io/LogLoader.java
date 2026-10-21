@@ -99,15 +99,8 @@ public class LogLoader {
                     // A waiter can publish first; the thread that parsed still reports a miss.
                     return shouldRun ? LogAccess.miss(cached.log, resolvedPath) : LogAccess.hit(cached.log, resolvedPath);
                 }
-                if (loadingByExperiment.get(key) == loading && loading.path.equals(resolvedPath)) {
-                    logsByExperiment.put(key, new CachedLog(resolvedPath, loaded));
-                    trimToMaxSize();
-                    return shouldRun ? LogAccess.miss(loaded, resolvedPath) : LogAccess.hit(loaded, resolvedPath);
-                }
-                CachedLog refreshed = logsByExperiment.get(key);
-                if (refreshed != null && refreshed.path.equals(resolvedPath)) {
-                    return LogAccess.hit(refreshed.log, resolvedPath);
-                }
+                // The monitor keeps the cache unchanged since the lookup above.
+                // A completed parse is still published if its loading entry was evicted or replaced.
                 logsByExperiment.put(key, new CachedLog(resolvedPath, loaded));
                 trimToMaxSize();
                 return shouldRun ? LogAccess.miss(loaded, resolvedPath) : LogAccess.hit(loaded, resolvedPath);
