@@ -387,91 +387,71 @@ def _error_responses(*status_codes: str) -> Dict[str, Any]:
     }
 
 
+def _operation(tag: str, operation_id: str, summary: str, **details: Any) -> Dict[str, Any]:
+    return {"tags": [tag], "summary": summary, "operationId": operation_id, **details}
+
+
 def _paths() -> Dict[str, Any]:
     return {
         "/health": {
-            "get": {
-                "tags": ["system"],
-                "summary": "Service health check",
-                "operationId": "health",
-                "responses": {
+            "get": _operation("system", "health", "Service health check",
+                responses={
                     "200": _json_response("HealthResponse", "Service is healthy")
                 },
-            }
+            )
         },
         "/logs": {
-            "get": {
-                "tags": ["system"],
-                "summary": "List available XES logs",
-                "operationId": "listLogs",
-                "responses": {
+            "get": _operation("system", "listLogs", "List available XES logs",
+                responses={
                     "200": _json_response("LogsResponse", "Available logs under LOGS_ROOT")
                 },
-            }
+            )
         },
         "/optimizations": {
-            "get": {
-                "tags": ["jobs"],
-                "summary": "List optimization jobs",
-                "operationId": "listOptimizations",
-                "responses": {
+            "get": _operation("jobs", "listOptimizations", "List optimization jobs",
+                responses={
                     "200": _json_response("JobsResponse", "Jobs currently known by the service")
                 },
-            },
-            "post": {
-                "tags": ["jobs"],
-                "summary": "Create an optimization job",
-                "operationId": "createOptimization",
-                "requestBody": _json_request("OptimizationRequest"),
-                "responses": {
+            ),
+            "post": _operation("jobs", "createOptimization", "Create an optimization job",
+                requestBody=_json_request("OptimizationRequest"),
+                responses={
                     "202": _json_response("Job", "Job accepted and queued"),
                     **_error_responses("400"),
                 },
-            },
+            ),
         },
         "/optimizations/{job_id}": {
-            "get": {
-                "tags": ["jobs"],
-                "summary": "Get one optimization job",
-                "operationId": "getOptimization",
-                "parameters": [_path_parameter("job_id", value_format="uuid")],
-                "responses": {
+            "get": _operation("jobs", "getOptimization", "Get one optimization job",
+                parameters=[_path_parameter("job_id", value_format="uuid")],
+                responses={
                     "200": _json_response("Job", "Job state"),
                     **_error_responses("404"),
                 },
-            }
+            )
         },
         "/optimizations/{job_id}/cancel": {
-            "post": {
-                "tags": ["jobs"],
-                "summary": "Request cancellation of an optimization job",
-                "operationId": "cancelOptimization",
-                "parameters": [_path_parameter("job_id", value_format="uuid")],
-                "responses": {
+            "post": _operation("jobs", "cancelOptimization", "Request cancellation of an optimization job",
+                parameters=[_path_parameter("job_id", value_format="uuid")],
+                responses={
                     "202": _json_response("Job", "Cancellation accepted"),
                     **_error_responses("404", "409"),
                 },
-            }
+            )
         },
         "/optimizations/{job_id}/progress": {
-            "get": {
-                "tags": ["jobs"],
-                "summary": "Get job progress",
-                "operationId": "getOptimizationProgress",
-                "parameters": [_path_parameter("job_id", value_format="uuid")],
-                "responses": {
+            "get": _operation("jobs", "getOptimizationProgress", "Get job progress",
+                parameters=[_path_parameter("job_id", value_format="uuid")],
+                responses={
                     "200": _json_response("JobProgress", "Progress snapshot"),
                     **_error_responses("404"),
                 },
-            }
+            )
         },
         "/optimizations/{job_id}/events": {
-            "get": {
-                "tags": ["jobs"],
-                "summary": "Stream job events as server-sent events",
-                "operationId": "streamOptimizationEvents",
-                "parameters": [_path_parameter("job_id", value_format="uuid")],
-                "responses": {
+            "get": _operation("jobs", "streamOptimizationEvents", "Stream job events as server-sent events",
+                parameters=[_path_parameter("job_id", value_format="uuid")],
+                responses={
                     "200": {
                         "description": "SSE stream with status_changed, progress and result_ready events",
                         "content": {
@@ -485,50 +465,38 @@ def _paths() -> Dict[str, Any]:
                     },
                     **_error_responses("404"),
                 },
-            }
+            )
         },
         "/optimizations/{job_id}/solutions": {
-            "get": {
-                "tags": ["jobs"],
-                "summary": "Get job solutions",
-                "operationId": "getOptimizationSolutions",
-                "parameters": [
+            "get": _operation("jobs", "getOptimizationSolutions", "Get job solutions",
+                parameters=[
                     _path_parameter("job_id", value_format="uuid"),
                     _query_parameter("scope", {"type": "string", "enum": ["pareto", "all"], "default": "pareto"}),
                 ],
-                "responses": {
+                responses={
                     "200": _json_response("SolutionsResponse", "Solutions for a completed job"),
                     **_error_responses("400", "404", "409"),
                 },
-            }
+            )
         },
         "/experiments": {
-            "get": {
-                "tags": ["experiments"],
-                "summary": "List persisted experiments",
-                "operationId": "listExperiments",
-                "responses": {
+            "get": _operation("experiments", "listExperiments", "List persisted experiments",
+                responses={
                     "200": _json_response("ExperimentsResponse", "Persisted experiments")
                 },
-            }
+            )
         },
         "/experiments/{experiment_id}": {
-            "get": {
-                "tags": ["experiments"],
-                "summary": "Get one experiment",
-                "operationId": "getExperiment",
-                "parameters": [_path_parameter("experiment_id")],
-                "responses": {
+            "get": _operation("experiments", "getExperiment", "Get one experiment",
+                parameters=[_path_parameter("experiment_id")],
+                responses={
                     "200": _json_response("Experiment", "Experiment metadata"),
                     **_error_responses("404"),
                 },
-            },
-            "delete": {
-                "tags": ["experiments"],
-                "summary": "Delete one persisted experiment",
-                "operationId": "deleteExperiment",
-                "parameters": [_path_parameter("experiment_id")],
-                "responses": {
+            ),
+            "delete": _operation("experiments", "deleteExperiment", "Delete one persisted experiment",
+                parameters=[_path_parameter("experiment_id")],
+                responses={
                     "200": {
                         "description": "Experiment deleted",
                         "content": {
@@ -546,43 +514,34 @@ def _paths() -> Dict[str, Any]:
                     },
                     **_error_responses("404"),
                 },
-            },
+            ),
         },
         "/experiments/{experiment_id}/solutions": {
-            "get": {
-                "tags": ["experiments"],
-                "summary": "Get persisted experiment solutions",
-                "operationId": "getExperimentSolutions",
-                "parameters": [
+            "get": _operation("experiments", "getExperimentSolutions", "Get persisted experiment solutions",
+                parameters=[
                     _path_parameter("experiment_id"),
                     _query_parameter("scope", {"type": "string", "enum": ["pareto", "all"], "default": "all"}),
                 ],
-                "responses": {
+                responses={
                     "200": _json_response("SolutionsResponse", "Persisted solutions"),
                     **_error_responses("400", "404"),
                 },
-            }
+            )
         },
         "/experiments/{experiment_id}/select-model": {
-            "post": {
-                "tags": ["experiments"],
-                "summary": "Select one model from an experiment result set",
-                "operationId": "selectExperimentModel",
-                "parameters": [_path_parameter("experiment_id")],
-                "requestBody": _json_request("ModelSelectionRequest", required=False),
-                "responses": {
+            "post": _operation("experiments", "selectExperimentModel", "Select one model from an experiment result set",
+                parameters=[_path_parameter("experiment_id")],
+                requestBody=_json_request("ModelSelectionRequest", required=False),
+                responses={
                     "200": _json_response("ModelSelectionResponse", "Model selection result"),
                     **_error_responses("400", "404", "409"),
                 },
-            }
+            )
         },
         "/experiments/{experiment_id}/download": {
-            "get": {
-                "tags": ["experiments"],
-                "summary": "Download experiment export as ZIP",
-                "operationId": "downloadExperiment",
-                "parameters": [_path_parameter("experiment_id")],
-                "responses": {
+            "get": _operation("experiments", "downloadExperiment", "Download experiment export as ZIP",
+                parameters=[_path_parameter("experiment_id")],
+                responses={
                     "200": {
                         "description": "ZIP archive with experiment data",
                         "content": {
@@ -593,16 +552,13 @@ def _paths() -> Dict[str, Any]:
                     },
                     **_error_responses("404"),
                 },
-            }
+            )
         },
         "/petri/render": {
-            "post": {
-                "tags": ["petri"],
-                "summary": "Render a Petri net as SVG or PNG",
-                "operationId": "renderPetri",
-                "parameters": [_query_parameter("format", {"type": "string", "enum": ["svg", "png"], "default": "svg"})],
-                "requestBody": _json_request("PetriRenderRequest"),
-                "responses": {
+            "post": _operation("petri", "renderPetri", "Render a Petri net as SVG or PNG",
+                parameters=[_query_parameter("format", {"type": "string", "enum": ["svg", "png"], "default": "svg"})],
+                requestBody=_json_request("PetriRenderRequest"),
+                responses={
                     "200": {
                         "description": "Rendered Petri net image",
                         "content": {
@@ -612,7 +568,7 @@ def _paths() -> Dict[str, Any]:
                     },
                     **_error_responses("400", "500"),
                 },
-            }
+            )
         },
     }
 

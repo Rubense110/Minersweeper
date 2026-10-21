@@ -94,23 +94,25 @@ public final class OpenApiDocs {
         return paths;
     }
 
-    private static Map<String, Object> healthPath() {
+    private static Map<String, Object> operation(String tag, String id, String summary) {
         Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("system"));
-        operation.put("summary", "Service health");
-        operation.put("operationId", "getHealth");
+        operation.put("tags", Arrays.<Object>asList(tag));
+        operation.put("summary", summary);
+        operation.put("operationId", id);
+        return operation;
+    }
+
+    private static Map<String, Object> healthPath() {
+        Map<String, Object> operation = operation("system", "getHealth", "Service health");
         Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response(200, "Coordinator available; returns isolated worker capacity and transport budget", inlineHealthSchema()));
-        responseMap.put("503", response(503, "Worker recovery unavailable; admission closed", schemaRef("ErrorResponse")));
+        responseMap.put("200", response("Coordinator available; returns isolated worker capacity and transport budget", inlineHealthSchema()));
+        responseMap.put("503", response("Worker recovery unavailable; admission closed", schemaRef("ErrorResponse")));
         operation.put("responses", responseMap);
         return singleMethod("get", operation);
     }
 
     private static Map<String, Object> pipelinePath() {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("evaluation"));
-        operation.put("summary", "Evaluate a mining pipeline");
-        operation.put("operationId", "evaluatePipeline");
+        Map<String, Object> operation = operation("evaluation", "evaluatePipeline", "Evaluate a mining pipeline");
         operation.put(
             "description",
             "Runs one pipeline in a reusable isolated JVM. A deadline triggers cancellation and verified process replacement before a recoverable timeout response. Discovers a Petri net and checks feasibility. Rejected models return empty metrics and metrics_status=skipped_infeasible; admitted models compute requested metrics."
@@ -118,9 +120,9 @@ public final class OpenApiDocs {
         operation.put("requestBody", jsonRequestBody(schemaRef("PipelineRequest"), true));
 
         Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response(200, "Pipeline evaluation completed", schemaRef("PipelineResponse")));
-        responseMap.put("504", response(504, "Evaluation timed out; worker stopped and replaced; candidate may be penalized", schemaRef("ErrorResponse")));
-        responseMap.put("503", response(503, "Capacity or recovery failure; not a candidate quality result", schemaRef("ErrorResponse")));
+        responseMap.put("200", response("Pipeline evaluation completed", schemaRef("PipelineResponse")));
+        responseMap.put("504", response("Evaluation timed out; worker stopped and replaced; candidate may be penalized", schemaRef("ErrorResponse")));
+        responseMap.put("503", response("Capacity or recovery failure; not a candidate quality result", schemaRef("ErrorResponse")));
         responseMap.put("400", errorResponse("Invalid JSON or invalid request payload"));
         responseMap.put("409", errorResponse("Experiment was cancelled while the evaluation was running"));
         // 503 also includes explicit reproducibility safety cutoffs from a worker.
@@ -130,14 +132,11 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> artifactsBulkPath() {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("artifacts"));
-        operation.put("summary", "Fetch stored artifacts for one or more evaluations");
-        operation.put("operationId", "fetchArtifactsBulk");
+        Map<String, Object> operation = operation("artifacts", "fetchArtifactsBulk", "Fetch stored artifacts for one or more evaluations");
         operation.put("requestBody", jsonRequestBody(schemaRef("ArtifactBulkRequest"), true));
 
         Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response(200, "Artifacts found", schemaRef("ArtifactBulkResponse")));
+        responseMap.put("200", response("Artifacts found", schemaRef("ArtifactBulkResponse")));
         responseMap.put("400", errorResponse("Invalid JSON or invalid request payload"));
         responseMap.put("404", errorResponse("One or more evaluation ids were not found"));
         responseMap.put("500", errorResponse("Artifact loading failed"));
@@ -146,14 +145,11 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> cancelPath() {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("experiments"));
-        operation.put("summary", "Request cancellation of an experiment");
-        operation.put("operationId", "cancelExperiment");
+        Map<String, Object> operation = operation("experiments", "cancelExperiment", "Request cancellation of an experiment");
         operation.put("parameters", Arrays.<Object>asList(experimentIdParameter()));
 
         Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response(200, "Cancellation request accepted", schemaRef("ExperimentCancelResponse")));
+        responseMap.put("200", response("Cancellation request accepted", schemaRef("ExperimentCancelResponse")));
         responseMap.put("400", errorResponse("Invalid experiment id"));
         responseMap.put("500", errorResponse("Cancellation request failed"));
         operation.put("responses", responseMap);
@@ -161,14 +157,11 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> evaluationCancelPath() {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("experiments"));
-        operation.put("summary", "Request cancellation of one evaluation");
-        operation.put("operationId", "cancelEvaluation");
+        Map<String, Object> operation = operation("experiments", "cancelEvaluation", "Request cancellation of one evaluation");
         operation.put("parameters", Arrays.<Object>asList(experimentIdParameter(), requestIdParameter()));
 
         Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response(200, "Cancellation request accepted", schemaRef("EvaluationCancelResponse")));
+        responseMap.put("200", response("Cancellation request accepted", schemaRef("EvaluationCancelResponse")));
         responseMap.put("400", errorResponse("Invalid experiment or request id"));
         responseMap.put("500", errorResponse("Cancellation request failed"));
         operation.put("responses", responseMap);
@@ -176,16 +169,13 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> evaluationStatusPath() {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("experiments"));
-        operation.put("summary", "Check whether a registered evaluation has terminated");
-        operation.put("operationId", "getEvaluationStatus");
+        Map<String, Object> operation = operation("experiments", "getEvaluationStatus", "Check whether a registered evaluation has terminated");
         operation.put("parameters", Arrays.<Object>asList(experimentIdParameter(), requestIdParameter()));
         Map<String, Object> schema = objectSchema("experiment_id", "request_id", "termination_confirmed");
         schema.put("properties", properties(property("experiment_id", scalarSchema("string")),
             property("request_id", scalarSchema("string")), property("termination_confirmed", terminationSchema())));
         Map<String, Object> responses = new LinkedHashMap<String, Object>();
-        responses.put("200", response(200, "True only after execution has left its registered scope; null means unknown", schema));
+        responses.put("200", response("True only after execution has left its registered scope; null means unknown", schema));
         responses.put("400", errorResponse("Invalid identifiers"));
         operation.put("responses", responses);
         return singleMethod("get", operation);
@@ -201,14 +191,11 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> cleanupPath() {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList("experiments"));
-        operation.put("summary", "Delete persisted artifacts for an experiment");
-        operation.put("operationId", "cleanupExperiment");
+        Map<String, Object> operation = operation("experiments", "cleanupExperiment", "Delete persisted artifacts for an experiment");
         operation.put("parameters", Arrays.<Object>asList(experimentIdParameter()));
 
         Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response(200, "Cleanup completed", schemaRef("ExperimentCleanupResponse")));
+        responseMap.put("200", response("Cleanup completed", schemaRef("ExperimentCleanupResponse")));
         responseMap.put("400", errorResponse("Invalid experiment id"));
         responseMap.put("500", errorResponse("Cleanup failed"));
         operation.put("responses", responseMap);
@@ -535,7 +522,7 @@ public final class OpenApiDocs {
         return ref;
     }
 
-    private static Map<String, Object> response(int status, String description, Object schema) {
+    private static Map<String, Object> response(String description, Object schema) {
         Map<String, Object> response = new LinkedHashMap<String, Object>();
         response.put("description", description);
         Map<String, Object> json = new LinkedHashMap<String, Object>();
@@ -547,7 +534,7 @@ public final class OpenApiDocs {
     }
 
     private static Map<String, Object> errorResponse(String description) {
-        return response(0, description, schemaRef("ErrorResponse"));
+        return response(description, schemaRef("ErrorResponse"));
     }
 
     private static Map<String, Object> jsonRequestBody(Object schema, boolean required) {
