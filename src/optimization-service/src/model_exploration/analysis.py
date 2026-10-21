@@ -13,6 +13,7 @@ import json
 import time
 
 from .importing import GRAPH_FIELDS, validate_original
+from petri import validate_graph
 
 VERSION = 'structural-exploration-v1.4'
 REPRESENTATIONS = ('petri', 'bpmn')
@@ -29,30 +30,6 @@ def digest(value):
 
 def is_activity(node):
     return node['kind'] == 'task' or (node['kind'] == 'transition' and not node.get('invisible'))
-
-
-def validate_graph(row):
-    nodes = row['places'] + row['transitions']
-    ids = [n['id'] for n in nodes]
-    if len(ids) != len(set(ids)) or any(not i for i in ids):
-        raise ValueError('IDs de nodos vacíos o duplicados.')
-    kinds = {p['id']: 'place' for p in row['places']}
-    kinds.update({t['id']: 'transition' for t in row['transitions']})
-    arcs = row['arcs']
-    if len({a['id'] for a in arcs}) != len(arcs):
-        raise ValueError('IDs de arcos duplicados.')
-    for a in arcs:
-        w = a.get('weight', 1)
-        if a['source'] not in kinds or a['target'] not in kinds or kinds[a['source']] == kinds[a['target']]:
-            raise ValueError('Arco inválido: la red debe ser bipartita y referenciar nodos existentes.')
-        if isinstance(w, bool) or not isinstance(w, int) or w < 1:
-            raise ValueError('Peso de arco inválido.')
-    for marking in [row['initial_marking'], *row['final_markings']]:
-        seen = set()
-        for e in marking:
-            if kinds.get(e['place_id']) != 'place' or e['place_id'] in seen or not isinstance(e['tokens'], int) or isinstance(e['tokens'], bool) or e['tokens'] < 1:
-                raise ValueError('Marking inválido.')
-            seen.add(e['place_id'])
 
 
 def prepare_models(solutions, originals):

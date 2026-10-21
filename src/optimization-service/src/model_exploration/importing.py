@@ -11,7 +11,7 @@ import zipfile
 from datetime import datetime, timezone
 
 
-GRAPH_FIELDS = ('places', 'transitions', 'arcs', 'initial_marking', 'final_marking', 'final_markings')
+from petri import GRAPH_FIELDS, validate_graph
 MAX_BYTES = 64 * 1024 * 1024
 MAX_MODELS = 500
 
@@ -70,7 +70,7 @@ def graph_signature(graph):
 
 
 def validate_original(row, pnml: bytes, metadata: dict) -> dict:
-    from api.petri import _petri_from_v2_artifact
+    from petri import _petri_from_v2_artifact
     if metadata.get('model_schema_version') not in (2, 3):
         raise ValueError('La exploración requiere metadata semántica de versión 2 o 3.')
     if metadata.get('evaluation_id') != row.get('evaluation_id'):
@@ -134,7 +134,6 @@ def import_export(store, content: bytes, supplementary: dict[str, bytes] | None 
             raise ValueError(f'Falta el PNML original o su metadata para {evaluation}. Adjunta los pares originales.')
         metadata = json.loads(metadata_bytes)
         original = validate_original(row, pnml, metadata)
-        from .analysis import validate_graph
         validate_graph(row)
         if item.get('pnml_sha256') and item['pnml_sha256'] != original['pnml_sha256']:
             raise ValueError(f'Hash de PNML incorrecto: {evaluation}.')

@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 
 
 import test_support  # Configure isolation before importing application modules.
@@ -7,6 +11,16 @@ from api.petri import _build_petri_net_from_payload, _petri_from_pnml, _petri_fr
 
 
 class PetriPnmlSerializationTest(unittest.TestCase):
+    def test_standalone_petri_and_exploration_do_not_initialize_http_or_database(self):
+        result = subprocess.run(
+            [sys.executable, "-c", "import sys, petri, model_exploration.analysis, model_exploration.bpmn; "
+             "assert 'api' not in sys.modules; assert 'job_store' not in sys.modules; "
+             "assert petri._petri_from_pnml('<pnml/>') == ([], [], [], [], [])"],
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_petri_from_pnml_extracts_markings_and_invisibility(self):
         pnml = """
         <pnml>

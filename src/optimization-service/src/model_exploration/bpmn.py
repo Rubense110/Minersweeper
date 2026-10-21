@@ -14,7 +14,7 @@ from .analysis import _check, digest
 def _convert_model_graph(model, cancel=None):
     _check(cancel)
     # Reuse the renderer's guarded import (Docker exec can have parent PID 0).
-    from api.petri import _ensure_pm4py_loaded
+    from petri import _ensure_pm4py_loaded
     _ensure_pm4py_loaded()
     from pm4py.objects.bpmn.obj import BPMN
 

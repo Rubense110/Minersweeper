@@ -1,5 +1,5 @@
 """Static PM4Py BPMN images using the existing variability conversion."""
-from .petri import (_build_petri_net_from_payload, _marking_from_payload,
+from petri import (_build_petri_net_from_payload, _marking_from_payload,
                     _final_marking_payload, _ensure_pm4py_loaded)
 
 

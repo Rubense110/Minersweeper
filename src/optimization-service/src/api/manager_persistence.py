@@ -4,11 +4,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from java_service_client import ProMServiceClient
-from model_quality import validate_v3_feasibility
 from pareto import has_evaluation_error
 
 from .common import LOGGER, _parse_utc_iso, _to_int_or_none
-from .petri import _petri_from_pnml, _petri_from_v2_artifact
+from petri import GRAPH_FIELDS, SEMANTIC_FIELDS, prepare_artifact
 from .serialization import _compact_pipeline_for_storage
 
 
@@ -95,27 +94,8 @@ def persist_completed_experiment(
                 evaluation_id = artifact.get("evaluation_id")
                 if not evaluation_id:
                     continue
-                schema = artifact.get("model_schema_version")
-                if schema in (2, 3):
-                    graph = _petri_from_v2_artifact(artifact)
-                elif schema is None:
-                    places, transitions, arcs, initial, finals = _petri_from_pnml(str(artifact.get("pnml") or ""))
-                    initial = artifact["initial_marking"] if isinstance(artifact.get("initial_marking"), list) else initial
-                    finals = artifact["final_markings"] if isinstance(artifact.get("final_markings"), list) else finals
-                    graph = (places, transitions, arcs, initial, finals[0] if finals else [], finals)
-                else:
-                    raise ValueError(f"unsupported model_schema_version: {schema}")
-                # Keep each original once per evaluation; solutions reference the same object.
-                artifacts_by_evaluation_id[str(evaluation_id)] = {
-                    key: artifact.get(key) for key in (
-                        "model_schema_version", "visible_transition_count", "is_feasible", "constraint_violations"
-                    )
-                }
-                artifacts_by_evaluation_id[str(evaluation_id)]["_graph"] = graph
-                artifacts_by_evaluation_id[str(evaluation_id)]["original_pnml"] = artifact.get("pnml")
-                artifacts_by_evaluation_id[str(evaluation_id)]["original_metadata"] = {
-                    key: value for key, value in artifact.items() if key != "pnml"
-                }
+                # Share the prepared original across population and snapshot members.
+                artifacts_by_evaluation_id[str(evaluation_id)] = prepare_artifact(artifact)
             if artifacts:
                 del artifact
             del artifacts
@@ -125,59 +105,25 @@ def persist_completed_experiment(
     parsed_snapshot_solutions: List[Dict[str, Any]] = []
 
     def parse_solution_payload(solution: Dict[str, Any]) -> Dict[str, Any]:
-        places: List[Dict[str, Any]] = []
-        transitions: List[Dict[str, Any]] = []
-        arcs: List[Dict[str, Any]] = []
-        initial_marking: List[Dict[str, Any]] = []
-        final_marking: List[Dict[str, Any]] = []
-        final_markings: List[List[Dict[str, Any]]] = []
-        model_schema_version = solution.get("model_schema_version")
-        visible_transition_count = solution.get("visible_transition_count")
-        is_feasible = solution.get("is_feasible")
-        constraint_violations = solution.get("constraint_violations", [])
-
+        graph = {key: [] for key in GRAPH_FIELDS}
+        metadata = {key: solution.get(key) for key in SEMANTIC_FIELDS}
+        metadata["constraint_violations"] = solution.get("constraint_violations", [])
+        model_schema_version = metadata["model_schema_version"]
         evaluation_id = solution.get("evaluation_id")
+        artifact = artifacts_by_evaluation_id.get(str(evaluation_id), {})
         if evaluation_id:
-            artifact = artifacts_by_evaluation_id.get(str(evaluation_id))
             if artifact:
-                artifact_schema_version = artifact.get("model_schema_version")
-                if (
-                    model_schema_version is not None
-                    and artifact_schema_version != model_schema_version
-                ):
+                artifact_schema_version = artifact["model_schema_version"]
+                if model_schema_version is not None and artifact_schema_version != model_schema_version:
                     raise ValueError("solution and artifact model_schema_version do not match")
-                model_schema_version = artifact_schema_version
-                if model_schema_version in (2, 3):
-                    (
-                        places,
-                        transitions,
-                        arcs,
-                        initial_marking,
-                        final_marking,
-                        final_markings,
-                    ) = artifact["_graph"]
-                    visible_transition_count = artifact.get("visible_transition_count")
-                    is_feasible = artifact.get("is_feasible")
-                    constraint_violations = artifact.get("constraint_violations")
-                    if model_schema_version == 3:
-                        validate_v3_feasibility(visible_transition_count, is_feasible, constraint_violations)
-                    else:
-                        if not isinstance(visible_transition_count, int) or isinstance(visible_transition_count, bool):
-                            raise ValueError("v2 artifact is missing visible_transition_count")
-                        if not isinstance(is_feasible, bool) or not isinstance(constraint_violations, list):
-                            raise ValueError("v2 artifact is missing feasibility metadata")
-                        expected_violations = [] if is_feasible else ["NO_VISIBLE_TRANSITIONS"]
-                        if (
-                            is_feasible != (visible_transition_count > 0)
-                            or constraint_violations != expected_violations
-                        ):
-                            raise ValueError("v2 artifact has inconsistent feasibility metadata")
-                elif model_schema_version is None:
-                    places, transitions, arcs, initial_marking, final_marking, final_markings = artifact["_graph"]
-                else:
-                    raise ValueError(f"unsupported model_schema_version: {model_schema_version}")
+                metadata["model_schema_version"] = artifact_schema_version
+                if artifact_schema_version in (2, 3):
+                    # The codec has already validated the versioned semantic fields.
+                    metadata.update({key: artifact[key] for key in SEMANTIC_FIELDS})
+                graph = {key: artifact[key] for key in GRAPH_FIELDS}
             elif model_schema_version in (2, 3):
                 raise ValueError("versioned solution is missing its semantic artifact")
+        is_feasible = metadata["is_feasible"]
 
         return {
             "variables": solution.get("variables", []),
@@ -200,19 +146,19 @@ def persist_completed_experiment(
                 and is_feasible is not False
                 and not has_evaluation_error(solution)
             ),
-            "places": places,
-            "transitions": transitions,
-            "arcs": arcs,
-            "model_schema_version": model_schema_version,
+            "places": graph["places"],
+            "transitions": graph["transitions"],
+            "arcs": graph["arcs"],
+            "model_schema_version": metadata["model_schema_version"],
             **{key: solution.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata")},
-            "visible_transition_count": visible_transition_count,
+            "visible_transition_count": metadata["visible_transition_count"],
             "is_feasible": is_feasible,
-            "constraint_violations": constraint_violations,
-            "initial_marking": initial_marking,
-            "final_marking": final_marking,
-            "final_markings": final_markings,
-            "original_pnml": artifacts_by_evaluation_id.get(str(evaluation_id), {}).get("original_pnml"),
-            "original_metadata": artifacts_by_evaluation_id.get(str(evaluation_id), {}).get("original_metadata"),
+            "constraint_violations": metadata["constraint_violations"],
+            "initial_marking": graph["initial_marking"],
+            "final_marking": graph["final_marking"],
+            "final_markings": graph["final_markings"],
+            "original_pnml": artifact.get("original_pnml"),
+            "original_metadata": artifact.get("original_metadata"),
         }
 
     for solution in all_solutions:
