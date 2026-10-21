@@ -7,6 +7,7 @@ export const test = base.extend({
     page.on('pageerror', error => errors.push(error.message))
     // A forgotten mock must fail locally instead of contacting a running API.
     await page.route('http://localhost:8080/**', route => route.abort())
+    await page.route('https://fonts.googleapis.com/**', route => route.abort())
     await use(page)
     expect(errors).toEqual([])
   },
