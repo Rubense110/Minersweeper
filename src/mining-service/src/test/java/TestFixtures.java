@@ -55,10 +55,6 @@ final class TestFixtures {
         return Arrays.asList("fitness", "precision", "simplicity", "generalisation");
     }
 
-    static List<String> structuralMetrics() {
-        return Arrays.asList("t_edges", "cfc", "elc");
-    }
-
     static PipelineRequest buildRequest(
         String experimentId,
         String logPath,
@@ -135,7 +131,7 @@ final class TestFixtures {
     }
 
     static PipelineRequest.MinerConfig alphaVariant(String variant, String version) {
-        return miner("alpha", "alpha", variant, mapOf("alpha_version", version));
+        return miner("alpha", variant, mapOf("alpha_version", version));
     }
 
     static PipelineRequest.MinerConfig inductiveImf() {
@@ -144,7 +140,6 @@ final class TestFixtures {
 
     static PipelineRequest.MinerConfig inductiveVariant(String variant) {
         return miner(
-            "inductive",
             "inductive",
             variant,
             mapOf(
@@ -161,7 +156,6 @@ final class TestFixtures {
 
     static PipelineRequest.MinerConfig heuristicsVariant(String variant) {
         return miner(
-            "heuristics",
             "heuristics",
             variant,
             mapOf(
@@ -184,51 +178,11 @@ final class TestFixtures {
     static PipelineRequest.MinerConfig splitMiner() {
         return miner(
             "split",
-            "split",
             "Split Miner",
             mapOf(
                 "epsilon", Double.valueOf(0.5),
                 "eta", Double.valueOf(0.5)
             )
-        );
-    }
-
-    static PipelineRequest.MinerConfig ilpDefault() {
-        return miner(
-            "ilp",
-            "ilp",
-            "Petri Net ILP",
-            mapOf(
-                "solver_type", "JAVAILP_LPSOLVE",
-                "search_type", "PER_CD",
-                "separate_initial_places", Boolean.TRUE,
-                "license_dir", "c:\\ILOG\\ILM"
-            )
-        );
-    }
-
-    static PipelineRequest.MinerConfig hybridIlpDefault() {
-        return miner(
-            "hybrid_ilp",
-            "hybrid_ilp",
-            "Hybrid ILPMiner",
-            mapOf(
-                "lp_objective", "Minimize Arcs",
-                "lp_variable_type", "Two variables per event",
-                "lp_filter", "None",
-                "discovery_strategy", "Random"
-            )
-        );
-    }
-
-    static List<PipelineRequest.MinerConfig> allMinerFamilies() {
-        return Arrays.asList(
-            alphaClassic(),
-            inductiveImf(),
-            heuristicsHm(),
-            splitMiner(),
-            ilpDefault(),
-            hybridIlpDefault()
         );
     }
 
@@ -264,18 +218,6 @@ final class TestFixtures {
         }
     }
 
-    static void assertNonNegativeMetrics(Map<String, Double> metrics, List<String> expectedKeys) {
-        for (String key : expectedKeys) {
-            if (!metrics.containsKey(key)) {
-                throw new AssertionError("missing metric key: " + key + " in " + metrics.keySet());
-            }
-            Double value = metrics.get(key);
-            if (value == null || value.doubleValue() < 0.0 || !Double.isFinite(value.doubleValue())) {
-                throw new AssertionError("metric is not finite and non-negative for key " + key + ": " + value);
-            }
-        }
-    }
-
     private static PipelineRequest.PreprocessingConfig preprocessing(
         String key,
         String method,
@@ -292,13 +234,12 @@ final class TestFixtures {
 
     private static PipelineRequest.MinerConfig miner(
         String key,
-        String family,
         String variant,
         Map<String, Object> params
     ) {
         PipelineRequest.MinerConfig cfg = new PipelineRequest.MinerConfig();
         cfg.key = key;
-        cfg.family = family;
+        cfg.family = key;
         cfg.variant = variant;
         cfg.parameters = params;
         return cfg;

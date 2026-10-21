@@ -2,13 +2,13 @@ package com.minersweeper.javaservice.app.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minersweeper.javaservice.api.dto.EvaluationResult;
+import com.minersweeper.javaservice.api.dto.PipelineRequest;
 import com.minersweeper.javaservice.artifacts.ArtifactStore;
 import com.minersweeper.javaservice.evaluation.ExperimentCancelledException;
+import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import com.minersweeper.javaservice.evaluation.PipelineEvaluator;
 import com.minersweeper.javaservice.evaluation.isolation.WorkerPoolEvaluator;
 import com.fasterxml.jackson.databind.JsonNode;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -24,12 +24,7 @@ public class PromHttpHandlersTest {
 
     @Test
     public void handlePipelineReturnsInvalidJsonForMalformedBody() throws Exception {
-        PromHttpHandlers handlers = new PromHttpHandlers(
-            new ObjectMapper(),
-            new NoopPipelineEvaluator(),
-            new ArtifactStore(temporary.newFolder().toPath().toString()),
-            false
-        );
+        PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator());
 
         FakeResponse response = new FakeResponse();
         Object payload = handlers.handlePipeline(new FakeRequest("{"), response);
@@ -41,23 +36,12 @@ public class PromHttpHandlersTest {
 
     @Test
     public void handlePipelineMapsCancellationToConflict() throws Exception {
-        PromHttpHandlers handlers = new PromHttpHandlers(
-            new ObjectMapper(),
-            new PipelineEvaluator() {
-                @Override
-                public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) throws Exception {
-                    throw new ExperimentCancelledException("experiment cancelled");
-                }
-
-                @Override
-                public void cancelExperiment(String experimentId) {}
-
-                @Override
-                public void cleanupExperiment(String experimentId) {}
-            },
-            new ArtifactStore(temporary.newFolder().toPath().toString()),
-            false
-        );
+        PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator() {
+            @Override
+            public EvaluationResult evaluate(PipelineRequest request) throws Exception {
+                throw new ExperimentCancelledException("experiment cancelled");
+            }
+        });
 
         FakeResponse response = new FakeResponse();
         Object payload = handlers.handlePipeline(new FakeRequest(validPipelineJson()), response);
@@ -69,13 +53,7 @@ public class PromHttpHandlersTest {
 
     @Test
     public void handleArtifactsBulkMapsMissingEvaluationToNotFound() throws Exception {
-        Path tmp = temporary.newFolder().toPath();
-        PromHttpHandlers handlers = new PromHttpHandlers(
-            new ObjectMapper(),
-            new NoopPipelineEvaluator(),
-            new ArtifactStore(tmp.toString()),
-            false
-        );
+        PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator());
 
         FakeResponse response = new FakeResponse();
         Object payload = handlers.handleArtifactsBulk(
@@ -91,25 +69,12 @@ public class PromHttpHandlersTest {
     @Test
     public void handleCleanupReturnsDeletedMetadata() throws Exception {
         final String[] cleanedExperiment = new String[1];
-        PromHttpHandlers handlers = new PromHttpHandlers(
-            new ObjectMapper(),
-            new PipelineEvaluator() {
-                @Override
-                public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) {
-                    return null;
-                }
-
-                @Override
-                public void cancelExperiment(String experimentId) {}
-
-                @Override
-                public void cleanupExperiment(String experimentId) {
-                    cleanedExperiment[0] = experimentId;
-                }
-            },
-            new ArtifactStore(temporary.newFolder().toPath().toString()),
-            false
-        );
+        PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator() {
+            @Override
+            public void cleanupExperiment(String experimentId) {
+                cleanedExperiment[0] = experimentId;
+            }
+        });
 
         FakeResponse response = new FakeResponse();
         Object payload = handlers.handleCleanup(new FakeRequest("", "run_cleanup"), response);
@@ -123,11 +88,11 @@ public class PromHttpHandlersTest {
 
     @Test
     public void safetyCutoffReturnsExplicitReproducibilityError() throws Exception {
-        PromHttpHandlers handlers = new PromHttpHandlers(new ObjectMapper(), new NoopPipelineEvaluator() {
-            @Override public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) {
-                throw new com.minersweeper.javaservice.evaluation.ExecutionChecks.DeadlineExceeded();
+        PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator() {
+            @Override public EvaluationResult evaluate(PipelineRequest request) {
+                throw new ExecutionChecks.DeadlineExceeded();
             }
-        }, new ArtifactStore(temporary.newFolder().toPath().toString()), false);
+        });
         FakeResponse response = new FakeResponse();
         Object payload = handlers.handlePipeline(new FakeRequest(validPipelineJson()), response);
         assertEquals(503, response.status());
@@ -138,7 +103,7 @@ public class PromHttpHandlersTest {
     public void successfulPipelinePreservesScientificMetadataAndUnmeasuredMetrics() throws Exception {
         for (boolean feasible : new boolean[]{true, false}) {
             PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator() {
-                @Override public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) throws Exception {
+                @Override public EvaluationResult evaluate(PipelineRequest request) throws Exception {
                     EvaluationResult result = super.evaluate(request);
                     if (!feasible) result.metrics.clear();
                     result.model_schema_version = 3;
@@ -181,7 +146,7 @@ public class PromHttpHandlersTest {
         for (Object[] row : cases) {
             String code = (String)row[0];
             PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator() {
-                @Override public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) throws Exception {
+                @Override public EvaluationResult evaluate(PipelineRequest request) throws Exception {
                     throw new WorkerPoolEvaluator.TaskFailure(code, "worker fixture");
                 }
             });
@@ -196,7 +161,7 @@ public class PromHttpHandlersTest {
     @Test
     public void unavailableInfrastructureIsExplicitlyFatal() throws Exception {
         PromHttpHandlers handlers = handlers(new NoopPipelineEvaluator() {
-            @Override public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) throws Exception {
+            @Override public EvaluationResult evaluate(PipelineRequest request) throws Exception {
                 throw new WorkerPoolEvaluator.Unavailable("replacement failed", null);
             }
         });
@@ -253,7 +218,7 @@ public class PromHttpHandlersTest {
 
     private static class NoopPipelineEvaluator implements PipelineEvaluator {
         @Override
-        public EvaluationResult evaluate(com.minersweeper.javaservice.api.dto.PipelineRequest request) throws Exception {
+        public EvaluationResult evaluate(PipelineRequest request) throws Exception {
             Map<String, Double> metrics = new LinkedHashMap<String, Double>();
             metrics.put("fitness", Double.valueOf(1.0));
             return new EvaluationResult("run_1", "eval_1", "fp_1", metrics);
@@ -307,10 +272,6 @@ public class PromHttpHandlersTest {
     private static final class FakeResponse extends spark.Response {
         private int status;
         private String type;
-
-        FakeResponse() {
-            super();
-        }
 
         @Override
         public void status(int statusCode) {
