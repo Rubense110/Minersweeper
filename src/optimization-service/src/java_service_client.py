@@ -190,38 +190,29 @@ class ProMServiceClient:
             raise ValueError("Invalid artifacts response format")
         return artifacts
 
-    def cleanup_experiment(self, experiment_id: Optional[str] = None) -> Dict[str, Any]:
+    def _post_experiment_action(
+        self, endpoint: str, experiment_id: Optional[str], *, evaluation=False, request_id=None
+    ) -> Dict[str, Any]:
         resolved_experiment_id = self._resolve_experiment_id(experiment_id)
-        endpoint = self.cleanup_endpoint_template.format(experiment_id=resolved_experiment_id)
-        response = requests.post(
-            f"{self.base_url}{endpoint}",
-            timeout=self.timeout_seconds,
-        )
+        identifiers = {"experiment_id": resolved_experiment_id}
+        if evaluation:
+            identifiers["request_id"] = str(request_id)
+        endpoint = endpoint.format(**identifiers)
+        timeout = min(float(self.timeout_seconds), 10.0) if evaluation else self.timeout_seconds
+        response = requests.post(f"{self.base_url}{endpoint}", timeout=timeout)
         self._raise_for_status_with_details(response)
         return response.json()
+
+    def cleanup_experiment(self, experiment_id: Optional[str] = None) -> Dict[str, Any]:
+        return self._post_experiment_action(self.cleanup_endpoint_template, experiment_id)
 
     def cancel_experiment(self, experiment_id: Optional[str] = None) -> Dict[str, Any]:
-        resolved_experiment_id = self._resolve_experiment_id(experiment_id)
-        endpoint = self.cancel_endpoint_template.format(experiment_id=resolved_experiment_id)
-        response = requests.post(
-            f"{self.base_url}{endpoint}",
-            timeout=self.timeout_seconds,
-        )
-        self._raise_for_status_with_details(response)
-        return response.json()
+        return self._post_experiment_action(self.cancel_endpoint_template, experiment_id)
 
     def cancel_evaluation(self, request_id: str, experiment_id: Optional[str] = None) -> Dict[str, Any]:
-        resolved_experiment_id = self._resolve_experiment_id(experiment_id)
-        endpoint = self.cancel_evaluation_endpoint_template.format(
-            experiment_id=resolved_experiment_id,
-            request_id=str(request_id),
+        return self._post_experiment_action(
+            self.cancel_evaluation_endpoint_template, experiment_id, evaluation=True, request_id=request_id,
         )
-        response = requests.post(
-            f"{self.base_url}{endpoint}",
-            timeout=min(float(self.timeout_seconds), 10.0),
-        )
-        self._raise_for_status_with_details(response)
-        return response.json()
 
     def _request_evaluation_cancel(self, experiment_id: str, request_id: str) -> None:
         grace = max(0.0, float(os.getenv("JAVA_CANCEL_GRACE_SECONDS", "30")))

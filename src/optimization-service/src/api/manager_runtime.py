@@ -363,42 +363,30 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
 
 
 def request_java_experiment_cancel(manager: Any, job_id: str, request_data: Dict[str, Any]) -> None:
-    execution_name = str(request_data.get("execution_name") or "").strip()
-    service_url = str(request_data.get("service_url") or manager.default_service_url).strip()
-    if not execution_name or not service_url:
-        return
-
-    client = ProMServiceClient(
-        base_url=service_url,
-        experiment_id=execution_name,
-        timeout_seconds=manager.java_service_timeout_seconds,
-    )
-    try:
-        client.cancel_experiment(experiment_id=execution_name)
-    except Exception:
-        LOGGER.warning(
-            "job cancel remote interrupt failed job_id=%s execution=%s",
-            job_id,
-            execution_name,
-            exc_info=True,
-        )
+    _remote_experiment_action(manager, request_data, "cancel_experiment",
+                              "job cancel remote interrupt failed job_id=%s execution=%s", job_id)
 
 
 def cleanup_cancelled_experiment(manager: Any, request_data: Dict[str, Any]) -> None:
+    _remote_experiment_action(manager, request_data, "cleanup_experiment",
+                              "job cancel cleanup failed execution=%s")
+
+
+def _remote_experiment_action(manager, request_data, action, warning, job_id=None):
     execution_name = str(request_data.get("execution_name") or "").strip()
     service_url = str(request_data.get("service_url") or manager.default_service_url).strip()
     if not execution_name or not service_url:
         return
-
     client = ProMServiceClient(
         base_url=service_url,
         experiment_id=execution_name,
         timeout_seconds=manager.java_service_timeout_seconds,
     )
     try:
-        client.cleanup_experiment(experiment_id=execution_name)
+        getattr(client, action)(experiment_id=execution_name)
     except Exception:
-        LOGGER.warning("job cancel cleanup failed execution=%s", execution_name, exc_info=True)
+        context = (job_id, execution_name) if action == "cancel_experiment" else (execution_name,)
+        LOGGER.warning(warning, *context, exc_info=True)
 
 
 def finalize_cancelled_job(manager: Any, job_id: str) -> None:
