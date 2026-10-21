@@ -166,22 +166,16 @@ class PetriPnmlSerializationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing semantic fields"):
             _petri_from_v2_artifact({"model_schema_version": 2, "pnml": artifact["pnml"]})
 
-    def test_v2_artifact_rejects_visible_count_that_disagrees_with_transitions(self):
-        artifact = self._minimal_v2_artifact()
-        artifact["visible_transition_count"] = 1
-        artifact["is_feasible"] = True
-        artifact["constraint_violations"] = []
-
-        with self.assertRaisesRegex(ValueError, "visible_transition_count does not match transitions"):
-            _petri_from_v2_artifact(artifact)
-
-    def test_v2_artifact_rejects_feasibility_that_disagrees_with_visible_count(self):
-        artifact = self._minimal_v2_artifact()
-        artifact["is_feasible"] = True
-        artifact["constraint_violations"] = []
-
-        with self.assertRaisesRegex(ValueError, "is_feasible does not match visible_transition_count"):
-            _petri_from_v2_artifact(artifact)
+    def test_v2_artifact_rejects_inconsistent_visibility_and_feasibility(self):
+        for visible_count, message in (
+            (1, "visible_transition_count does not match transitions"),
+            (0, "is_feasible does not match visible_transition_count"),
+        ):
+            with self.subTest(visible_count=visible_count):
+                artifact = self._minimal_v2_artifact()
+                artifact.update(visible_transition_count=visible_count, is_feasible=True, constraint_violations=[])
+                with self.assertRaisesRegex(ValueError, message):
+                    _petri_from_v2_artifact(artifact)
 
     def test_v3_artifact_preserves_and_excludes_multiple_final_markings(self):
         artifact = {

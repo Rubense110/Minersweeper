@@ -135,21 +135,11 @@ test('an empty Pareto remains empty while the full population can be inspected',
 })
 
 test('terminal bootstrap retries empty persisted populations and accepts the final empty result', async ({ page }) => {
-  await installApi(page)
+  await installApi(page, { emptyPopulation: true })
   await page.clock.install()
-  await page.addInitScript(() => {
-    const originalFetch = window.fetch
-    window.fetch = async (url, options) => {
-      if (new URL(url, location.href).pathname.endsWith('/solutions')) {
-        window.__test.emptyAttempts = (window.__test.emptyAttempts || 0) + 1
-        return new Response(JSON.stringify({ solutions: [] }), { headers: { 'Content-Type': 'application/json' } })
-      }
-      return originalFetch(url, options)
-    }
-  })
   await page.goto('/results/fixture')
   for (let attempt = 1; attempt <= 8; attempt += 1) {
-    await expect.poll(() => page.evaluate(() => window.__test.emptyAttempts)).toBe(attempt)
+    await expect.poll(() => page.evaluate(() => window.__test.requests.filter(r => r.path.endsWith('/solutions')).length)).toBe(attempt)
     if (attempt < 8) await page.clock.runFor(1200)
   }
   await expect(page.getByText('No solutions recorded for this experiment.', { exact: true })).toBeVisible()

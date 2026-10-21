@@ -3,7 +3,7 @@ import math
 import copy
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 import test_support  # Configure isolation before importing application modules.
@@ -121,25 +121,6 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         evaluated = problem.evaluate(problem.create_solution())
         self.assertEqual([0.0], evaluated.constraints)
         self.assertTrue(evaluated.attributes["is_feasible"])
-
-    def test_cache_prevents_duplicate_evaluations(self):
-        call_count = {"n": 0}
-
-        def evaluator(_log, _pipeline, _metrics):
-            call_count["n"] += 1
-            return {
-                "fitness": 0.1,
-                "precision": 0.2,
-                "simplicity": 0.3,
-                "generalisation": 0.4,
-            }
-
-        problem = self._problem(evaluator, metrics=["fitness", "precision", "simplicity", "generalisation"])
-        solution = problem.create_solution()
-
-        problem.evaluate(solution)
-        problem.evaluate(solution)
-        self.assertEqual(call_count["n"], 1)
 
     def test_cache_uses_decoded_pipeline_not_inactive_genes_or_selector_float(self):
         space = PipelineSearchSpace(excluded_miners=("split",))
@@ -343,53 +324,28 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual([-1.0], evaluated.constraints)
         self.assertNotIn("NO_VISIBLE_TRANSITIONS", evaluated.attributes.get("constraint_violations", []))
 
-    def test_infeasible_parent_metadata_is_cleared_when_child_evaluation_fails(self):
-        calls = {"count": 0}
+    def test_failed_child_clears_parent_metadata_and_pareto_membership(self):
+        for visible_count in (0, 1):
+            with self.subTest(visible_count=visible_count):
+                evaluator = Mock(side_effect=[self._v2_payload("parent", visible_count), RuntimeError("child failed")])
+                problem = self._problem(evaluator, use_cache=False)
+                parent = problem.evaluate(problem.create_solution())
+                parent.attributes["is_pareto"] = True
+                child = copy.deepcopy(parent)
+                child.variables[0] = child.upper_bound[0] if child.variables[0] != child.upper_bound[0] else child.lower_bound[0]
 
-        def evaluator(_log, _pipeline, _metrics):
-            calls["count"] += 1
-            if calls["count"] == 1:
-                return self._v2_payload("infeasible-parent", 0)
-            raise RuntimeError("child failed")
+                evaluated = problem.evaluate(child)
+                serialized = _serialize_solution(evaluated, {"parent"})
 
-        problem = self._problem(evaluator, use_cache=False)
-        parent = problem.evaluate(problem.create_solution())
-        child = copy.deepcopy(parent)
-        child.variables[0] = child.upper_bound[0] if child.variables[0] != child.upper_bound[0] else child.lower_bound[0]
-
-        evaluated = problem.evaluate(child)
-
-        self.assertEqual([-1.0], evaluated.constraints)
-        self.assertEqual("child failed", evaluated.attributes["evaluation_error"])
-        for key in (
-            "evaluation_id", "experiment_id", "fingerprint", "model_schema_version",
-            "is_feasible", "constraint_violations", "visible_transition_count",
-        ):
-            self.assertNotIn(key, evaluated.attributes)
-
-    def test_feasible_pareto_parent_id_is_not_inherited_by_failed_child(self):
-        calls = {"count": 0}
-
-        def evaluator(_log, _pipeline, _metrics):
-            calls["count"] += 1
-            if calls["count"] == 1:
-                return self._v2_payload("pareto-parent", 1)
-            raise RuntimeError("child failed")
-
-        problem = self._problem(evaluator, use_cache=False)
-        parent = problem.evaluate(problem.create_solution())
-        parent.attributes["is_pareto"] = True
-        child = copy.deepcopy(parent)
-        child.variables[0] = child.upper_bound[0] if child.variables[0] != child.upper_bound[0] else child.lower_bound[0]
-
-        evaluated = problem.evaluate(child)
-        serialized = _serialize_solution(evaluated, {"pareto-parent"})
-
-        self.assertNotIn("evaluation_id", evaluated.attributes)
-        self.assertNotIn("is_feasible", evaluated.attributes)
-        self.assertNotIn("is_pareto", evaluated.attributes)
-        self.assertIsNone(serialized["evaluation_id"])
-        self.assertFalse(serialized["is_pareto"])
+                self.assertEqual([-1.0], evaluated.constraints)
+                self.assertEqual("child failed", evaluated.attributes["evaluation_error"])
+                for key in (
+                    "evaluation_id", "experiment_id", "fingerprint", "model_schema_version",
+                    "is_feasible", "constraint_violations", "visible_transition_count", "is_pareto",
+                ):
+                    self.assertNotIn(key, evaluated.attributes)
+                self.assertIsNone(serialized["evaluation_id"])
+                self.assertFalse(serialized["is_pareto"])
 
     def test_cache_hit_replaces_all_evaluation_metadata_in_deepcopied_child(self):
         responses = [

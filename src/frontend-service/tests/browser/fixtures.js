@@ -25,7 +25,7 @@ export async function installApi(page, options = {}) {
       final_marking: [{ place_id: 'p1', tokens: 3 }],
       final_markings: [[{ place_id: 'p1', tokens: 3 }], []],
     }
-    const solutions = [1, 2].map(id => ({
+    const solutions = (options.emptyPopulation ? [] : [1, 2]).map(id => ({
       ...graph, solution_id: id, objectives: [-1 + id / 10], metrics: { fitness: 1 - id / 10 },
       is_feasible: true, is_pareto: true, model_schema_version: 3, pipeline: {},
     }))

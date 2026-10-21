@@ -175,17 +175,20 @@ class ProMServiceClientTest(unittest.TestCase):
         self.assertEqual(2, self.post.call_count)
         self.assertEqual("http://service/experiments/exp-1/evaluations/req-timeout/cancel", self.post.call_args_list[1].args[0])
 
-    def test_cleanup_experiment_returns_json(self):
-        self.response.json.return_value = {"experiment_id": "exp-1", "deleted": True}
-
-        result = self.client.cleanup_experiment()
-        self.assertEqual(result["experiment_id"], "exp-1")
-
-    def test_cancel_experiment_returns_json(self):
-        self.response.json.return_value = {"experiment_id": "exp-1", "cancel_requested": True}
-
-        result = self.client.cancel_experiment()
-        self.assertEqual(result["experiment_id"], "exp-1")
+    def test_experiment_actions_forward_the_response_and_use_their_endpoint_and_timeout(self):
+        for method, args, endpoint, timeout in (
+            ("cleanup_experiment", (), "cleanup", 660),
+            ("cancel_experiment", (), "cancel", 660),
+            ("cancel_evaluation", ("req-1",), "evaluations/req-1/cancel", 10),
+        ):
+            with self.subTest(method=method):
+                self.post.reset_mock()
+                payload = {"experiment_id": "exp-1", "deleted": True} if method == "cleanup_experiment" else {
+                    "experiment_id": "exp-1", "cancel_requested": True,
+                }
+                self.response.json.return_value = payload
+                self.assertEqual(payload, getattr(self.client, method)(*args))
+                self.post.assert_called_once_with(f"http://service/experiments/exp-1/{endpoint}", timeout=timeout)
 
     def test_cancelled_experiment_raises_job_cancelled(self):
         self.response.status_code = 409
