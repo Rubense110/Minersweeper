@@ -148,14 +148,9 @@ class PipelineOptimizationProblem(FloatProblem):
             solution.attributes["objective_metrics"] = dict(cached["objective_metrics"])
             if cached.get("runtime_ms") is not None:
                 solution.attributes["runtime_ms"] = cached["runtime_ms"]
-            if cached.get("evaluation_error"):
-                solution.attributes["evaluation_error"] = cached["evaluation_error"]
-            if cached.get("evaluation_id"):
-                solution.attributes["evaluation_id"] = cached["evaluation_id"]
-            if cached.get("experiment_id"):
-                solution.attributes["experiment_id"] = cached["experiment_id"]
-            if cached.get("fingerprint"):
-                solution.attributes["fingerprint"] = cached["fingerprint"]
+            for key in ("evaluation_error", "evaluation_id", "experiment_id", "fingerprint"):
+                if cached.get(key):
+                    solution.attributes[key] = cached[key]
             if cached.get("model_schema_version") is not None:
                 solution.attributes["model_schema_version"] = cached["model_schema_version"]
             if cached.get("is_feasible") is not None:
@@ -165,24 +160,7 @@ class PipelineOptimizationProblem(FloatProblem):
             for key in ("evaluation_policy_version", "model_semantic_sha256", "evaluation_environment", "discovery_metadata"):
                 if cached.get(key) is not None:
                     solution.attributes[key] = cached[key]
-            self._notify_evaluation(
-                logical_attempt_id=solution.attributes.get("logical_attempt_id"),
-                cache_hit=True,
-                has_error=bool(cached.get("evaluation_error")),
-                evaluation_error=cached.get("evaluation_error"),
-                pipeline=cached.get("pipeline"),
-                metrics=cached.get("metrics"),
-                runtime_ms=0,
-                cached_runtime_ms=cached.get("runtime_ms"),
-                evaluation_id=cached.get("evaluation_id"),
-                experiment_id=cached.get("experiment_id"),
-                fingerprint=cached.get("fingerprint"),
-                evaluation_policy_version=cached.get("evaluation_policy_version"),
-                model_semantic_sha256=cached.get("model_semantic_sha256"),
-                evaluation_environment=cached.get("evaluation_environment"),
-                discovery_metadata=cached.get("discovery_metadata"),
-                constraint_values=list(solution.constraints),
-            )
+            self._notify_evaluation(solution, cached, cache_hit=True)
             return solution
 
         try:
@@ -343,48 +321,37 @@ class PipelineOptimizationProblem(FloatProblem):
             solution.attributes["experiment_id"] = experiment_id
         if fingerprint:
             solution.attributes["fingerprint"] = fingerprint
+        result = {
+            "objectives": objectives,
+            "evaluation_policy_version": solution.attributes.get("evaluation_policy_version"),
+            "model_semantic_sha256": solution.attributes.get("model_semantic_sha256"),
+            "evaluation_environment": solution.attributes.get("evaluation_environment"),
+            "discovery_metadata": solution.attributes.get("discovery_metadata"),
+            "constraints": list(solution.constraints),
+            "pipeline": decoded_pipeline,
+            "metrics": metric_values,
+            "metrics_status": metrics_status,
+            "objective_metrics": objective_metrics,
+            "runtime_ms": runtime_ms,
+            "evaluation_id": evaluation_id,
+            "experiment_id": experiment_id,
+            "fingerprint": fingerprint,
+            "model_schema_version": solution.attributes.get("model_schema_version"),
+            "evaluation_error": evaluation_error,
+            "is_feasible": solution.attributes.get("is_feasible"),
+            "constraint_violations": list(solution.attributes.get("constraint_violations", [])),
+            "visible_transition_count": solution.attributes.get("visible_transition_count"),
+        }
         if cache_key is not None and evaluation_error is None:
+            # Cached graphs and metric dictionaries keep their existing copy policy;
+            # the live event still refers to the freshly evaluated objects.
             cached_result = {
-                "objectives": objectives,
-                "evaluation_policy_version": solution.attributes.get("evaluation_policy_version"),
-                "model_semantic_sha256": solution.attributes.get("model_semantic_sha256"),
-                "evaluation_environment": solution.attributes.get("evaluation_environment"),
-                "discovery_metadata": solution.attributes.get("discovery_metadata"),
-                "constraints": list(solution.constraints),
-                "pipeline": deepcopy(decoded_pipeline),
-                "metrics": dict(metric_values),
-                "metrics_status": metrics_status,
-                "objective_metrics": dict(objective_metrics),
-                "runtime_ms": runtime_ms,
-                "evaluation_id": evaluation_id,
-                "experiment_id": experiment_id,
-                "fingerprint": fingerprint,
-                "model_schema_version": solution.attributes.get("model_schema_version"),
-                "evaluation_error": evaluation_error,
-                "is_feasible": solution.attributes.get("is_feasible"),
-                "constraint_violations": list(solution.attributes.get("constraint_violations", [])),
-                "visible_transition_count": solution.attributes.get("visible_transition_count"),
+                **result, "pipeline": deepcopy(decoded_pipeline),
+                "metrics": dict(metric_values), "objective_metrics": dict(objective_metrics),
             }
             with self._cache_lock:
                 self.evaluation_cache[cache_key] = cached_result
-        self._notify_evaluation(
-            logical_attempt_id=solution.attributes.get("logical_attempt_id"),
-            cache_hit=False,
-            has_error=bool(evaluation_error),
-            evaluation_error=evaluation_error,
-            pipeline=decoded_pipeline,
-            metrics=metric_values,
-            runtime_ms=runtime_ms,
-            cached_runtime_ms=None,
-            evaluation_id=evaluation_id,
-            experiment_id=experiment_id,
-            fingerprint=fingerprint,
-            evaluation_policy_version=solution.attributes.get("evaluation_policy_version"),
-            model_semantic_sha256=solution.attributes.get("model_semantic_sha256"),
-            evaluation_environment=solution.attributes.get("evaluation_environment"),
-            discovery_metadata=solution.attributes.get("discovery_metadata"),
-            constraint_values=list(solution.constraints),
-        )
+        self._notify_evaluation(solution, result, cache_hit=False)
         return solution
 
     def raise_if_cancel_requested(self) -> None:
@@ -401,25 +368,7 @@ class PipelineOptimizationProblem(FloatProblem):
         for key in cls._EVALUATION_ATTRIBUTE_KEYS:
             attributes.pop(key, None)
 
-    def _notify_evaluation(
-        self,
-        cache_hit: bool,
-        has_error: bool,
-        evaluation_error: str | None = None,
-        pipeline: Dict[str, Any] | None = None,
-        metrics: Dict[str, Any] | None = None,
-        runtime_ms: int | None = None,
-        cached_runtime_ms: int | None = None,
-        evaluation_id: str | None = None,
-        experiment_id: str | None = None,
-        fingerprint: str | None = None,
-        logical_attempt_id: int | None = None,
-        evaluation_policy_version: str | None = None,
-        model_semantic_sha256: str | None = None,
-        evaluation_environment: Dict[str, Any] | None = None,
-        discovery_metadata: Dict[str, Any] | None = None,
-        constraint_values: List[float] | None = None,
-    ) -> None:
+    def _notify_evaluation(self, solution: FloatSolution, result: Dict[str, Any], *, cache_hit: bool) -> None:
         if self.on_evaluation is None:
             return
         with self._eval_lock:
@@ -431,24 +380,24 @@ class PipelineOptimizationProblem(FloatProblem):
             self.on_evaluation(
                 {
                     "evaluations_done": done,
-                    "logical_attempt_id": logical_attempt_id,
-                    "evaluation_policy_version": evaluation_policy_version,
-                    "model_semantic_sha256": model_semantic_sha256,
-                    "evaluation_environment": evaluation_environment,
-                    "discovery_metadata": discovery_metadata,
+                    "logical_attempt_id": solution.attributes.get("logical_attempt_id"),
+                    "evaluation_policy_version": result.get("evaluation_policy_version"),
+                    "model_semantic_sha256": result.get("model_semantic_sha256"),
+                    "evaluation_environment": result.get("evaluation_environment"),
+                    "discovery_metadata": result.get("discovery_metadata"),
                     "cache_hit": cache_hit,
-                    "has_error": has_error,
-                    "evaluation_error": evaluation_error,
-                    "pipeline": pipeline or {},
-                    "metrics": metrics or {},
-                    "runtime_ms": runtime_ms,
-                    "cached_runtime_ms": cached_runtime_ms,
-                    "evaluation_id": evaluation_id,
-                    "experiment_id": experiment_id,
-                    "fingerprint": fingerprint,
+                    "has_error": bool(result.get("evaluation_error")),
+                    "evaluation_error": result.get("evaluation_error"),
+                    "pipeline": result.get("pipeline") or {},
+                    "metrics": result.get("metrics") or {},
+                    "runtime_ms": 0 if cache_hit else result.get("runtime_ms"),
+                    "cached_runtime_ms": result.get("runtime_ms") if cache_hit else None,
+                    "evaluation_id": result.get("evaluation_id"),
+                    "experiment_id": result.get("experiment_id"),
+                    "fingerprint": result.get("fingerprint"),
                     "solution_cache_size": solution_cache_size,
-                    "constraints": list(constraint_values or []),
-                    "optimization_feasible": all(value >= 0 for value in (constraint_values or [])),
+                    "constraints": list(solution.constraints or []),
+                    "optimization_feasible": all(value >= 0 for value in (solution.constraints or [])),
                 }
             )
         except Exception:
