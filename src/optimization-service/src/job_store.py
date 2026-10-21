@@ -110,19 +110,8 @@ class PopulationSnapshot(Base):
     members: Mapped[List["SnapshotSolution"]] = relationship(back_populates="snapshot")
 
 
-class Solution(Base):
-    __tablename__ = "solutions"
-    __table_args__ = (
-        Index("ix_solutions_experiment", "experiment_id"),
-        Index("ix_solutions_experiment_pareto", "experiment_id", "is_pareto"),
-    )
-
-    solution_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    experiment_id: Mapped[str] = mapped_column(
-        String(64),
-        ForeignKey("experiments.experiment_id", ondelete="CASCADE"),
-        nullable=False,
-    )
+class _PopulationMember:
+    """Shared columns; each table keeps its identity, indexes and relationships."""
     variables: Mapped[Any] = mapped_column(JSON, nullable=False)
     objectives: Mapped[Any] = mapped_column(JSON, nullable=False)
     metrics: Mapped[Any] = mapped_column(JSON, nullable=False)
@@ -147,12 +136,27 @@ class Solution(Base):
     evaluation_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     metrics_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     model_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("model_artifacts.model_id"), nullable=True)
+
+
+class Solution(_PopulationMember, Base):
+    __tablename__ = "solutions"
+    __table_args__ = (
+        Index("ix_solutions_experiment", "experiment_id"),
+        Index("ix_solutions_experiment_pareto", "experiment_id", "is_pareto"),
+    )
+
+    solution_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    experiment_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("experiments.experiment_id", ondelete="CASCADE"),
+        nullable=False,
+    )
     model: Mapped[ModelArtifact | None] = relationship(lazy="selectin")
 
     experiment: Mapped[Experiment] = relationship(back_populates="solutions")
 
 
-class SnapshotSolution(Base):
+class SnapshotSolution(_PopulationMember, Base):
     __tablename__ = "snapshot_solutions"
     __table_args__ = (
         Index("ix_snapshot_solutions_experiment_snapshot", "experiment_id", "snapshot_index"),
@@ -170,30 +174,6 @@ class SnapshotSolution(Base):
     snapshot_index: Mapped[int] = mapped_column(Integer, nullable=False)
     evaluations_done: Mapped[int] = mapped_column(Integer, nullable=False)
     member_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    variables: Mapped[Any] = mapped_column(JSON, nullable=False)
-    objectives: Mapped[Any] = mapped_column(JSON, nullable=False)
-    metrics: Mapped[Any] = mapped_column(JSON, nullable=False)
-    pipeline: Mapped[Any] = mapped_column(JSON, nullable=False)
-    runtime_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    is_pareto: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    places: Mapped[Any] = mapped_column(JSON, nullable=False)
-    transitions: Mapped[Any] = mapped_column(JSON, nullable=False)
-    arcs: Mapped[Any] = mapped_column(JSON, nullable=False)
-    visible_transition_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    is_feasible: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    constraint_violations: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    reproducibility_metadata: Mapped[Any] = mapped_column(JSON, nullable=True)
-    model_schema_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    initial_marking: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    final_marking: Mapped[Any] = mapped_column(JSON, nullable=True)
-    final_markings: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
-    pipeline_full: Mapped[Any] = mapped_column(JSON, nullable=True)
-    evaluation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
-    evaluation_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    evaluation_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    metrics_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    model_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("model_artifacts.model_id"), nullable=True)
     model: Mapped[ModelArtifact | None] = relationship(lazy="selectin")
 
     experiment: Mapped[Experiment] = relationship(back_populates="snapshot_solutions")
