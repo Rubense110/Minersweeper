@@ -1,7 +1,7 @@
+import com.minersweeper.javaservice.evaluation.conformance.ConformanceMetricCatalog;
 import static org.junit.Assert.assertEquals;
 
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceComputation;
-import com.minersweeper.javaservice.evaluation.conformance.metrics.Simplicity;
 import org.junit.Test;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
 import org.processmining.models.graphbased.directed.petrinet.elements.Place;
@@ -18,7 +18,7 @@ public class SimplicityMetricTest {
         net.addArc(p0, t0);
         net.addArc(t0, p1);
 
-        assertEquals(1.0, new Simplicity().compute(computation(net)), 0.0);
+        assertEquals(1.0, ConformanceMetricCatalog.SIMPLICITY.compute(computation(net)), 0.0);
     }
 
     @Test
@@ -39,7 +39,7 @@ public class SimplicityMetricTest {
         net.addArc(t2, p1);
         net.addArc(t3, p1);
 
-        assertEquals(0.6, new Simplicity().compute(computation(net)), 1e-9);
+        assertEquals(0.6, ConformanceMetricCatalog.SIMPLICITY.compute(computation(net)), 1e-9);
     }
 
     private static ConformanceComputation computation(Petrinet net) {
