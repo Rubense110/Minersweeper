@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.Test;
+import static com.minersweeper.javaservice.testing.TestThreads.*;
 import org.deckfour.xes.model.XLog;
 
 import static org.junit.Assert.assertFalse;
@@ -116,13 +117,14 @@ public class LogLoaderCacheTest {
         }
     }
 
-    @Test
+    @Test(timeout = 15000)
     public void concurrentLoadsForSameExperimentShareSingleParse() throws Exception {
         Path tempDir = Files.createTempDirectory("log-loader-concurrent-test");
+        final CountDownLatch releaseLoad = new CountDownLatch(1);
+        Thread first = null, second = null;
         try {
             Path log = TestFixtures.createTinyLog(tempDir, "sample.xes");
             final CountDownLatch enteredLoad = new CountDownLatch(1);
-            final CountDownLatch releaseLoad = new CountDownLatch(1);
             final AtomicInteger loadCalls = new AtomicInteger(0);
 
             LogLoader loader = new LogLoader(tempDir) {
@@ -130,7 +132,7 @@ public class LogLoaderCacheTest {
                 public XLog loadLog(File file) throws Exception {
                     loadCalls.incrementAndGet();
                     enteredLoad.countDown();
-                    releaseLoad.await();
+                    await(releaseLoad);
                     return super.loadLog(file);
                 }
             };
@@ -138,23 +140,28 @@ public class LogLoaderCacheTest {
             final LogLoader.LogAccess[] results = new LogLoader.LogAccess[2];
             final Throwable[] failures = new Throwable[2];
 
-            Thread first = new Thread(() -> runLoad(loader, log, results, failures, 0));
-            Thread second = new Thread(() -> runLoad(loader, log, results, failures, 1));
+            first = new Thread(() -> runLoad(loader, log, results, failures, 0));
+            second = new Thread(() -> runLoad(loader, log, results, failures, 1));
 
             first.start();
-            enteredLoad.await();
+            await(enteredLoad);
             second.start();
+            Thread waiter = second;
+            until(() -> waiter.getState() == Thread.State.WAITING);
             releaseLoad.countDown();
-            first.join();
-            second.join();
+            join(first);
+            join(second);
+            assertNoFailure(failures[0]);
+            assertNoFailure(failures[1]);
 
             assertEquals(1, loadCalls.get());
             assertSame(results[0].log(), results[1].log());
             assertFalse(results[0].cacheHit() && results[1].cacheHit());
             assertTrue(results[0].cacheHit() || results[1].cacheHit());
-            assertNoFailure(failures[0]);
-            assertNoFailure(failures[1]);
         } finally {
+            releaseLoad.countDown();
+            if (first != null) join(first);
+            if (second != null) join(second);
             deleteRecursively(tempDir);
         }
     }

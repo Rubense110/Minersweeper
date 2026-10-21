@@ -8,9 +8,13 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Stream;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.*;
+import static com.minersweeper.javaservice.testing.TestThreads.until;
 
 public class WorkerPoolEvaluatorTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private static PipelineRequest request(String id,String mode) {
         PipelineRequest r=new PipelineRequest();r.experiment_id="experiment";r.request_id=id;r.log_path=mode;
         r.metrics=Arrays.asList("fitness");return r;
@@ -26,6 +30,11 @@ public class WorkerPoolEvaluatorTest {
         }
         fail("Fixture never began its uncooperative evaluation");
     }
+    private static boolean markerExists(Path root, String marker) {
+        try (Stream<Path> paths = Files.walk(root)) {
+            return paths.anyMatch(p -> p.getFileName().toString().equals(marker));
+        } catch (java.io.IOException error) { throw new AssertionError(error); }
+    }
     private static Throwable failed(Future<?> f) throws Exception {
         try { f.get(12,TimeUnit.SECONDS);fail("Expected failure");return null; }
         catch (ExecutionException e) { return e.getCause(); }
@@ -34,8 +43,8 @@ public class WorkerPoolEvaluatorTest {
         List<?> states=(List<?>)pool.health().get("worker_states");
         return ((Number)((Map<?,?>)states.get(0)).get("pid")).longValue();
     }
-    @Test public void timeoutKillsWholeSessionAndPreservesOriginalArtifacts() throws Exception {
-        Path root=Files.createTempDirectory("pool-recovery");ArtifactStore store=new ArtifactStore(root.resolve("stable").toString());
+    @Test(timeout = 30000) public void timeoutKillsWholeSessionAndPreservesOriginalArtifacts() throws Exception {
+        Path root=temporary.newFolder().toPath();ArtifactStore store=new ArtifactStore(root.resolve("stable").toString());
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(store,root,root.resolve("workers"),config(1,700))) {
             EvaluationResult before=pool.evaluate(request("before","ok"));long oldPid=pid(pool);
             try {pool.evaluate(request("blocked","hang"));fail("Expected timeout");}
@@ -55,21 +64,23 @@ public class WorkerPoolEvaluatorTest {
             assertEquals(1L,pool.health().get("replacements"));
         }
     }
-    @Test public void cancellingOneWorkerLeavesParallelEvaluationIntact() throws Exception {
-        Path root=Files.createTempDirectory("pool-parallel");ExecutorService threads=Executors.newFixedThreadPool(2);
+    @Test(timeout = 30000) public void cancellingOneWorkerLeavesParallelEvaluationIntact() throws Exception {
+        Path root=temporary.newFolder().toPath();ExecutorService threads=Executors.newFixedThreadPool(2);
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(2,10000))) {
             Future<?> blocked=threads.submit(()->pool.evaluate(request("blocked","hang")));
             waitForHang(root);
-            Future<EvaluationResult> good=threads.submit(()->pool.evaluate(request("good","slow")));
+            Future<EvaluationResult> good=threads.submit(()->pool.evaluate(request("good","gated")));
+            until(() -> markerExists(root, "started-good"));
             pool.cancelEvaluation("experiment","blocked");
             assertTrue(failed(blocked) instanceof ExperimentCancelledException);
+            Files.write(root.resolve("workers/release-good"), new byte[]{1});
             assertEquals(.8,good.get(8,TimeUnit.SECONDS).metrics.get("fitness"),0);
             assertTrue(pool.terminationConfirmed("experiment","blocked"));
             assertNotNull(pool.evaluate(request("next","ok")));
         } finally {threads.shutdownNow();}
     }
-    @Test public void duplicateRequestReturnsSameCommittedEvaluation() throws Exception {
-        Path root=Files.createTempDirectory("pool-idempotent");ExecutorService threads=Executors.newFixedThreadPool(2);
+    @Test(timeout = 30000) public void duplicateRequestReturnsSameCommittedEvaluation() throws Exception {
+        Path root=temporary.newFolder().toPath();ExecutorService threads=Executors.newFixedThreadPool(2);
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,3000))) {
             Future<EvaluationResult> a=threads.submit(()->pool.evaluate(request("same","slow")));
             Future<EvaluationResult> b=threads.submit(()->pool.evaluate(request("same","slow")));
@@ -77,12 +88,19 @@ public class WorkerPoolEvaluatorTest {
             assertEquals(a.get().evaluation_id,pool.evaluate(request("same","slow")).evaluation_id);
         } finally {threads.shutdownNow();}
     }
-    @Test public void queuedCancellationDoesNotRunOrConsumeActiveWorker() throws Exception {
-        Path root=Files.createTempDirectory("pool-queue");ExecutorService threads=Executors.newFixedThreadPool(2);
+    @Test(timeout = 30000) public void queuedCancellationDoesNotRunOrConsumeActiveWorker() throws Exception {
+        Path root=temporary.newFolder().toPath();ExecutorService threads=Executors.newFixedThreadPool(2);
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,10000))) {
             Future<?> blocked=threads.submit(()->pool.evaluate(request("running","hang")));waitForHang(root);
-            Future<?> queued=threads.submit(()->pool.evaluate(request("queued","ok")));
-            Thread.sleep(50);pool.cancelEvaluation("experiment","queued");
+            java.util.concurrent.atomic.AtomicReference<Thread> queuedThread = new java.util.concurrent.atomic.AtomicReference<>();
+            Future<?> queued=threads.submit(() -> {
+                queuedThread.set(Thread.currentThread());
+                return pool.evaluate(request("queued","ok"));
+            });
+            until(() -> queuedThread.get() != null
+                && queuedThread.get().getState() == Thread.State.TIMED_WAITING
+                && Boolean.FALSE.equals(pool.terminationConfirmed("experiment", "queued")));
+            pool.cancelEvaluation("experiment","queued");
             assertTrue(failed(queued) instanceof ExperimentCancelledException);
             assertFalse(pool.terminationConfirmed("experiment","running"));
             pool.cancelExperiment("experiment");assertTrue(failed(blocked) instanceof ExperimentCancelledException);
@@ -90,8 +108,8 @@ public class WorkerPoolEvaluatorTest {
             catch (ExperimentCancelledException expected) {}
         } finally {threads.shutdownNow();}
     }
-    @Test public void startupFailureClosesAdmissionRatherThanPenalizingEveryModel() throws Exception {
-        Path root=Files.createTempDirectory("pool-bad-start");
+    @Test(timeout = 30000) public void startupFailureClosesAdmissionRatherThanPenalizingEveryModel() throws Exception {
+        Path root=temporary.newFolder().toPath();
         WorkerPoolConfig bad=new WorkerPoolConfig(1,"64m",1000,10,1000,500,1000,"no.such.Worker");
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),bad)) {
             for (int i=0;i<2;i++) {
@@ -101,32 +119,32 @@ public class WorkerPoolEvaluatorTest {
             assertEquals("unavailable",pool.health().get("status"));
         }
     }
-    @Test public void unexpectedWorkerExitIsInfrastructureFailureAndCapacityIsReplaced() throws Exception {
-        Path root=Files.createTempDirectory("pool-crash");
+    @Test(timeout = 30000) public void unexpectedWorkerExitIsInfrastructureFailureAndCapacityIsReplaced() throws Exception {
+        Path root=temporary.newFolder().toPath();
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,1000))) {
             try {pool.evaluate(request("crash","exit"));fail("Expected crash");}
             catch (WorkerPoolEvaluator.Unavailable expected) {}
             assertNotNull(pool.evaluate(request("next","ok")));
         }
     }
-    @Test public void cleanupRetiresExperimentButNotOtherExperiments() throws Exception {
-        Path root=Files.createTempDirectory("pool-cleanup");
+    @Test(timeout = 30000) public void cleanupRetiresExperimentButNotOtherExperiments() throws Exception {
+        Path root=temporary.newFolder().toPath();
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,1000))) {
             pool.evaluate(request("first","ok"));pool.cleanupExperiment("experiment");
             try {pool.evaluate(request("late","ok"));fail("Closed experiment accepted");}catch(ExperimentCancelledException expected){}
             PipelineRequest another=request("other","ok");another.experiment_id="other";assertNotNull(pool.evaluate(another));
         }
     }
-    @Test public void replacementFailureIsFatalInfrastructureAndNeverAnOrdinaryTimeout() throws Exception {
-        Path root=Files.createTempDirectory("pool-replacement-fail");
+    @Test(timeout = 30000) public void replacementFailureIsFatalInfrastructureAndNeverAnOrdinaryTimeout() throws Exception {
+        Path root=temporary.newFolder().toPath();
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,500))) {
             try {pool.evaluate(request("bad","hang-and-break-replacement"));fail("Expected recovery failure");}
             catch (WorkerPoolEvaluator.Unavailable expected) {}
             assertEquals("unavailable",pool.health().get("status"));
         }
     }
-    @Test public void cancellationBeforeArrivalIsConfirmedAndMismatchedDuplicateIsRejected() throws Exception {
-        Path root=Files.createTempDirectory("pool-identities");
+    @Test(timeout = 30000) public void cancellationBeforeArrivalIsConfirmedAndMismatchedDuplicateIsRejected() throws Exception {
+        Path root=temporary.newFolder().toPath();
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,1000))) {
             pool.cancelEvaluation("experiment","never-started");
             assertTrue(pool.terminationConfirmed("experiment","never-started"));

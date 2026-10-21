@@ -12,7 +12,7 @@ from api.manager_runtime import _interval_evaluation_stats, execute_job
 from execution_control import ExecutionControl
 
 
-class PopulationSnapshotStatsTest(unittest.TestCase):
+class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
     def _run(self, evaluation, workers=1, max_workers=4):
         with tempfile.TemporaryDirectory() as temporary_directory:
             log_path = os.path.join(temporary_directory, "tiny.xes")

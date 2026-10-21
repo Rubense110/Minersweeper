@@ -1,6 +1,7 @@
 import com.minersweeper.javaservice.evaluation.ExperimentCancelledException;
 import com.minersweeper.javaservice.evaluation.ExperimentExecutionRegistry;
 import org.junit.Test;
+import static com.minersweeper.javaservice.testing.TestThreads.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -100,139 +101,79 @@ public class ExperimentExecutionRegistryTest {
         assertTrue(!registry.isCancellationRequested("run_cleanup"));
     }
 
-    @Test
+    @Test(timeout = 15000)
     public void cleanupExperimentWaitsForActiveEvaluations() throws Exception {
-        final ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
-        final Object gate = new Object();
-        final boolean[] releaseWorker = new boolean[] { false };
-        final boolean[] cleanupFinished = new boolean[] { false };
-
-        Thread worker = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try (ExperimentExecutionRegistry.EvaluationLease ignored = registry.registerEvaluation("run_wait")) {
-                    boolean interrupted = false;
-                    synchronized (gate) {
-                        while (!releaseWorker[0]) {
-                            try {
-                                gate.wait();
-                            } catch (InterruptedException expected) {
-                                interrupted = true;
-                            }
-                        }
-                    }
-                    if (interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
+        ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        try (RegisteredThread worker = new RegisteredThread(registry, "run_wait", "request", true)) {
+            registry.requestCancel("run_wait");
+            await(worker.interrupted);
+            Thread cleanup = new Thread(() -> {
+                try { registry.cleanupExperiment("run_wait"); }
+                catch (Throwable error) { failure.set(error); }
+            });
+            cleanup.start();
+            try {
+                until(() -> cleanup.getState() == Thread.State.WAITING);
+                assertTrue(registry.isCancellationRequested("run_wait"));
+            } finally {
+                worker.release.countDown();
+                join(cleanup);
             }
-        });
-        worker.start();
-        Thread.sleep(50L);
+            assertFalse(registry.isCancellationRequested("run_wait"));
+            if (failure.get() != null) throw new AssertionError(failure.get());
+        }
+    }
 
-        registry.requestCancel("run_wait");
+    @Test(timeout = 15000)
+    public void requestCancelInterruptsRegisteredThread() throws Exception {
+        ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
+        try (RegisteredThread worker = new RegisteredThread(registry, "run_interrupt", "request", false)) {
+            registry.requestCancel("run_interrupt");
+            await(worker.interrupted);
+        }
+    }
 
-        Thread cleanupThread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    registry.cleanupExperiment("run_wait");
-                    cleanupFinished[0] = true;
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        });
-        cleanupThread.start();
-        Thread.sleep(50L);
+    @Test(timeout = 15000)
+    public void requestCancelEvaluationInterruptsOnlyMatchingThread() throws Exception {
+        ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
+        try (RegisteredThread first = new RegisteredThread(registry, "run_eval", "req_1", false);
+             RegisteredThread second = new RegisteredThread(registry, "run_eval", "req_2", false)) {
+            registry.requestCancelEvaluation("run_eval", "req_1");
+            await(first.interrupted);
+            assertTrue(second.thread.isAlive());
+            assertTrue(second.interrupted.getCount() == 1);
+            registry.requestCancel("run_eval");
+            await(second.interrupted);
+        }
+    }
 
-        assertTrue(registry.isCancellationRequested("run_wait"));
-        assertTrue(!cleanupFinished[0]);
+    private static final class RegisteredThread implements AutoCloseable {
+        final CountDownLatch interrupted = new CountDownLatch(1), release = new CountDownLatch(1);
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final Thread thread;
 
-        synchronized (gate) {
-            releaseWorker[0] = true;
-            gate.notifyAll();
+        RegisteredThread(ExperimentExecutionRegistry registry, String experiment, String request,
+                         boolean holdLeaseAfterInterrupt) throws Exception {
+            CountDownLatch started = new CountDownLatch(1);
+            thread = new Thread(() -> {
+                try (ExperimentExecutionRegistry.EvaluationLease ignored = registry.registerEvaluation(experiment, request)) {
+                    started.countDown();
+                    try { await(release); }
+                    catch (InterruptedException expected) {
+                        interrupted.countDown();
+                        if (holdLeaseAfterInterrupt) await(release);
+                    }
+                } catch (Throwable error) { failure.set(error); }
+            }, "registered-evaluation-" + request);
+            thread.start();
+            await(started);
         }
 
-        cleanupThread.join(1000L);
-        worker.join(1000L);
-
-        assertTrue(cleanupFinished[0]);
-        assertTrue(!registry.isCancellationRequested("run_wait"));
+        @Override public void close() throws Exception {
+            release.countDown();
+            join(thread);
+            if (failure.get() != null) throw new AssertionError(failure.get());
+        }
     }
-
-    @Test
-    public void requestCancelInterruptsRegisteredThread() throws Exception {
-        final ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
-        final boolean[] interrupted = new boolean[] { false };
-
-        Thread worker = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try (ExperimentExecutionRegistry.EvaluationLease ignored = registry.registerEvaluation("run_interrupt")) {
-                    try {
-                        while (!Thread.currentThread().isInterrupted()) {
-                            Thread.sleep(10L);
-                        }
-                    } catch (InterruptedException expected) {
-                        interrupted[0] = true;
-                        Thread.currentThread().interrupt();
-                    }
-                }
-            }
-        });
-
-        worker.start();
-        Thread.sleep(50L);
-
-        registry.requestCancel("run_interrupt");
-        worker.join(1000L);
-
-        assertTrue(interrupted[0]);
-    }
-    @Test
-    public void requestCancelEvaluationInterruptsOnlyMatchingThread() throws Exception {
-        final ExperimentExecutionRegistry registry = new ExperimentExecutionRegistry();
-        final boolean[] firstInterrupted = new boolean[] { false };
-        final boolean[] secondInterrupted = new boolean[] { false };
-
-        Thread first = interruptibleEvaluationThread(registry, "run_eval", "req_1", firstInterrupted);
-        Thread second = interruptibleEvaluationThread(registry, "run_eval", "req_2", secondInterrupted);
-        first.start();
-        second.start();
-        Thread.sleep(50L);
-
-        registry.requestCancelEvaluation("run_eval", "req_1");
-        first.join(1000L);
-        Thread.sleep(50L);
-
-        assertTrue(firstInterrupted[0]);
-        assertTrue(!secondInterrupted[0]);
-        registry.requestCancel("run_eval");
-        second.join(1000L);
-    }
-
-    private static Thread interruptibleEvaluationThread(
-        final ExperimentExecutionRegistry registry,
-        final String experimentId,
-        final String requestId,
-        final boolean[] interrupted
-    ) {
-        return new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try (ExperimentExecutionRegistry.EvaluationLease ignored = registry.registerEvaluation(experimentId, requestId)) {
-                    try {
-                        while (!Thread.currentThread().isInterrupted()) {
-                            Thread.sleep(10L);
-                        }
-                    } catch (InterruptedException expected) {
-                        interrupted[0] = true;
-                        Thread.currentThread().interrupt();
-                    }
-                }
-            }
-        });
-    }
-
 }

@@ -1,6 +1,4 @@
-import os
 import threading
-import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
@@ -22,20 +20,30 @@ class IsolatedEvaluationTest(unittest.TestCase):
             limits = client.configure_pool()
         self.assertEqual(605, client.timeout_seconds)
         self.assertEqual(1, limits['workers'])
-        active = peak = 0
-        lock = threading.Lock()
+        entered, release, waiting = threading.Event(), threading.Event(), threading.Event()
+        acquire = client._pipeline_slots.acquire
+        def observe_acquire(*args, **kwargs):
+            waiting.set()
+            return acquire(*args, **kwargs)
         def evaluate(*args):
-            nonlocal active, peak
-            with lock:
-                active += 1
-                peak = max(peak, active)
-            time.sleep(.02)
-            with lock:
-                active -= 1
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("test evaluator was not released")
             return {'metrics': {'fitness': .8}}
-        with patch.object(client, '_evaluate_pipeline', side_effect=evaluate), ThreadPoolExecutor(4) as threads:
-            list(threads.map(lambda _: client.evaluate_pipeline('log', {}, ['fitness']), range(8)))
-        self.assertEqual(1, peak)
+        with patch.object(client, '_evaluate_pipeline', side_effect=evaluate) as dispatched, ThreadPoolExecutor(2) as threads:
+            first = threads.submit(client.evaluate_pipeline, 'log', {}, ['fitness'])
+            try:
+                self.assertTrue(entered.wait(5))
+                with patch.object(client._pipeline_slots, 'acquire', side_effect=observe_acquire):
+                    second = threads.submit(client.evaluate_pipeline, 'log', {}, ['fitness'])
+                    self.assertTrue(waiting.wait(5))
+                    self.assertFalse(second.done())
+                    self.assertEqual(1, dispatched.call_count)
+                    release.set()
+                    self.assertEqual(first.result(5), second.result(5))
+                self.assertEqual(2, dispatched.call_count)
+            finally:
+                release.set()
 
     def test_timeout_is_penalized_and_next_candidate_is_evaluated(self):
         control = ExecutionControl()
@@ -76,8 +84,32 @@ class IsolatedEvaluationTest(unittest.TestCase):
         client._pipeline_slots = threading.BoundedSemaphore(1)
         client._pipeline_slots.acquire()
         client._execution_control = control
-        control.request_cancel()
-        with patch.object(client, '_evaluate_pipeline') as evaluate:
-            with self.assertRaises(JobCancelled):
-                client.evaluate_pipeline('log', {}, ['fitness'])
-            evaluate.assert_not_called()
+        waiting = threading.Event()
+        acquire = client._pipeline_slots.acquire
+        def observe_acquire(*args, **kwargs):
+            waiting.set()
+            return acquire(*args, **kwargs)
+        with patch.object(client, '_evaluate_pipeline') as evaluate, \
+             patch.object(client._pipeline_slots, 'acquire', side_effect=observe_acquire), ThreadPoolExecutor(1) as threads:
+            pending = threads.submit(client.evaluate_pipeline, 'log', {}, ['fitness'])
+            try:
+                self.assertTrue(waiting.wait(5))
+                self.assertFalse(pending.done())
+                control.request_cancel()
+                with self.assertRaises(JobCancelled):
+                    pending.result(5)
+                evaluate.assert_not_called()
+            finally:
+                control.request_cancel()
+                client._pipeline_slots.release()
+
+    def test_slot_is_released_after_evaluation_failure_or_cancellation(self):
+        for error in (RuntimeError("failed"), JobCancelled("cancelled")):
+            with self.subTest(error=type(error).__name__):
+                client = ProMServiceClient('http://service', experiment_id='exp')
+                client._pipeline_slots = threading.BoundedSemaphore(1)
+                with patch.object(client, '_evaluate_pipeline', side_effect=error):
+                    with self.assertRaises(type(error)):
+                        client.evaluate_pipeline('log', {}, ['fitness'])
+                self.assertTrue(client._pipeline_slots.acquire(blocking=False))
+                client._pipeline_slots.release()

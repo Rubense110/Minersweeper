@@ -63,6 +63,8 @@ def run_case(seed, dimensions, population, partitions, mode, workers,
         population_size=population, n_partitions=partitions,
         max_evaluations=population*4, crossover_probability=probabilities[0],
         mutation_probability=probabilities[1])
+    if optimizer.effective_config["n_workers"] != workers:
+        raise AssertionError("worker matrix was silently clamped")
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', RuntimeWarning)
         optimizer.run()
@@ -78,7 +80,7 @@ def run_case(seed, dimensions, population, partitions, mode, workers,
     return result
 
 
-class ReproducibilityStressTest(unittest.TestCase):
+class ReproducibilityStressTest(test_support.OptimizerTestCase):
     def test_configuration_constraint_and_boundary_seed_matrix(self):
         configs = [(1,4,1),(2,4,3),(3,10,2),(4,4,1),(4,12,2),
                    (4,24,3),(7,12,1)]

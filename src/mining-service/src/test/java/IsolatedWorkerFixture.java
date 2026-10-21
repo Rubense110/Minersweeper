@@ -32,6 +32,14 @@ public final class IsolatedWorkerFixture {
                     Files.write(home.resolve("hanging"),new byte[]{1});
                     for (;;) { try { Thread.sleep(100); } catch (InterruptedException ignored) {} }
                 }
+                if ("gated".equals(c.request.log_path)) {
+                    Files.write(home.resolve("started-" + c.request.request_id), new byte[]{1});
+                    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+                    while (!Files.exists(home.getParent().resolve("release-" + c.request.request_id))) {
+                        if (System.nanoTime() >= deadline) throw new IOException("test worker was not released");
+                        Thread.sleep(1);
+                    }
+                }
                 if ("slow".equals(c.request.log_path)) Thread.sleep(400);
             }
             WorkerProtocol.publish(home.resolve(name+".reply"),r);

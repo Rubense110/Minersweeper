@@ -1,5 +1,4 @@
 import copy
-import os
 import random
 import time
 import warnings
@@ -50,7 +49,7 @@ def trajectory(seed=42, workers=1):
     return [[(s.variables, s.objectives, s.constraints, s.attributes['logical_attempt_id'])
              for s in snap['solutions']] for snap in optimizer.get_population_snapshots()]
 
-class ReproducibilityTest(unittest.TestCase):
+class ReproducibilityTest(test_support.OptimizerTestCase):
     def test_real_niching_is_repeated_and_does_not_use_global_rng(self):
         with patch('seeded_nsgaiii.seeded_niching', wraps=seeded_niching) as niching, \
              patch.object(np.random, 'shuffle', side_effect=AssertionError('global RNG')), \

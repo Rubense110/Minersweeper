@@ -1,4 +1,3 @@
-import os
 import unittest
 import math
 import copy
@@ -302,10 +301,21 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as executor:
                 first_result = executor.submit(problem.evaluate, first)
                 self.assertTrue(started.wait(timeout=5))
-                second_result = executor.submit(problem.evaluate, second)
-                release.set()
-                self.assertEqual(first_result.result(timeout=5).objectives, [-0.8])
-                self.assertEqual(second_result.result(timeout=5).objectives, [-0.8])
+                inflight = next(iter(problem._cache_inflight.values()))
+                waiting = threading.Event()
+                original_wait = inflight.wait
+                def observe_wait(timeout=None):
+                    waiting.set()
+                    return original_wait(timeout)
+                with patch.object(inflight, "wait", side_effect=observe_wait):
+                    second_result = executor.submit(problem.evaluate, second)
+                    try:
+                        self.assertTrue(waiting.wait(5), "second candidate must wait for the in-flight evaluation")
+                        self.assertFalse(second_result.done())
+                    finally:
+                        release.set()
+                    self.assertEqual(first_result.result(timeout=5).objectives, [-0.8])
+                    self.assertEqual(second_result.result(timeout=5).objectives, [-0.8])
         finally:
             release.set()
         self.assertEqual(calls["n"], 1)

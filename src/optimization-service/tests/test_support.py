@@ -32,3 +32,19 @@ def _cleanup():
 
 logging.disable(logging.INFO)
 atexit.register(_cleanup)
+
+
+import random
+import unittest
+from unittest.mock import patch
+
+
+class OptimizerTestCase(unittest.TestCase):
+    """Exercise actual worker counts independently of the host and restore RNGs."""
+    def setUp(self):
+        import numpy as np
+        python_state, numpy_state = random.getstate(), np.random.get_state()
+        self.addCleanup(random.setstate, python_state)
+        self.addCleanup(np.random.set_state, numpy_state)
+        self.enterContext(patch("optimizer.os.cpu_count", return_value=16))
+        self.enterContext(patch.dict(os.environ, {"OPT_MAX_EVALUATION_WORKERS": "8"}))

@@ -15,7 +15,7 @@ from pipeline_space import PipelineSearchSpace
 from problem import PipelineOptimizationProblem
 
 
-class PipelineNSGAIIIOptimizerTest(unittest.TestCase):
+class PipelineNSGAIIIOptimizerTest(test_support.OptimizerTestCase):
     @staticmethod
     def _solution(evaluation_id, objectives, constraint, is_feasible):
         solution = FloatSolution([0.0], [1.0], len(objectives), 1)
