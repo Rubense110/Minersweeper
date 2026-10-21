@@ -8,10 +8,9 @@ import math
 import hashlib
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-import test_model_exploration as fixtures
+import exploration_fixtures as fixtures
 from constraints import normalize_constraints, evaluate_constraints
 from model_selection import select_weighted_model, ModelSelectionUnavailable
 from pareto import CONSTRAINT_DOMINANCE_COMPARATOR, feasible_non_dominated

@@ -16,12 +16,15 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 
 public class ArtifactStoreTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
     @Test
     public void storeAndReadBulkWithPnml() throws Exception {
-        Path tmp = Files.createTempDirectory("artifact-store-test");
+        Path tmp = temporary.newFolder().toPath();
         ArtifactStore store = new ArtifactStore(tmp.toString());
 
         PipelineRequest request = TestFixtures.buildRequest(
@@ -63,6 +66,11 @@ public class ArtifactStoreTest {
         assertEquals("run_001", entry.experiment_id);
         assertEquals("/tmp/log.xes", entry.log_path);
         assertNotNull(entry.pipeline);
+        assertEquals(request.pipeline.preprocessing.key, entry.pipeline.preprocessing.key);
+        assertEquals(request.pipeline.preprocessing.parameters, entry.pipeline.preprocessing.parameters);
+        assertEquals(request.pipeline.miner.key, entry.pipeline.miner.key);
+        assertEquals(request.pipeline.miner.variant, entry.pipeline.miner.variant);
+        assertEquals(request.pipeline.miner.parameters, entry.pipeline.miner.parameters);
         assertNotNull(entry.metrics);
         assertEquals(Double.valueOf(0.8), entry.metrics.get("fitness"));
         assertEquals(1, entry.initial_marking.size());
@@ -76,7 +84,7 @@ public class ArtifactStoreTest {
 
     @Test
     public void readBulkWithoutPnmlOmitsContent() throws Exception {
-        Path tmp = Files.createTempDirectory("artifact-store-test-no-pnml");
+        Path tmp = temporary.newFolder().toPath();
         ArtifactStore store = new ArtifactStore(tmp.toString());
 
         PipelineRequest request = TestFixtures.buildRequest(
@@ -103,7 +111,7 @@ public class ArtifactStoreTest {
 
     @Test
     public void storesV2SemanticArtifactWithoutDroppingEmptyMarkings() throws Exception {
-        Path tmp = Files.createTempDirectory("artifact-store-v2");
+        Path tmp = temporary.newFolder().toPath();
         ArtifactStore store = new ArtifactStore(tmp.toString());
         PipelineRequest request = TestFixtures.buildRequest(
             "run_v2", "/tmp/log.xes", TestFixtures.matrixFilter(), TestFixtures.inductiveImf(), TestFixtures.defaultMetrics()
@@ -140,7 +148,7 @@ public class ArtifactStoreTest {
 
     @Test
     public void cleanupExperimentDeletesStoredFiles() throws Exception {
-        Path tmp = Files.createTempDirectory("artifact-store-test-cleanup");
+        Path tmp = temporary.newFolder().toPath();
         ArtifactStore store = new ArtifactStore(tmp.toString());
 
         PipelineRequest request = TestFixtures.buildRequest(
@@ -164,7 +172,7 @@ public class ArtifactStoreTest {
 
     @Test
     public void readBulkThrowsWhenEvaluationMissing() throws Exception {
-        Path tmp = Files.createTempDirectory("artifact-store-test-missing");
+        Path tmp = temporary.newFolder().toPath();
         ArtifactStore store = new ArtifactStore(tmp.toString());
 
         try {

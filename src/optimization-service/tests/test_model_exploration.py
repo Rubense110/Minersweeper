@@ -1,20 +1,17 @@
-import copy
 import csv
-from datetime import datetime, timezone
 import hashlib
 import io
+import threading
+import warnings
 import json
-import os
-from pathlib import Path
-import tempfile
 import time
 import unittest
 import zipfile
 from unittest.mock import patch
 
 import test_support  # Configure isolation before importing application modules.
-from job_store import JobStore, ModelArtifact
-from model_exploration.analysis import analyze, prepare_models, digest, fragment
+from job_store import ModelArtifact
+from model_exploration.analysis import analyze, fragment
 from model_exploration.importing import import_export, archive_files
 from model_exploration.service import ExplorationService, ExplorationBusy
 from model_exploration.variation import RegionIndex
@@ -22,104 +19,34 @@ from model_exploration.structure import structural_alternatives, comparison_grap
 from api.serialization import _build_experiment_export_archive
 
 
-def source(sid, labels=('A', 'B'), invisible=False, weight=1, finals=None):
-    places = [{'id': f'p{i}', 'label': f'p{i}'} for i in range(len(labels) + 1)]
-    transitions = [{'id': f't{i}', 'label': label, 'invisible': invisible and i == 0} for i, label in enumerate(labels)]
-    arcs = []
-    for i in range(len(labels)):
-        arcs.extend([{'id': f'a{i}i', 'source': f'p{i}', 'target': f't{i}', 'weight': weight},
-                     {'id': f'a{i}o', 'source': f't{i}', 'target': f'p{i+1}', 'weight': weight}])
-    initial = [{'place_id': 'p0', 'tokens': weight}]
-    finals = finals or [[{'place_id': f'p{len(labels)}', 'tokens': weight}]]
-    row = {'solution_id': sid, 'experiment_id': 'original-exp', 'evaluation_id': f'e-{sid}',
-           'places': places, 'transitions': transitions, 'arcs': arcs, 'initial_marking': initial,
-           'final_marking': finals[0], 'final_markings': finals, 'model_schema_version': 2,
-           'visible_transition_count': sum(not t['invisible'] for t in transitions), 'is_feasible': True,
-           'constraint_violations': [], 'metrics': {'fitness': .9, 'precision': .8}, 'metrics_status': 'computed', 'is_pareto': True}
-    metadata = {k: row[k] for k in ('evaluation_id', 'model_schema_version', 'transitions', 'initial_marking', 'final_marking', 'final_markings', 'visible_transition_count', 'is_feasible', 'constraint_violations', 'metrics_status')}
-    pnml = '<pnml><net id="n"><page id="page">' + ''.join(f'<place id="{p["id"]}"/>' for p in places)
-    pnml += ''.join(f'<transition id="{t["id"]}"/>' for t in transitions)
-    pnml += ''.join(f'<arc id="{a["id"]}" source="{a["source"]}" target="{a["target"]}"><inscription><text>{a["weight"]}</text></inscription></arc>' for a in arcs)
-    pnml += '</page></net></pnml>\n'
-    row['original_pnml'] = pnml
-    row['original_metadata'] = metadata
-    return row
 
 
-def data():
-    now = datetime.now(timezone.utc)
-    return {'experiment_id': 'original-exp', 'experiment_name': 'Test', 'start_at': now, 'end_at': now,
-            'max_evals': 100, 'pop_size': 3, 'workers': 1, 'log_path': 'log.xes'}
 
 
-def models(rows):
-    return prepare_models(rows, {r['evaluation_id']: {'pnml': r['original_pnml'], 'metadata': r['original_metadata']} for r in rows})
 
 
-def reseal(row):
-    """Rebuild test source bytes after mutating a graph; never production PNML."""
-    row['visible_transition_count'] = sum(not t['invisible'] for t in row['transitions'])
-    row['original_metadata'].update({k: row[k] for k in ('transitions', 'initial_marking', 'final_marking', 'final_markings', 'visible_transition_count')})
-    row['original_pnml'] = '<pnml><net id="n"><page id="page">' + ''.join(f'<place id="{p["id"]}"/>' for p in row['places'])
-    row['original_pnml'] += ''.join(f'<transition id="{t["id"]}"/>' for t in row['transitions'])
-    row['original_pnml'] += ''.join(f'<arc id="{a["id"]}" source="{a["source"]}" target="{a["target"]}"><inscription><text>{a.get("weight",1)}</text></inscription></arc>' for a in row['arcs'])
-    row['original_pnml'] += '</page></net></pnml>'
-    return row
+
+
+from exploration_fixtures import ExplorationStoreTestCase, data, models, reseal, source
 
 
 class ExplorationTest(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.store = JobStore('sqlite:///' + self.directory.name + '/test.db')
-    def tearDown(self):
-        self.store.engine.dispose()
-        self.directory.cleanup()
 
-    def test_export_import_preserves_original_bytes_all_individuals_and_markings(self):
-        row = source(1, ('not-a-tau-label', 'B'), True, 2, [[], [{'place_id': 'p2', 'tokens': 2}]])
-        duplicate = {**row, 'solution_id': 2}
-        self.store.save_completed_experiment(data(), [row, duplicate])
-        stored = self.store.get_experiment_solutions('original-exp')
-        self.assertEqual(2, len(stored))
-        self.assertTrue(all(r['original_pnml_available'] for r in stored))
-        self.assertNotIn('original_pnml', stored[0])
-        with self.store._session_factory() as session:
-            self.assertEqual(1, session.query(ModelArtifact).count())
-        originals = self.store.get_original_artifacts('original-exp')
-        archive, _ = _build_experiment_export_archive(self.store.get_experiment('original-exp'), stored, [], originals)
-        with zipfile.ZipFile(io.BytesIO(archive)) as z:
-            pnml = z.read('models/e-1.pnml')
-            self.assertEqual(row['original_pnml'].encode(), pnml)
-            manifest = json.loads(z.read('models/index.json'))['models']
-            self.assertEqual(hashlib.sha256(pnml).hexdigest(), manifest[0]['pnml_sha256'])
-            exported = list(csv.DictReader(io.StringIO(z.read('solutions.csv').decode())))
-            self.assertEqual('computed', exported[0]['metrics_status'])
-        eid = import_export(self.store, archive)
-        imported = self.store.get_experiment_solutions(eid)
-        self.assertEqual(2, len(imported))
-        self.assertEqual(row['final_markings'], imported[0]['final_markings'])
-        self.assertTrue(imported[0]['transitions'][0]['invisible'])
-        self.assertTrue(imported[0]['is_feasible'])
-        self.assertTrue(imported[0]['is_pareto'])
-        self.assertEqual(stored[0]['solution_id'], imported[0]['import_provenance']['solution_id'])
-        self.assertEqual(row['original_pnml'], self.store.get_original_artifacts(eid)['e-1']['pnml'])
 
-    def test_historical_import_requires_originals_and_rejects_mismatches(self):
-        rows = [source(1)]
-        archive, _ = _build_experiment_export_archive(data(), rows, [])
-        with self.assertRaisesRegex(ValueError, 'Falta el PNML'):
-            import_export(self.store, archive)
-        supplementary = {'e-1.pnml': rows[0]['original_pnml'].encode(), 'e-1.json': json.dumps(rows[0]['original_metadata']).encode()}
-        self.assertEqual(1, len(self.store.get_experiment_solutions(import_export(self.store, archive, supplementary))))
-        supplementary['e-1.pnml'] = supplementary['e-1.pnml'].replace(b'<text>1</text>', b'<text>3</text>')
-        with self.assertRaisesRegex(ValueError, 'difieren'):
-            import_export(self.store, archive, supplementary)
 
     def test_unsafe_and_duplicate_archive_paths_are_rejected(self):
         content = io.BytesIO()
         with zipfile.ZipFile(content, 'w') as z:
             z.writestr('../escape.pnml', 'x')
         with self.assertRaises(ValueError):
+            archive_files(content.getvalue())
+        content = io.BytesIO()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(content, 'w') as z:
+                z.writestr('model.pnml', 'first')
+                z.writestr('model.pnml', 'second')
+        with self.assertRaisesRegex(ValueError, 'duplicadas'):
             archive_files(content.getvalue())
 
     def test_provenance_recovers_every_node_and_arc_without_dedup(self):
@@ -358,27 +285,108 @@ class ExplorationTest(unittest.TestCase):
         result = analyze(models(rows))
         self.assertEqual(2, len(result['views']['variation']['regions'][0]['alternatives']))
 
+
+
+
+class ExplorationPersistenceTest(ExplorationStoreTestCase):
+    def test_export_import_preserves_original_bytes_all_individuals_and_markings(self):
+        row = source(1, ('not-a-tau-label', 'B'), True, 2, [[], [{'place_id': 'p2', 'tokens': 2}]])
+        duplicate = {**row, 'solution_id': 2}
+        self.store.save_completed_experiment(data(), [row, duplicate])
+        stored = self.store.get_experiment_solutions('original-exp')
+        self.assertEqual(2, len(stored))
+        self.assertTrue(all(r['original_pnml_available'] for r in stored))
+        self.assertNotIn('original_pnml', stored[0])
+        with self.store._session_factory() as session:
+            self.assertEqual(1, session.query(ModelArtifact).count())
+        originals = self.store.get_original_artifacts('original-exp')
+        archive, _ = _build_experiment_export_archive(self.store.get_experiment('original-exp'), stored, [], originals)
+        with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            pnml = z.read('models/e-1.pnml')
+            self.assertEqual(row['original_pnml'].encode(), pnml)
+            manifest = json.loads(z.read('models/index.json'))['models']
+            self.assertEqual(hashlib.sha256(pnml).hexdigest(), manifest[0]['pnml_sha256'])
+            exported = list(csv.DictReader(io.StringIO(z.read('solutions.csv').decode())))
+            self.assertEqual('computed', exported[0]['metrics_status'])
+        eid = import_export(self.store, archive)
+        imported = self.store.get_experiment_solutions(eid)
+        self.assertEqual(2, len(imported))
+        self.assertEqual(row['final_markings'], imported[0]['final_markings'])
+        self.assertTrue(imported[0]['transitions'][0]['invisible'])
+        self.assertTrue(imported[0]['is_feasible'])
+        self.assertTrue(imported[0]['is_pareto'])
+        self.assertEqual(stored[0]['solution_id'], imported[0]['import_provenance']['solution_id'])
+        self.assertEqual(row['original_pnml'], self.store.get_original_artifacts(eid)['e-1']['pnml'])
+
+
+    def test_historical_import_requires_originals_and_rejects_mismatches(self):
+        rows = [source(1)]
+        archive, _ = _build_experiment_export_archive(data(), rows, [])
+        with self.assertRaisesRegex(ValueError, 'Falta el PNML'):
+            import_export(self.store, archive)
+        supplementary = {'e-1.pnml': rows[0]['original_pnml'].encode(), 'e-1.json': json.dumps(rows[0]['original_metadata']).encode()}
+        self.assertEqual(1, len(self.store.get_experiment_solutions(import_export(self.store, archive, supplementary))))
+        supplementary['e-1.pnml'] = supplementary['e-1.pnml'].replace(b'<text>1</text>', b'<text>3</text>')
+        with self.assertRaisesRegex(ValueError, 'difieren'):
+            import_export(self.store, archive, supplementary)
+
+
     def test_analysis_cancel_checks_and_worker_releases_capacity(self):
-        prepared = models([source(1)])
         with self.assertRaises(InterruptedError):
-            analyze(prepared, cancel=lambda: True)
+            analyze(models([source(1)]), cancel=lambda: True)
+        self.store.save_completed_experiment(data(), [source(1)])
+        self.store.save_completed_experiment({**data(), 'experiment_id': 'second'}, [source(2)])
+        service = ExplorationService(self.store)
+        entered, release, freed = threading.Event(), threading.Event(), threading.Event()
+        def blocked(models, cancel, progress):
+            entered.set()
+            if not release.wait(5): raise AssertionError('analysis was not released')
+            if cancel(): raise InterruptedError('cancelled')
+            return {'views': {}}
+        original_release = service._slots.release
+        def release_slot():
+            original_release()
+            freed.set()
+        with patch('model_exploration.service.analyze', blocked), patch.object(service._slots, 'release', side_effect=release_slot):
+            first = service.start('original-exp')
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(first['exploration_id'], service.start('original-exp')['exploration_id'])
+                with self.assertRaises(ExplorationBusy): service.start('second')
+                self.assertEqual('cancelling', service.cancel(first['exploration_id'])['status'])
+            finally:
+                release.set()
+                self.assertTrue(freed.wait(5), 'worker must release its capacity')
+            self.assertEqual('cancelled', service.get(first['exploration_id'])['status'])
+            freed.clear()
+            second = service.start('second')
+            self.assertTrue(freed.wait(5))
+            self.assertEqual('completed', service.get(second['exploration_id'])['status'])
+        self.store.delete_experiment('original-exp')
+        with self.assertRaises(KeyError): service.get(first['exploration_id'])
+
+    def test_failed_analysis_releases_capacity_and_restart_marks_only_orphaned_jobs_failed(self):
         self.store.save_completed_experiment(data(), [source(1)])
         service = ExplorationService(self.store)
-        def blocked(models, cancel, progress):
-            while not cancel():
-                time.sleep(.01)
-            raise InterruptedError('cancelled')
-        with patch('model_exploration.service.analyze', blocked):
-            first = service.start('original-exp')
-            self.assertEqual(first['exploration_id'], service.start('original-exp')['exploration_id'])
-            self.assertEqual('cancelling', service.cancel(first['exploration_id'])['status'])
-            deadline = time.monotonic() + 3
-            while service.get(first['exploration_id'])['status'] == 'running' and time.monotonic() < deadline:
-                time.sleep(.01)
-            self.assertEqual('cancelled', service.get(first['exploration_id'])['status'])
-        self.store.delete_experiment('original-exp')
-        with self.assertRaises(KeyError):
-            service.get(first['exploration_id'])
+        finished = threading.Event()
+        original_release = service._slots.release
+        def release_slot():
+            original_release()
+            finished.set()
+        with patch('model_exploration.service.analyze', side_effect=ValueError('analysis fixture failed')), \
+             patch.object(service._slots, 'release', side_effect=release_slot):
+            failed = service.start('original-exp')
+            self.assertTrue(finished.wait(5))
+        self.assertEqual('failed', service.get(failed['exploration_id'])['status'])
+        self.assertTrue(service._slots.acquire(blocking=False))
+        service._slots.release()
+        self.store.save_exploration('orphan', 'original-exp', 'orphan-key', 'running', {})
+        self.store.save_exploration('done', 'original-exp', 'done-key', 'completed', {'views': {'kept': True}})
+        restarted = ExplorationService(self.store)
+        self.assertEqual('failed', restarted.get('orphan')['status'])
+        completed = restarted.get('done')
+        self.assertEqual('completed', completed['status'])
+        self.assertEqual({'kept': True}, completed['views'])
 
     def test_api_import_views_source_download_and_cache(self):
         import api
@@ -417,6 +425,7 @@ class ExplorationTest(unittest.TestCase):
         finally:
             api.set_manager(previous)
             manager.job_store.engine.dispose()
+
 
 
 if __name__ == '__main__':

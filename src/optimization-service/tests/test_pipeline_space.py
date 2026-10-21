@@ -1,4 +1,3 @@
-import os
 import unittest
 
 
@@ -68,48 +67,24 @@ class PipelineSearchSpaceTest(unittest.TestCase):
         self.assertNotIn("preprocessing::selected", space.index_by_key)
         self.assertEqual(space.preprocessing_keys, [])
 
-    def test_hybrid_ilp_lp_filter_gating_none(self):
+    def test_hybrid_ilp_lp_filter_gating(self):
         space = PipelineSearchSpace(excluded_miners=("split",))
-        values = [var.min_val for var in space.variables]
-
-        values[space.index_by_key["miner::selected"]] = space.miner_keys.index("hybrid_ilp")
-        values[space.index_by_key["miner::hybrid_ilp::variant"]] = 0.0
-        values[space.index_by_key["miner::hybrid_ilp::param::lp_filter"]] = 0.0  # None
-        decoded = space.decode(values)
-        params = decoded["miner"]["parameters"]
-
-        self.assertEqual(decoded["miner"]["key"], "hybrid_ilp")
-        self.assertEqual(params["lp_filter"], "None")
-        self.assertNotIn("slack_variable_filter_threshold", params)
-        self.assertNotIn("sequence_encoding_cutoff_level", params)
-
-    def test_hybrid_ilp_lp_filter_gating_slack(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-        values = [var.min_val for var in space.variables]
-
-        values[space.index_by_key["miner::selected"]] = space.miner_keys.index("hybrid_ilp")
-        values[space.index_by_key["miner::hybrid_ilp::variant"]] = 0.0
-        values[space.index_by_key["miner::hybrid_ilp::param::lp_filter"]] = 2.0  # Slack Variable Filter
-        decoded = space.decode(values)
-        params = decoded["miner"]["parameters"]
-
-        self.assertEqual(params["lp_filter"], "Slack Variable Filter")
-        self.assertIn("slack_variable_filter_threshold", params)
-        self.assertNotIn("sequence_encoding_cutoff_level", params)
-
-    def test_hybrid_ilp_lp_filter_gating_sequence(self):
-        space = PipelineSearchSpace(excluded_miners=("split",))
-        values = [var.min_val for var in space.variables]
-
-        values[space.index_by_key["miner::selected"]] = space.miner_keys.index("hybrid_ilp")
-        values[space.index_by_key["miner::hybrid_ilp::variant"]] = 0.0
-        values[space.index_by_key["miner::hybrid_ilp::param::lp_filter"]] = 1.0  # Sequence Encoding Filter
-        decoded = space.decode(values)
-        params = decoded["miner"]["parameters"]
-
-        self.assertEqual(params["lp_filter"], "Sequence Encoding Filter")
-        self.assertNotIn("slack_variable_filter_threshold", params)
-        self.assertIn("sequence_encoding_cutoff_level", params)
+        for selector, label, included in (
+            (0, "None", set()),
+            (1, "Sequence Encoding Filter", {"sequence_encoding_cutoff_level"}),
+            (2, "Slack Variable Filter", {"slack_variable_filter_threshold"}),
+        ):
+            with self.subTest(filter=label):
+                values = [var.min_val for var in space.variables]
+                values[space.index_by_key["miner::selected"]] = space.miner_keys.index("hybrid_ilp")
+                values[space.index_by_key["miner::hybrid_ilp::variant"]] = 0
+                values[space.index_by_key["miner::hybrid_ilp::param::lp_filter"]] = selector
+                decoded = space.decode(values)
+                params = decoded["miner"]["parameters"]
+                self.assertEqual("hybrid_ilp", decoded["miner"]["key"])
+                self.assertEqual(label, params["lp_filter"])
+                optional = {"slack_variable_filter_threshold", "sequence_encoding_cutoff_level"}
+                self.assertEqual(included, optional.intersection(params))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 import copy
-import os
 import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET

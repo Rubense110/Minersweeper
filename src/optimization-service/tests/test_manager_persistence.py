@@ -1,4 +1,3 @@
-import os
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -17,6 +16,21 @@ class _FakeManager:
         self.default_service_url = "http://java-service"
         self.java_service_timeout_seconds = 123
         self.job_store = Mock()
+
+
+def _completed_job(result, discover=None):
+    return {
+        "job_id": "job-1",
+        "started_at": "2026-06-14T11:29:25.723111+00:00",
+        "finished_at": "2026-06-14T11:29:33.884817+00:00",
+        "request": {
+            "execution_name": "exp-1", "service_url": "http://remote-service",
+            "log_path": "/data/log.xes", "metrics": ["fitness"],
+            "discover": discover or {"max_evaluations": 100, "population_size": 20, "n_workers": 8},
+        },
+        "result": result,
+        "_control": ExecutionControl(),
+    }
 
 
 class ManagerPersistenceTest(unittest.TestCase):
@@ -46,37 +60,27 @@ class ManagerPersistenceTest(unittest.TestCase):
 
     def test_persist_completed_experiment_cleans_remote_artifacts_after_save(self):
         manager = _FakeManager()
-        manager._jobs["job-1"] = {
-            "job_id": "job-1",
-            "started_at": "2026-06-14T11:29:25.723111+00:00",
-            "finished_at": "2026-06-14T11:29:33.884817+00:00",
-            "request": {
-                "execution_name": "exp-1",
-                "service_url": "http://remote-service",
-                "log_path": "/data/log.xes",
-                "metrics": ["fitness"],
-                "discover": {"max_evaluations": 100, "population_size": 20, "n_workers": 8},
-            },
-            "result": {
-                "all_solutions": [],
-                "population_snapshots": [{
-                    "snapshot_index": 1, "evaluations_done": 20,
-                    "attempts_since_previous": 20, "cache_hits_since_previous": 3,
-                    "errors_since_previous": 1, "unique_pipelines_since_previous": 17,
-                    "solutions": [],
-                }],
-                "catalogs": {"miners": ["inductive"], "preprocessing": ["variant_filter"]},
-                "metrics_order": ["fitness"],
-                "actual_evaluations": 20,
-                "optimizer_config": {"population_size": 20, "n_partitions": 3},
-                "log_sha256": "a" * 64,
-            },
-            "_control": ExecutionControl(),
-        }
+        manager._jobs["job-1"] = _completed_job({'all_solutions': [],
+         'population_snapshots': [{'snapshot_index': 1,
+                                   'evaluations_done': 20,
+                                   'attempts_since_previous': 20,
+                                   'cache_hits_since_previous': 3,
+                                   'errors_since_previous': 1,
+                                   'unique_pipelines_since_previous': 17,
+                                   'solutions': []}],
+         'catalogs': {'miners': ['inductive'], 'preprocessing': ['variant_filter']},
+         'metrics_order': ['fitness'],
+         'actual_evaluations': 20,
+         'optimizer_config': {'population_size': 20, 'n_partitions': 3},
+         'log_sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'})
 
         with patch("api.manager_persistence.ProMServiceClient") as client_cls:
             client = client_cls.return_value
+            events = Mock()
+            events.attach_mock(manager.job_store.save_completed_experiment, "save")
+            events.attach_mock(client.cleanup_experiment, "cleanup")
             persist_completed_experiment(manager, "job-1")
+            self.assertEqual(["save", "cleanup"], [call[0] for call in events.mock_calls])
 
         manager.job_store.save_completed_experiment.assert_called_once()
         experiment, _solutions, _members, snapshots = manager.job_store.save_completed_experiment.call_args.args
@@ -94,25 +98,10 @@ class ManagerPersistenceTest(unittest.TestCase):
 
     def test_persist_completed_experiment_ignores_cleanup_failures(self):
         manager = _FakeManager()
-        manager._jobs["job-1"] = {
-            "job_id": "job-1",
-            "started_at": "2026-06-14T11:29:25.723111+00:00",
-            "finished_at": "2026-06-14T11:29:33.884817+00:00",
-            "request": {
-                "execution_name": "exp-1",
-                "service_url": "http://remote-service",
-                "log_path": "/data/log.xes",
-                "metrics": ["fitness"],
-                "discover": {"max_evaluations": 100, "population_size": 20, "n_workers": 8},
-            },
-            "result": {
-                "all_solutions": [],
-                "population_snapshots": [],
-                "catalogs": {"miners": [], "preprocessing": []},
-                "metrics_order": ["fitness"],
-            },
-            "_control": ExecutionControl(),
-        }
+        manager._jobs["job-1"] = _completed_job({'all_solutions': [],
+         'population_snapshots': [],
+         'catalogs': {'miners': [], 'preprocessing': []},
+         'metrics_order': ['fitness']})
 
         with patch("api.manager_persistence.ProMServiceClient") as client_cls:
             client_cls.return_value.cleanup_experiment.side_effect = RuntimeError("cleanup failed")
@@ -122,35 +111,16 @@ class ManagerPersistenceTest(unittest.TestCase):
 
     def test_persist_completed_experiment_uses_artifact_markings(self):
         manager = _FakeManager()
-        manager._jobs["job-1"] = {
-            "job_id": "job-1",
-            "started_at": "2026-06-14T11:29:25.723111+00:00",
-            "finished_at": "2026-06-14T11:29:33.884817+00:00",
-            "request": {
-                "execution_name": "exp-1",
-                "service_url": "http://remote-service",
-                "log_path": "/data/log.xes",
-                "metrics": ["fitness"],
-                "discover": {"max_evaluations": 100, "population_size": 20, "n_workers": 8},
-            },
-            "result": {
-                "all_solutions": [
-                    {
-                        "evaluation_id": "eval-1",
-                        "variables": [0.1],
-                        "objectives": [-1.0],
-                        "metrics": {"fitness": 1.0},
-                        "pipeline": {},
-                        "runtime_ms": 12,
-                        "is_pareto": True,
-                    }
-                ],
-                "population_snapshots": [],
-                "catalogs": {"miners": [], "preprocessing": []},
-                "metrics_order": ["fitness"],
-            },
-            "_control": ExecutionControl(),
-        }
+        manager._jobs["job-1"] = _completed_job({'all_solutions': [{'evaluation_id': 'eval-1',
+                            'variables': [0.1],
+                            'objectives': [-1.0],
+                            'metrics': {'fitness': 1.0},
+                            'pipeline': {},
+                            'runtime_ms': 12,
+                            'is_pareto': True}],
+         'population_snapshots': [],
+         'catalogs': {'miners': [], 'preprocessing': []},
+         'metrics_order': ['fitness']})
 
         pnml = """
         <pnml>
@@ -180,20 +150,14 @@ class ManagerPersistenceTest(unittest.TestCase):
 
     def test_persist_completed_experiment_keeps_v2_empty_markings_without_inference(self):
         manager = _FakeManager()
-        manager._jobs["job-1"] = {
-            "job_id": "job-1",
-            "started_at": "2026-06-14T11:29:25.723111+00:00",
-            "finished_at": "2026-06-14T11:29:33.884817+00:00",
-            "request": {
-                "execution_name": "exp-1", "service_url": "http://remote-service", "log_path": "/data/log.xes",
-                "metrics": ["fitness"], "discover": {"max_evaluations": 1, "population_size": 1, "n_workers": 1},
-            },
-            "result": {
-                "all_solutions": [{"evaluation_id": "eval-1", "variables": [], "objectives": [], "metrics": {}, "pipeline": {}}],
-                "population_snapshots": [], "catalogs": {"miners": [], "preprocessing": []}, "metrics_order": ["fitness"],
-            },
-            "_control": ExecutionControl(),
-        }
+        manager._jobs["job-1"] = _completed_job({'all_solutions': [{'evaluation_id': 'eval-1',
+                            'variables': [],
+                            'objectives': [],
+                            'metrics': {},
+                            'pipeline': {}}],
+         'population_snapshots': [],
+         'catalogs': {'miners': [], 'preprocessing': []},
+         'metrics_order': ['fitness']}, discover={'max_evaluations': 1, 'population_size': 1, 'n_workers': 1})
         artifact = {
             "evaluation_id": "eval-1", "model_schema_version": 2,
             "pnml": "<pnml><net><place id='source'/><place id='sink'/><transition id='t'/><arc id='a1' source='source' target='t'/><arc id='a2' source='t' target='sink'/></net></pnml>",
@@ -217,21 +181,15 @@ class ManagerPersistenceTest(unittest.TestCase):
 
     def test_persist_completed_experiment_keeps_v3_quality_exclusion(self):
         manager = _FakeManager()
-        manager._jobs["job-1"] = {
-            "job_id": "job-1",
-            "started_at": "2026-06-14T11:29:25.723111+00:00",
-            "finished_at": "2026-06-14T11:29:33.884817+00:00",
-            "request": {
-                "execution_name": "exp-1", "service_url": "http://remote-service", "log_path": "/data/log.xes",
-                "metrics": ["fitness"], "discover": {"max_evaluations": 1, "population_size": 1, "n_workers": 1},
-            },
-            "result": {
-                "all_solutions": [{"evaluation_id": "eval-1", "variables": [], "objectives": [], "metrics": {}, "pipeline": {},
-                                   "discovery_metadata": {"policy_version": "fixture", "route": "standard"}}],
-                "population_snapshots": [], "catalogs": {"miners": [], "preprocessing": []}, "metrics_order": ["fitness"],
-            },
-            "_control": ExecutionControl(),
-        }
+        manager._jobs["job-1"] = _completed_job({'all_solutions': [{'evaluation_id': 'eval-1',
+                            'variables': [],
+                            'objectives': [],
+                            'metrics': {},
+                            'pipeline': {},
+                            'discovery_metadata': {'policy_version': 'fixture', 'route': 'standard'}}],
+         'population_snapshots': [],
+         'catalogs': {'miners': [], 'preprocessing': []},
+         'metrics_order': ['fitness']}, discover={'max_evaluations': 1, 'population_size': 1, 'n_workers': 1})
         artifact = {
             "evaluation_id": "eval-1", "model_schema_version": 3,
             "pnml": "<pnml><net><place id='source'/><place id='sink'/><place id='orphan'/><transition id='t'/><arc id='a1' source='source' target='t'/><arc id='a2' source='t' target='sink'/></net></pnml>",
@@ -256,6 +214,31 @@ class ManagerPersistenceTest(unittest.TestCase):
         self.assertEqual(["MULTIPLE_COMPONENTS"], solutions[0]["constraint_violations"])
 
         self.assertEqual({"policy_version": "fixture", "route": "standard"}, solutions[0]["discovery_metadata"])
+
+    def test_database_failure_retains_remote_artifacts(self):
+        manager = _FakeManager()
+        manager._jobs["job-1"] = _completed_job({"all_solutions": []})
+        manager.job_store.save_completed_experiment.side_effect = RuntimeError("database unavailable")
+        with patch("api.manager_persistence.ProMServiceClient") as client:
+            with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+                persist_completed_experiment(manager, "job-1")
+            client.return_value.cleanup_experiment.assert_not_called()
+
+    def test_missing_or_inconsistent_semantic_artifacts_cannot_be_saved_or_cleaned(self):
+        from exploration_fixtures import source
+        row = source(1)
+        artifact = {**row['original_metadata'], 'pnml': row['original_pnml']}
+        for artifacts in ([], [dict(artifact, model_schema_version=3)],
+                          [dict(artifact, visible_transition_count=999)]):
+            with self.subTest(artifacts=artifacts):
+                manager = _FakeManager()
+                manager._jobs["job-1"] = _completed_job({"all_solutions": [row]})
+                with patch("api.manager_persistence.ProMServiceClient") as client:
+                    client.return_value.fetch_artifacts.return_value = artifacts
+                    with self.assertRaises(ValueError):
+                        persist_completed_experiment(manager, "job-1")
+                    manager.job_store.save_completed_experiment.assert_not_called()
+                    client.return_value.cleanup_experiment.assert_not_called()
 
 
 if __name__ == "__main__":

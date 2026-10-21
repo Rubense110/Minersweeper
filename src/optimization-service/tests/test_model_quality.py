@@ -1,4 +1,3 @@
-import os
 import unittest
 
 import test_support  # Configure isolation before importing application modules.

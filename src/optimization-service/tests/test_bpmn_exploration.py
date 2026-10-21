@@ -3,8 +3,8 @@ import copy
 import time
 import unittest
 
-import test_model_exploration as fixtures
-from test_model_exploration import models, reseal, source, data
+import exploration_fixtures as fixtures
+from exploration_fixtures import models, reseal, source, data
 from model_exploration.analysis import analyze
 from model_exploration.bpmn import convert_model, source_graph
 
@@ -107,9 +107,7 @@ class BpmnConversionTest(unittest.TestCase):
             analyze(models([source(1)]), representation='unknown')
 
 
-class BpmnApiTest(unittest.TestCase):
-    setUp = fixtures.ExplorationTest.setUp
-    tearDown = fixtures.ExplorationTest.tearDown
+class BpmnApiTest(fixtures.ExplorationStoreTestCase):
 
     def test_representation_cache_and_http_originals(self):
         import api
