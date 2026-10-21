@@ -11,8 +11,6 @@ import org.deckfour.xes.model.XLog;
 import org.processmining.framework.plugin.PluginContext;
 import org.processmining.models.graphbased.directed.bpmn.BPMNDiagram;
 import processmining.splitminer.SplitMiner;
-import processmining.splitminer.ui.dfgp.DFGPUIResult.FilterType;
-import processmining.splitminer.ui.miner.SplitMinerUIResult.StructuringTime;
 
 public final class SplitMinerDiscoverer implements MinerDiscoverer {
     private final DiscoveryArtifactFactory artifactFactory;
@@ -33,17 +31,7 @@ public final class SplitMinerDiscoverer implements MinerDiscoverer {
         double epsilon = ParameterReader.doubleParam(request.pipeline.miner.parameters, "epsilon", 0.5d);
 
         SplitMiner splitMiner = new SplitMiner();
-        BPMNDiagram bpmn = splitMiner.mineBPMNModel(
-            log,
-            new XEventNameClassifier(),
-            eta,
-            epsilon,
-            FilterType.FWG,
-            false,
-            false,
-            false,
-            StructuringTime.NONE
-        );
+        BPMNDiagram bpmn = splitMiner.mineBPMNModel(log, new XEventNameClassifier(), eta, epsilon);
         if (bpmn == null) {
             throw new IllegalStateException("Split Miner returned no BPMN model");
         }

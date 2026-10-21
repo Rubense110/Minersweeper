@@ -28,7 +28,6 @@ import java.util.concurrent.CancellationException;
 
 import bpmn.helper.DiagramHandler;
 import bpmn.helper.GatewayMap;
-import bpmn.structuring.StructuringService;
 import de.hpi.bpt.graph.DirectedEdge;
 import de.hpi.bpt.graph.DirectedGraph;
 import de.hpi.bpt.graph.abs.IDirectedGraph;
@@ -46,12 +45,9 @@ import org.processmining.models.graphbased.directed.bpmn.BPMNNode;
 import org.processmining.models.graphbased.directed.bpmn.elements.*;
 import processmining.log.LogParser;
 import processmining.log.SimpleLog;
-import processmining.optimization.SimpleDirectlyFollowGraph;
 import processmining.splitminer.dfgp.DirectlyFollowGraphPlus;
 import processmining.splitminer.oracle.Oracle;
 import processmining.splitminer.oracle.OracleItem;
-import processmining.splitminer.ui.dfgp.DFGPUIResult;
-import processmining.splitminer.ui.miner.SplitMinerUIResult;
 
 /** Created by Adriano on 24/10/2016. */
 public class SplitMiner {
@@ -65,153 +61,40 @@ public class SplitMiner {
     ExecutionChecks.check();
   }
 
-
   private SimpleLog log;
   private DirectlyFollowGraphPlus dfgp;
   private BPMNDiagram bpmnDiagram;
 
-  private boolean replaceIORs;
-  private boolean removeLoopActivities;
-  private SplitMinerUIResult.StructuringTime structuringTime;
-
   private int gateCounter;
   private HashMap<String, Gateway> candidateJoins;
 
-  private Set<Gateway> bondsEntries;
-  private Set<Gateway> rigidsEntries;
-
-  public SplitMiner() {
-    this.replaceIORs = true;
-    this.removeLoopActivities = true;
-    this.structuringTime = SplitMinerUIResult.StructuringTime.NONE;
-  }
-
-  public SplitMiner(boolean replaceIORs, boolean removeLoopActivities) {
-    this.replaceIORs = replaceIORs;
-    this.removeLoopActivities = removeLoopActivities;
-    this.structuringTime = SplitMinerUIResult.StructuringTime.NONE;
-  }
-
-  public BPMNDiagram getBPMNDiagram() {
-    return bpmnDiagram;
-  }
-
-  public BPMNDiagram mineBPMNModel(
-      XLog log,
-      XEventClassifier xEventClassifier,
-      double percentileFrequencyThreshold,
-      double parallelismsThreshold,
-      DFGPUIResult.FilterType filterType,
-      boolean parallelismsFirst,
-      boolean replaceIORs,
-      boolean removeLoopActivities,
-      SplitMinerUIResult.StructuringTime structuringTime) {
+  /** The service exposes only eta/epsilon; keep its patched discovery and fallback policies. */
+  public BPMNDiagram mineBPMNModel(XLog log, XEventClassifier classifier,
+      double percentileFrequencyThreshold, double parallelismsThreshold) {
     discoveryRoute = "standard";
     ExecutionChecks.check();
-    this.replaceIORs = replaceIORs;
-    this.removeLoopActivities = removeLoopActivities;
-    this.structuringTime = structuringTime;
-
-    this.log = (new LogParser()).getSimpleLog(log, xEventClassifier, 1.00);
-
-    generateDFGP(
-        percentileFrequencyThreshold, parallelismsThreshold, filterType, parallelismsFirst);
-    try {
-      transformDFGPintoBPMN();
-      if (structuringTime == SplitMinerUIResult.StructuringTime.POST) structure();
-    } catch (Exception e) {
-      propagateExecutionFailure(e);
-      discoveryRoute = "safe-dfg";
-      System.out.println(
-          "ERROR - something went wrong translating DFG to BPMN, trying a second time");
-      e.printStackTrace();
-      try {
-        dfgp =
-            new DirectlyFollowGraphPlus(
-                this.log,
-                percentileFrequencyThreshold,
-                parallelismsThreshold,
-                filterType,
-                parallelismsFirst);
-        dfgp.buildSafeDFGP();
-        transformDFGPintoBPMN();
-        if (structuringTime == SplitMinerUIResult.StructuringTime.POST) structure();
-      } catch (Exception ee) {
-        propagateExecutionFailure(ee);
-        discoveryRoute = "bare-dfg";
-        System.out.println("ERROR - nothing to do, returning the bare DFGP");
-        return dfgp.convertIntoBPMNDiagramWithOriginalLabels();
-      }
-    }
-
-    return bpmnDiagram;
-  }
-
-  public BPMNDiagram mineBPMNModel(
-      SimpleLog log,
-      XEventClassifier xEventClassifier,
-      double percentileFrequencyThreshold,
-      double parallelismsThreshold,
-      DFGPUIResult.FilterType filterType,
-      boolean parallelismsFirst,
-      boolean replaceIORs,
-      boolean removeLoopActivities,
-      SplitMinerUIResult.StructuringTime structuringTime) {
-    discoveryRoute = "standard";
-    ExecutionChecks.check();
-    this.replaceIORs = replaceIORs;
-    this.removeLoopActivities = removeLoopActivities;
-    this.structuringTime = structuringTime;
-
-    this.log = log;
-
-    generateDFGP(
-        percentileFrequencyThreshold, parallelismsThreshold, filterType, parallelismsFirst);
-    try {
-      transformDFGPintoBPMN();
-      if (structuringTime == SplitMinerUIResult.StructuringTime.POST) structure();
-    } catch (Exception e) {
-      propagateExecutionFailure(e);
-      discoveryRoute = "safe-dfg";
-      System.out.println(
-          "ERROR - something went wrong translating DFG to BPMN, trying a second time");
-      e.printStackTrace();
-      try {
-        dfgp =
-            new DirectlyFollowGraphPlus(
-                log,
-                percentileFrequencyThreshold,
-                parallelismsThreshold,
-                filterType,
-                parallelismsFirst);
-        dfgp.buildSafeDFGP();
-        transformDFGPintoBPMN();
-        if (structuringTime == SplitMinerUIResult.StructuringTime.POST) structure();
-      } catch (Exception ee) {
-        propagateExecutionFailure(ee);
-        discoveryRoute = "bare-dfg";
-        System.out.println("ERROR - nothing to do, returning the bare DFGP");
-        return dfgp.convertIntoBPMNDiagramWithOriginalLabels();
-      }
-    }
-
-    return bpmnDiagram;
-  }
-
-  private void generateDFGP(
-      double percentileFrequencyThreshold,
-      double parallelismsThreshold,
-      DFGPUIResult.FilterType filterType,
-      boolean parallelismsFirst) {
-    dfgp =
-        new DirectlyFollowGraphPlus(
-            log,
-            percentileFrequencyThreshold,
-            parallelismsThreshold,
-            filterType,
-            parallelismsFirst);
-    dfgp.setOracle(!parallelismsFirst);
+    this.log = new LogParser().getSimpleLog(log, classifier, 1.00);
+    dfgp = new DirectlyFollowGraphPlus(this.log, percentileFrequencyThreshold, parallelismsThreshold);
     dfgp.buildDFGP();
+    try {
+      transformDFGPintoBPMN();
+    } catch (Exception e) {
+      propagateExecutionFailure(e);
+      discoveryRoute = "safe-dfg";
+      System.out.println("ERROR - something went wrong translating DFG to BPMN, trying a second time");
+      e.printStackTrace();
+      try {
+        dfgp = new DirectlyFollowGraphPlus(this.log, percentileFrequencyThreshold, parallelismsThreshold);
+        dfgp.buildSafeDFGP();
+        transformDFGPintoBPMN();
+      } catch (Exception ee) {
+        propagateExecutionFailure(ee);
+        discoveryRoute = "bare-dfg";
+        System.out.println("ERROR - nothing to do, returning the bare DFGP");
+        return dfgp.convertIntoBPMNDiagramWithOriginalLabels();
+      }
+    }
+    return bpmnDiagram;
   }
 
   public BPMNDiagram discoverFromDFGP(DirectlyFollowGraphPlus idfgp) {
@@ -221,7 +104,6 @@ public class SplitMiner {
     dfgp = idfgp;
     try {
       transformDFGPintoBPMN();
-      if (structuringTime == SplitMinerUIResult.StructuringTime.POST) structure();
     } catch (Exception e) {
       propagateExecutionFailure(e);
       discoveryRoute = "bare-dfg";
@@ -232,17 +114,7 @@ public class SplitMiner {
     return bpmnDiagram;
   }
 
-  public BPMNDiagram discoverFromSDFG(SimpleDirectlyFollowGraph sdfg) throws Exception {
-    discoveryRoute = "standard";
-    ExecutionChecks.check();
-    this.log = sdfg.getSimpleLog();
-    dfgp = sdfg;
-    transformDFGPintoBPMN();
-    if (structuringTime == SplitMinerUIResult.StructuringTime.POST) structure();
-    return bpmnDiagram;
-  }
-
-  private void transformDFGPintoBPMN() {
+  protected void transformDFGPintoBPMN() {
     DiagramHandler helper = new DiagramHandler();
     BPMNNode entry = null;
     BPMNNode exit = null;
@@ -280,8 +152,6 @@ public class SplitMiner {
     //        now we focus only on the joins. we use the RPST in order to place INCLUSIVE joins
     //        which will be turned into AND or XOR joins later
     //        System.out.println("SplitMiner - generating SESE joins ...");
-    bondsEntries = new HashSet<>();
-    rigidsEntries = new HashSet<>();
     while (generateSESEjoins())
       ;
 
@@ -290,7 +160,6 @@ public class SplitMiner {
     //        System.out.println("SplitMiner - generating inner joins ...");
     generateInnerJoins();
 
-    //        if( structuringTime == SplitMinerUIResult.StructuringTime.PRE ) structure();
     //        helper.removeEmptyParallelFlows(bpmnDiagram);
     helper.fixSoundness(bpmnDiagram);
 
@@ -299,8 +168,6 @@ public class SplitMiner {
     replaceIORs(helper);
 
     updateLabels(this.log.getEvents());
-
-    if (removeLoopActivities) helper.removeLoopActivityMarkers(bpmnDiagram);
   }
 
   private void generateSplits(BPMNNode entry, BPMNNode exit) {
@@ -492,8 +359,7 @@ public class SplitMiner {
             else if (!gates.containsKey(entry)) {
               rpstBottomUpHierarchy.add(0, n);
               loops.add(n);
-            } else if (n.getType() == TCType.R) rigidsEntries.add((Gateway) nodes.get(entry));
-            else bondsEntries.add((Gateway) nodes.get(entry));
+            }
             toAnalize.addLast(n);
             break;
           default: break;
@@ -572,7 +438,6 @@ public class SplitMiner {
         + ":" + order.index(nodes.get(fragment.getExit().getName())) + ":" + edges;
   }
 
-
   private void generateInnerJoins() {
     HashSet<BPMNEdge<? extends BPMNNode, ? extends BPMNNode>> removableEdges;
     BpmnStructuralOrder order = new BpmnStructuralOrder(bpmnDiagram);
@@ -598,8 +463,7 @@ public class SplitMiner {
   }
 
   private void replaceIORs(DiagramHandler helper) {
-    bondsEntries.removeAll(rigidsEntries);
-    GatewayMap gatemap = new GatewayMap(bondsEntries, replaceIORs);
+    GatewayMap gatemap = new GatewayMap();
     //        System.out.println("DEBUG - doing the magic ...");
     if (gatemap.generateMap(bpmnDiagram)) {
       gatemap.detectAndReplaceIORs();
@@ -611,37 +475,29 @@ public class SplitMiner {
     int tgt1, tgt2;
     boolean ORs = false;
     int columns;
-    if (!replaceIORs) {
-      potentialORs = dfgp.getPotentialORs();
-      columns = (int) Math.sqrt(potentialORs.length);
-      for (Gateway g : bpmnDiagram.getGateways()) {
-        if (g.getGatewayType() == Gateway.GatewayType.PARALLEL
-            && bpmnDiagram.getOutEdges(g).size() > 1) {
-          counter = 0;
-          for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> oe1 : bpmnDiagram.getOutEdges(g))
-            for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> oe2 : bpmnDiagram.getOutEdges(g))
-              if ((oe1.getTarget() == oe2.getTarget())
-                  || (oe1.getTarget() instanceof Gateway)
-                  || (oe2.getTarget() instanceof Gateway)) continue;
-              else {
-                tgt1 = Integer.valueOf(oe1.getTarget().getLabel());
-                tgt2 = Integer.valueOf(oe2.getTarget().getLabel());
-                if (potentialORs[(tgt1 * columns) + tgt2] > 0) counter++;
-              }
-          if (counter > bpmnDiagram.getOutEdges(g).size()) {
-            ORs = true;
-            g.setGatewayType(Gateway.GatewayType.INCLUSIVE);
-          }
+    potentialORs = dfgp.getPotentialORs();
+    columns = (int) Math.sqrt(potentialORs.length);
+    for (Gateway g : bpmnDiagram.getGateways()) {
+      if (g.getGatewayType() == Gateway.GatewayType.PARALLEL
+          && bpmnDiagram.getOutEdges(g).size() > 1) {
+        counter = 0;
+        for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> oe1 : bpmnDiagram.getOutEdges(g))
+          for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> oe2 : bpmnDiagram.getOutEdges(g))
+            if ((oe1.getTarget() == oe2.getTarget())
+                || (oe1.getTarget() instanceof Gateway)
+                || (oe2.getTarget() instanceof Gateway)) continue;
+            else {
+              tgt1 = Integer.valueOf(oe1.getTarget().getLabel());
+              tgt2 = Integer.valueOf(oe2.getTarget().getLabel());
+              if (potentialORs[(tgt1 * columns) + tgt2] > 0) counter++;
+            }
+        if (counter > bpmnDiagram.getOutEdges(g).size()) {
+          ORs = true;
+          g.setGatewayType(Gateway.GatewayType.INCLUSIVE);
         }
       }
-      if (ORs) helper.matchORs(bpmnDiagram);
     }
-  }
-
-  private void structure() {
-    StructuringService ss = new StructuringService();
-    BPMNDiagram structureDiagram = ss.structureDiagram(bpmnDiagram);
-    bpmnDiagram = structureDiagram;
+    if (ORs) helper.matchORs(bpmnDiagram);
   }
 
   private void updateLabels(Map<Integer, String> events) {

@@ -28,7 +28,6 @@ import ee.ut.comptech.DominatorTree;
 import java.util.*;
 import org.eclipse.collections.impl.set.mutable.primitive.IntHashSet;
 import org.processmining.models.graphbased.directed.bpmn.BPMNDiagram;
-import org.processmining.models.graphbased.directed.bpmn.BPMNDiagramImpl;
 import org.processmining.models.graphbased.directed.bpmn.BPMNEdge;
 import org.processmining.models.graphbased.directed.bpmn.BPMNNode;
 import org.processmining.models.graphbased.directed.bpmn.elements.Flow;
@@ -36,8 +35,6 @@ import org.processmining.models.graphbased.directed.bpmn.elements.Gateway;
 
 /** Created by Adriano on 28/11/2016. */
 public class GatewayMap {
-  private final Set<Gateway> bondsEntries;
-  private final boolean applyHagen;
   HashMap<Gateway, Integer> gatesDepth;
   //    flows and gates IDs
   private int FID;
@@ -67,44 +64,6 @@ public class GatewayMap {
   private HashSet<Gateway> loopJoins;
   private DominatorTree domTree;
   private HashMap<Gateway, HashSet<GatewayMapFlow>> loopANDs;
-
-  public GatewayMap(boolean applyHagen) {
-    this.applyHagen = applyHagen;
-    this.bondsEntries = new HashSet<>();
-  }
-
-  public GatewayMap(Set<Gateway> bondsEntries, boolean applyHagen) {
-    this.applyHagen = applyHagen;
-    this.bondsEntries = bondsEntries;
-    //        debug("Gatemap - bonds entries: " + bondsEntries.size());
-  }
-
-  public BPMNDiagram getGatewayMap() {
-    BPMNDiagram diagram = new BPMNDiagramImpl("gatemap");
-    Gateway src, tgt;
-    Gateway nSRC, nTGT;
-
-    HashMap<Gateway, Gateway> mapping = new HashMap<>();
-
-    for (GatewayMapFlow flow : flows) {
-      src = flow.getSource();
-      tgt = flow.getTarget();
-
-      if (!mapping.containsKey(src)) {
-        nSRC = diagram.addGateway(src.getLabel(), src.getGatewayType());
-        mapping.put(src, nSRC);
-      } else nSRC = mapping.get(src);
-
-      if (!mapping.containsKey(tgt)) {
-        nTGT = diagram.addGateway(tgt.getLabel(), tgt.getGatewayType());
-        mapping.put(tgt, nTGT);
-      } else nTGT = mapping.get(tgt);
-
-      diagram.addFlow(nSRC, nTGT, "");
-    }
-
-    return diagram;
-  }
 
   //  this methods are about the initialization of the gateway map
 
@@ -597,15 +556,9 @@ public class GatewayMap {
 
     boolean loop;
 
-    //        we check each IOR gateway and its incoming flows
-    //        then, we follow each incoming flow up to the dominator of the IOR through a backward
-    // exploration
-    //        for each XOR gateway found during this backward exploration
-    //        for each of its outgoing edges that do not lead to the incoming flow from which we
-    // started the backward exploration
-    //        we place a token generator on that outgoing edge
-    //        algorithm in: "The Difficulty of Replacing an Inclusive OR-Join" (Favre et Volzer) -
-    // p. 12(167)
+    // Classify each inclusive join by exploring backwards to its dominator.
+    // Adapted from Favre & Volzer, "The Difficulty of Replacing an Inclusive OR-Join",
+    // p. 12(167). The service retains unresolved ORs instead of injecting tokens.
     while (!iorsHierarchy.isEmpty()) {
       ior = iorsHierarchy.next();
       dominator = getDominator(ior);
@@ -617,16 +570,7 @@ public class GatewayMap {
       loop = false;
       for (GatewayMapFlow igmf : new HashSet<>(incomings.get(ior))) {
         if (igmf.loop) {
-          //                    Favre et Volzer do not handle loops, therefore we need a special
-          // routine for them:
-          //                    in presence of IORs loop-joins we do not look for a dominator
-          //                    we turn them into XORs, and successively if they inject into
-          // fragments with an IOR
-          //                    join as fragment exit we put a token generator which will throw a
-          // token to each
-          //                    other incoming flow of the IOR fragment exit
-          //                    memo: we should never get inside this IF, because we set all the
-          // loop-joins to XORs before
+          // Loop joins normally became XORs during normalization; preserve this guard.
           debug("WARNING - this should not happen!: found a loop-join: " + ior.getLabel());
           ior.setGatewayType(Gateway.GatewayType.DATABASED);
           loop = true;
@@ -676,13 +620,10 @@ public class GatewayMap {
         //                debug("DEBUG - xors: " + toVisit.size());
         iorType =
             replaceIOR(
-                dominator,
                 gatesDepth.get(ior),
                 toVisit,
                 visitedGates,
                 visitedFlows,
-                new HashSet<>(),
-                new HashMap<>(),
                 new HashSet<>());
         ior.setGatewayType(iorType);
         counter++;
@@ -701,13 +642,10 @@ public class GatewayMap {
   }
 
   private Gateway.GatewayType replaceIOR(
-      Gateway dominator,
       int iorDepth,
       Map<Gateway, Set<Gateway>> toVisit,
       Map<Gateway, Set<Gateway>> visitedGates,
       Map<Gateway, Set<GatewayMapFlow>> visitedFlows,
-      Set<GatewayMapFlow> domFrontier,
-      Map<Gateway, Set<GatewayMapFlow>> loopInjections,
       Set<Gateway> ANDs) {
     //        this was described in comments above, in previous method, also this
     //        algorithm is in: "The Difficulty of Replacing an Inclusive OR-Join" (Favre et Volzer)
@@ -716,8 +654,6 @@ public class GatewayMap {
     HashSet<Gateway> tmp;
     boolean empty;
     Gateway src;
-    Map<GatewayMapFlow, SingleTokenGen> changes;
-    ArrayList<MultipleTokenGen> loopChanges;
 
     //        this first part is about the backward exploration
     empty = true;
@@ -728,14 +664,6 @@ public class GatewayMap {
           src = igmf.src;
           if (!visitedFlows.get(xor).contains(igmf)) {
             visitedFlows.get(xor).add(igmf);
-            if (src == dominator) domFrontier.add(igmf);
-            if (loopJoins.contains(src) && !loopInjections.containsKey(src)) {
-              loopInjections.put(src, new HashSet<>());
-              for (GatewayMapFlow injection : incomings.get(src))
-                if (!gatesDepth.containsKey(injection.src)
-                    || (gatesDepth.get(injection.src) > iorDepth))
-                  loopInjections.get(src).add(injection);
-            }
             if (!visitedGates.get(xor).contains(src)
                 && (!gatesDepth.containsKey(src) || !(gatesDepth.get(src) > iorDepth))) {
               //                        NOTE: if we are on a loop edge, and its depth is greater
@@ -754,77 +682,29 @@ public class GatewayMap {
       toVisit.get(xor).addAll(tmp);
     }
 
-    //        this second part is about the placing of the token generators
+    // XOR classification remains active even though token injection is disabled.
     if (empty) {
       //            firstly we check if we need to set the IOR as AND or as XOR
       //            if this IOR is an exit of a fragment containing only XORs, or
       //            if the fragment contains AND-splits but each of them produces tokens only
       //            for one incoming edge of the IOR, or for multiple incoming edge of the IOR
       //            but mutually exclusive, we set the IOR as XOR.
-      //            otherwise we apply Haven & Volzer algorithm for IOR replacement
+      //            otherwise the inclusive join remains unchanged.
       if (checkXOR(visitedGates, visitedFlows, ANDs)) {
-        //                System.out.println("DEBUG - hello!? found a XOR");
-        //                THIS METHOD IS BUGGY, return INCLUSIVE to be sure not to break the final
-        // model
         return Gateway.GatewayType.DATABASED;
-        //                return Gateway.GatewayType.INCLUSIVE;
       }
 
-      if (!applyHagen) return Gateway.GatewayType.INCLUSIVE;
-
-      changes = new HashMap<>();
-      loopChanges = new ArrayList<>();
-      for (Gateway xor : visitedGates.keySet()) {
-        //                debug("DEBUG - visited gates for: " + xor.getLabel());
-        for (Gateway g : visitedGates.get(xor)) {
-          //                    debug("DEBUG - gate: " + g.getLabel());
-          if ((g.getGatewayType() == Gateway.GatewayType.PARALLEL)
-              || (outgoings.get(g).size() == 1)) continue;
-          //                    if we are here, it means g is a decision (XOR split gateway)
-          for (GatewayMapFlow of : outgoings.get(g)) {
-            //                        debug("DEBUG - outgoing: " + of.getSource().getLabel() + " ->
-            // " + of.getTarget().getLabel());
-            if (visitedFlows.get(xor).contains(of)
-                || ((g == dominator) && !domFrontier.contains(of))) continue;
-            //                        debug("DEBUG - adding a token generator");
-            //                        here we keep track of where we should put new token generators
-            if (changes.containsKey(of)) changes.get(of).addXOR2BeFeed(xor);
-            else changes.put(of, new SingleTokenGen(xor, g, of));
-          }
-        }
-      }
-
-      //            at this point, we have to deal with the loop-injections inside this fragment,
-      //            we have collected these during the backward exploration
-      for (Gateway loopInj : loopInjections.keySet()) {
-        //                debug("DEBUG - checking loopjoin: " + loopInj.getLabel());
-        if (loopInjections.get(loopInj).isEmpty()) continue;
-        tmp = new HashSet<>();
-        for (Gateway xor : visitedGates.keySet()) {
-          if (!visitedGates.get(xor).contains(loopInj)) tmp.add(xor);
-          //                    else debug("DEBUG - visited from: " + xor.getLabel());
-        }
-        if (!tmp.isEmpty())
-          loopChanges.add(new MultipleTokenGen(tmp, loopInjections.get(loopInj), loopInj));
-      }
-
-      //            here we are placing the token generators for the escaping edges we found
-      for (SingleTokenGen tg : changes.values()) placeTokenGenerator(tg);
-      for (MultipleTokenGen mtg : loopChanges) placeMultipleTokenGenerator(mtg);
+      // MinerSweeper leaves unresolved inclusive joins intact; it never injects tokens.
+      return Gateway.GatewayType.INCLUSIVE;
 
     } else
       return replaceIOR(
-          dominator,
           iorDepth,
           toVisit,
           visitedGates,
           visitedFlows,
-          domFrontier,
-          loopInjections,
           ANDs);
 
-    //        debug("DEBUG - turning an IOR into a AND");
-    return Gateway.GatewayType.PARALLEL;
   }
 
   private boolean checkXOR(
@@ -889,113 +769,6 @@ public class GatewayMap {
     return true;
   }
 
-  private void placeTokenGenerator(SingleTokenGen tg) {
-    Gateway and;
-    Set<Gateway> xors = tg.xors;
-    Gateway eGate = tg.escapingGate;
-    GatewayMapFlow eFlow = tg.escapingFlow;
-
-    if ((eFlow.first instanceof Gateway)
-        && (((Gateway) eFlow.first).getGatewayType() == Gateway.GatewayType.PARALLEL)
-        && (outgoings.get(eFlow.first).size() > 1)) and = (Gateway) eFlow.first;
-    else {
-      //            debug("DEBUG - creating a token generator" + "and_" + eFlow.id);
-      GID++;
-      and = bpmnDiagram.addGateway("tg_" + GID, Gateway.GatewayType.PARALLEL);
-      bpmnDiagram.addFlow(eGate, and, "");
-      bpmnDiagram.addFlow(and, eFlow.first, "");
-
-      this.addGateway(and);
-      this.addFlow(eGate, and, and, eGate);
-      this.changeFlowSRC(eFlow, and);
-
-      for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> oe :
-          new HashSet<>(bpmnDiagram.getOutEdges(eGate)))
-        if (oe.getTarget() == eFlow.first) bpmnDiagram.removeEdge(oe);
-    }
-
-    for (Gateway xor : xors) {
-      bpmnDiagram.addFlow(and, xor, "fake-token");
-      this.addFlow(and, xor, xor, and);
-    }
-  }
-
-  private void placeMultipleTokenGenerator(MultipleTokenGen mtg) {
-    Gateway and = null;
-    Gateway xor;
-    Set<Gateway> xors = mtg.xors;
-    Set<GatewayMapFlow> injections = mtg.injections;
-    Gateway loopInjection = mtg.loopInjection;
-    HashSet<BPMNNode> srcs = new HashSet<>();
-    GatewayMapFlow finalInjection;
-
-    if (xors.isEmpty()) return;
-    //        debug("DEBUG - placing a multiple token generator: " + xors.size());
-
-    if (injections.size() > 1) {
-      //            if we have a loop-join with more than two injection flows,
-      //            we need to create a XOR gateway to merge all these flows
-
-      //            firstly we create the XOR join
-      GID++;
-      xor = bpmnDiagram.addGateway("mtg_" + GID, Gateway.GatewayType.DATABASED);
-      this.addGateway(xor);
-
-      //            then we redirect all the loop incoming flows of the loop-join to the new XOR in
-      // this gateway map
-      for (GatewayMapFlow injFlow : injections) {
-        srcs.add(injFlow.last);
-        this.changeFlowTGT(injFlow, xor);
-      }
-
-      //            now we can add a new outgoing flow from the XOR to the loop-join
-      finalInjection = this.addFlow(xor, loopInjection, loopInjection, xor);
-      finalInjection.setLoop();
-      injections.clear();
-      injections.add(finalInjection);
-
-      //            then we redirect all the loop incoming flows of the loop-join to the new AND on
-      // the BPMN diagram
-      for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> ie :
-          new HashSet<>(bpmnDiagram.getInEdges(loopInjection)))
-        if (srcs.contains(ie.getSource())) {
-          bpmnDiagram.removeEdge(ie);
-          bpmnDiagram.addFlow(ie.getSource(), xor, "");
-        }
-
-      //            now we can add a new outgoing flow from the AND to the loop-join
-      bpmnDiagram.addFlow(xor, loopInjection, "");
-    }
-
-    //        at this point there will be only one incoming flow to loopInjection that is a loop
-    for (GatewayMapFlow inj : injections) {
-      if ((inj.last instanceof Gateway)
-          && (((Gateway) inj.last).getGatewayType() == Gateway.GatewayType.PARALLEL)
-          && (outgoings.get(inj.last).size() > 1)) {
-        and = (Gateway) inj.last;
-      } else {
-        and = bpmnDiagram.addGateway("mtg_" + GID, Gateway.GatewayType.PARALLEL);
-        this.addGateway(and);
-        this.changeFlowTGT(inj, and);
-
-        for (BPMNEdge<? extends BPMNNode, ? extends BPMNNode> ie :
-            new HashSet<>(bpmnDiagram.getInEdges(loopInjection)))
-          if (ie.getSource() == inj.last) {
-            bpmnDiagram.removeEdge(ie);
-            bpmnDiagram.addFlow(inj.last, and, "");
-          }
-
-        this.addFlow(and, loopInjection, loopInjection, and).setLoop();
-        bpmnDiagram.addFlow(and, loopInjection, "");
-      }
-    }
-
-    for (Gateway x : xors) {
-      bpmnDiagram.addFlow(and, x, "fake-token");
-      this.addFlow(and, x, x, and);
-    }
-  }
-
   //  this methods are about the data structures management
 
   private void addGateway(Gateway gate) {
@@ -1005,15 +778,6 @@ public class GatewayMap {
     successors.put(gate, new HashSet<>());
     predecessors.put(gate, new HashSet<>());
     map.put(gate, new HashMap<>());
-  }
-
-  private void removeGateway(Gateway gate) {
-    gateways.remove(gate);
-    incomings.remove(gate);
-    outgoings.remove(gate);
-    successors.remove(gate);
-    predecessors.remove(gate);
-    map.remove(gate);
   }
 
   private GatewayMapFlow addFlow(BPMNNode src, BPMNNode tgt, BPMNNode first, BPMNNode last) {
@@ -1217,35 +981,6 @@ public class GatewayMap {
     @Override
     public int hashCode() {
       return this.id;
-    }
-  }
-
-  private static class SingleTokenGen {
-    Set<Gateway> xors;
-    Gateway escapingGate;
-    GatewayMapFlow escapingFlow;
-
-    SingleTokenGen(Gateway xor, Gateway escapingGate, GatewayMapFlow escapingFlow) {
-      this.xors = new HashSet<>();
-      this.xors.add(xor);
-      this.escapingGate = escapingGate;
-      this.escapingFlow = escapingFlow;
-    }
-
-    void addXOR2BeFeed(Gateway xor) {
-      this.xors.add(xor);
-    }
-  }
-
-  private static class MultipleTokenGen {
-    Set<Gateway> xors;
-    Set<GatewayMapFlow> injections;
-    Gateway loopInjection;
-
-    MultipleTokenGen(Set<Gateway> xors, Set<GatewayMapFlow> injections, Gateway loopInjection) {
-      this.xors = new HashSet<>(xors);
-      this.injections = injections;
-      this.loopInjection = loopInjection;
     }
   }
 

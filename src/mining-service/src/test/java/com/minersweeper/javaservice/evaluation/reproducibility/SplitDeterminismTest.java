@@ -14,8 +14,6 @@ import org.processmining.models.graphbased.directed.bpmn.elements.*;
 import processmining.splitminer.SplitMiner;
 import processmining.splitminer.dfgp.DirectlyFollowGraphPlus;
 import processmining.splitminer.oracle.*;
-import processmining.splitminer.ui.dfgp.DFGPUIResult.FilterType;
-import processmining.splitminer.ui.miner.SplitMinerUIResult.StructuringTime;
 import bpmn.helper.GatewayMap;
 import de.hpi.bpt.graph.DirectedEdge;
 import de.hpi.bpt.graph.algo.rpst.RPSTNode;
@@ -64,9 +62,9 @@ public class SplitDeterminismTest {
                 if(flow.getLabel().equals("direct"))flow.setConditionExpression("keep me");
             }
             SplitMiner miner=new SplitMiner();
-            for(String field:Arrays.asList("bpmnDiagram","gateCounter","bondsEntries","rigidsEntries")) {
+            for(String field:Arrays.asList("bpmnDiagram","gateCounter")) {
                 Field f=SplitMiner.class.getDeclaredField(field);f.setAccessible(true);
-                f.set(miner,field.equals("bpmnDiagram")?diagram:field.equals("gateCounter")?Integer.MIN_VALUE:new HashSet<Gateway>());
+                f.set(miner,field.equals("bpmnDiagram")?diagram:Integer.MIN_VALUE);
             }
             Method generate=SplitMiner.class.getDeclaredMethod("generateSESEjoins");generate.setAccessible(true);
             int iterations=0;while((Boolean)generate.invoke(miner))assertTrue(++iterations<20);
@@ -168,19 +166,68 @@ public class SplitDeterminismTest {
 
     @Test public void executionFailureInsideTransformationDoesNotTriggerFallback() {
         SplitMiner miner=new SplitMiner();
-        XFactoryNaiveImpl factory=new XFactoryNaiveImpl(); XLog log=factory.createLog();
-        XTrace trace=factory.createTrace();
-        for (String label : Arrays.asList("A","B","C")) {
-            XEvent event=factory.createEvent(); XConceptExtension.instance().assignName(event,label); trace.add(event);
-        }
-        log.add(trace);
+        XLog log=sequentialLog();
         try(ExecutionChecks.Work work=ExecutionChecks.withinWork(1L)) {
             try {
-                miner.mineBPMNModel(log,new XEventNameClassifier(),.5,.5,FilterType.FWG,
-                    false,false,false,StructuringTime.NONE);
+                miner.mineBPMNModel(log,new XEventNameClassifier(),.5,.5);
                 fail();
             } catch(ExecutionChecks.WorkLimitExceeded expected) {
                 assertEquals("standard",miner.getDiscoveryRoute());
+            }
+        }
+    }
+
+    private static class FailingTransformation extends SplitMiner {
+        int attempts;
+        final int failures;
+        final RuntimeException error;
+        FailingTransformation(int failures, RuntimeException error) {
+            this.failures=failures; this.error=error;
+        }
+        @Override protected void transformDFGPintoBPMN() {
+            if (++attempts<=failures) throw error;
+            super.transformDFGPintoBPMN();
+        }
+    }
+
+    private static XLog sequentialLog() {
+        XFactoryNaiveImpl factory=new XFactoryNaiveImpl(); XLog log=factory.createLog();
+        XTrace trace=factory.createTrace();
+        for (String label:Arrays.asList("A","B","C")) {
+            XEvent event=factory.createEvent(); XConceptExtension.instance().assignName(event,label); trace.add(event);
+        }
+        log.add(trace); return log;
+    }
+
+    @Test public void transformationFailuresKeepSafeAndBareRoutesIncludingEtaZero() {
+        for (double eta:new double[]{0,.5,1}) for (int failures=0;failures<=2;failures++) {
+            FailingTransformation miner=new FailingTransformation(failures,new IllegalArgumentException("fixture"));
+            BPMNDiagram diagram=miner.mineBPMNModel(sequentialLog(),new XEventNameClassifier(),eta,.5);
+            assertEquals(new String[]{"standard","safe-dfg","bare-dfg"}[failures],miner.getDiscoveryRoute());
+            assertEquals(Math.min(failures+1,2),miner.attempts);
+            Set<String> labels=new TreeSet<>();
+            for (Activity activity:diagram.getActivities()) labels.add(activity.getLabel());
+            assertEquals(new TreeSet<>(Arrays.asList("A","B","C")),labels);
+        }
+    }
+
+    @Test public void executionFailuresNeverBecomeFallbackModelsInEitherAttempt() {
+        for (int attempt:new int[]{1,2}) for (RuntimeException error:Arrays.asList(
+                new java.util.concurrent.CancellationException("fixture"),
+                new ReproducibilityException("REPRODUCIBILITY_FIXTURE"),
+                new ExecutionChecks.WorkLimitExceeded(), new ExecutionChecks.DeadlineExceeded())) {
+            FailingTransformation miner=new FailingTransformation(attempt,error) {
+                @Override protected void transformDFGPintoBPMN() {
+                    if (attempts+1<failures) { attempts++; throw new IllegalArgumentException("first attempt"); }
+                    super.transformDFGPintoBPMN();
+                }
+            };
+            try {
+                miner.mineBPMNModel(sequentialLog(),new XEventNameClassifier(),.5,.5); fail();
+            } catch (RuntimeException caught) {
+                assertSame(error,caught);
+                assertEquals(attempt,miner.attempts);
+                assertEquals(attempt==1?"standard":"safe-dfg",miner.getDiscoveryRoute());
             }
         }
     }
@@ -217,7 +264,7 @@ public class SplitDeterminismTest {
     // Supply a classified gateway map to exercise repair independently of DFS loop detection.
     private static final class LoopModel {
         final BPMNDiagram diagram=new BPMNDiagramImpl("test");
-        final GatewayMap map=new GatewayMap(false);
+        final GatewayMap map=new GatewayMap();
         final Map<Gateway,Set<Object>> outgoing=new LinkedHashMap<>(),incoming=new LinkedHashMap<>();
         final List<Gateway> original=new ArrayList<>();
         int flowID;

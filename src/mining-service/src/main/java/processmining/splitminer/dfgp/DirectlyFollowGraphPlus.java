@@ -31,7 +31,6 @@ import org.processmining.models.graphbased.directed.bpmn.BPMNDiagramImpl;
 import org.processmining.models.graphbased.directed.bpmn.BPMNNode;
 import org.processmining.models.graphbased.directed.bpmn.elements.Activity;
 import org.processmining.models.graphbased.directed.bpmn.elements.Event;
-import processmining.log.ComplexLog;
 import processmining.log.SimpleLog;
 import processmining.splitminer.ui.dfgp.DFGPUIResult;
 
@@ -56,8 +55,6 @@ public class DirectlyFollowGraphPlus {
     return result;
   }
 
-  private static final boolean completeCloning = false;
-
   private SimpleLog log;
   private int startcode;
   private int endcode;
@@ -67,82 +64,30 @@ public class DirectlyFollowGraphPlus {
   private Map<Integer, HashSet<DFGEdge>> incomings;
   private Map<Integer, HashMap<Integer, DFGEdge>> dfgp;
   private Set<Integer> loopsL1;
-  private Map<Integer, Integer> loopsL1Freq;
   private Set<DFGEdge> loopsL2;
   private Map<Integer, HashSet<Integer>> parallelisms;
-  private double[] concurrencyMatrix;
   private Set<DFGEdge> bestEdges;
   private Set<DFGEdge> untouchableEdges;
   private Set<DFGEdge> potentialConcurrency;
   private HashMap<Pair<Integer, Integer>, Gate> relations = null;
   private double percentileFrequencyThreshold;
   private double parallelismsThreshold;
-  //    this threshold is used only for ComplexLogs in input
   private DFGPUIResult.FilterType filterType;
   private int filterThreshold;
   //    private boolean percentileOnBest;
-  private boolean parallelismsFirst;
-  private boolean oracle = false;
 
   protected DirectlyFollowGraphPlus() {}
 
-  public DirectlyFollowGraphPlus(SimpleLog log) {
-    this(
-        log,
-        DFGPUIResult.FREQUENCY_THRESHOLD,
-        DFGPUIResult.PARALLELISMS_THRESHOLD,
-        DFGPUIResult.STD_FILTER,
-        DFGPUIResult.PARALLELISMS_FIRST);
-  }
-
-  public DirectlyFollowGraphPlus(
-      SimpleLog log,
-      double percentileFrequencyThreshold,
-      double parallelismsThreshold,
-      DFGPUIResult.FilterType filterType,
-      boolean parallelismsFirst,
-      double auxiliary) {
-    this(log, percentileFrequencyThreshold, parallelismsThreshold, filterType, parallelismsFirst);
-  }
-
-  public DirectlyFollowGraphPlus(
-      SimpleLog log,
-      double percentileFrequencyThreshold,
-      double parallelismsThreshold,
-      DFGPUIResult.FilterType filterType,
-      boolean parallelismsFirst) {
+  public DirectlyFollowGraphPlus(SimpleLog log, double percentileFrequencyThreshold,
+      double parallelismsThreshold) {
     this.log = log;
     this.startcode = log.getStartcode();
     this.endcode = log.getEndcode();
     this.percentileFrequencyThreshold = percentileFrequencyThreshold;
     this.parallelismsThreshold = parallelismsThreshold;
-    this.filterType = percentileFrequencyThreshold == 0 ? DFGPUIResult.FilterType.NOF : filterType;
-    //        this.percentileOnBest = percentileOnBest;
-    this.parallelismsFirst = parallelismsFirst;
-  }
-
-  public DirectlyFollowGraphPlus(DirectlyFollowGraphPlus directlyFollowGraphPlus) {
-    this.startcode = directlyFollowGraphPlus.startcode;
-    this.endcode = directlyFollowGraphPlus.endcode;
-    this.edges = new HashSet<>(directlyFollowGraphPlus.edges);
-    this.nodes = directlyFollowGraphPlus.nodes;
-    this.loopsL1 = directlyFollowGraphPlus.loopsL1;
-
-    if (completeCloning) {
-      this.log = directlyFollowGraphPlus.log;
-      this.loopsL2 = directlyFollowGraphPlus.loopsL2;
-      this.parallelisms = directlyFollowGraphPlus.parallelisms;
-      this.bestEdges = directlyFollowGraphPlus.bestEdges;
-      this.percentileFrequencyThreshold = directlyFollowGraphPlus.percentileFrequencyThreshold;
-      this.parallelismsThreshold = directlyFollowGraphPlus.parallelismsThreshold;
-      this.filterType = directlyFollowGraphPlus.filterType;
-      this.filterThreshold = directlyFollowGraphPlus.filterThreshold;
-      this.parallelismsFirst = directlyFollowGraphPlus.parallelismsFirst;
-    }
-  }
-
-  public void setOracle(boolean oracle) {
-    this.oracle = oracle;
+    // eta=0 intentionally bypasses filtering, including in the recovery route.
+    this.filterType = percentileFrequencyThreshold == 0
+        ? DFGPUIResult.FilterType.NOF : DFGPUIResult.FilterType.FWG;
   }
 
   public int size() {
@@ -171,41 +116,6 @@ public class DirectlyFollowGraphPlus {
 
   public Map<Integer, HashSet<Integer>> getParallelisms() {
     return parallelisms;
-  }
-
-  public int[] getConcurrencyMatrix() {
-    if (log instanceof ComplexLog) return ((ComplexLog) log).getConcurrencyMatrix();
-    else return new int[log.getEvents().size() * log.getEvents().size()];
-  }
-
-  public BPMNDiagram getDFG() {
-    buildDirectlyFollowsGraph();
-    return getDFGP(true);
-  }
-
-  public BPMNDiagram getDFGP(boolean labels) {
-    Map<Integer, String> events = log.getEvents();
-    BPMNDiagram diagram = new BPMNDiagramImpl("DFGP-diagram");
-    HashMap<Integer, BPMNNode> mapping = new HashMap<>();
-    String label;
-    Activity task;
-    BPMNNode src, tgt;
-
-    for (int event : new TreeSet<>(nodes.keySet())) {
-      label = events.get(event) + "\n(" + nodes.get(event).getFrequency() + ")";
-      task =
-          diagram.addActivity(
-              (labels ? label : Integer.toString(event)), false, false, false, false, false);
-      mapping.put(event, task);
-    }
-
-    for (DFGEdge edge : orderedEdges(edges)) {
-      src = mapping.get(edge.getSourceCode());
-      tgt = mapping.get(edge.getTargetCode());
-      diagram.addFlow(src, tgt, edge.toString());
-    }
-
-    return diagram;
   }
 
   public BPMNDiagram convertIntoBPMNDiagram() {
@@ -275,14 +185,10 @@ public class DirectlyFollowGraphPlus {
   }
 
   public boolean areConcurrent(int A, int B) {
-    //        if( log instanceof ComplexLog ) return concurrencyMatrix[A*log.getEvents().size() +B]
-    // > parallelismsThreshold;
     return (parallelisms.containsKey(A) && parallelisms.get(A).contains(B));
   }
 
   public int[] getPotentialORs() {
-    if (log instanceof ComplexLog) return ((ComplexLog) log).getPotentialORs();
-
     int[] exclusiveness = log.getExclusiveness();
     int length = exclusiveness.length;
     int[] potentialORs = new int[length];
@@ -292,10 +198,6 @@ public class DirectlyFollowGraphPlus {
       if (areConcurrent(i / size, i % size) && exclusiveness[i] > 0) potentialORs[i] = 1;
 
     return potentialORs;
-  }
-
-  public boolean areInclusive(int A, int B) {
-    return relations != null && relations.get(new ImmutablePair<>(A, B)) == Gate.OR;
   }
 
   public void buildDFGP() {
@@ -308,35 +210,10 @@ public class DirectlyFollowGraphPlus {
             + filterType.toString());
     untouchableEdges = null;
 
-    if (log instanceof ComplexLog) {
-      buildDFGfromComplexLog();
-      detectLoops(); // depends on buildDirectlyFollowsGraph()
-      detectParallelismsFromComplexLog();
-    } else {
-      buildDirectlyFollowsGraph();
-      detectLoops(); // depends on buildDirectlyFollowsGraph()
-      if (oracle) detectRelationsOnLog();
-      else detectParallelismsOnDFG(); // depends on detectLoops()
-    }
-
-    //        removeEventSubprocesses();
-    switch (filterType) { // depends on detectParallelisms()
-      case FWG:
-        filterWithGuarantees();
-        break;
-      case WTH:
-        filterWithThreshold();
-        exploreAndRemove();
-        break;
-      case STD:
-        standardFilter();
-        exploreAndRemove();
-        break;
-      case NOF:
-        //                filterWithGuarantees();
-        //                exploreAndRemove();
-        break;
-    }
+    buildDirectlyFollowsGraph();
+    detectLoops();
+    detectRelationsOnLog();
+    if (filterType == DFGPUIResult.FilterType.FWG) filterWithGuarantees();
   }
 
   public void buildSafeDFGP() {
@@ -354,78 +231,7 @@ public class DirectlyFollowGraphPlus {
     detectLoops(); // depends on buildDirectlyFollowsGraph()
     detectParallelismsOnDFG(); // depends on detectLoops()
 
-    switch (filterType) { // depends on detectParallelisms()
-      case FWG:
-        filterWithGuarantees();
-        break;
-      case WTH:
-        filterWithThreshold();
-        exploreAndRemove();
-        break;
-      case STD:
-        standardFilter();
-        exploreAndRemove();
-        break;
-      case NOF:
-        //                filterWithGuarantees();
-        //                exploreAndRemove();
-        break;
-    }
-  }
-
-  public void buildDFGfromComplexLog() {
-    ComplexLog cLog = (ComplexLog) log;
-    long removedEdges = 0;
-
-    nodes = new HashMap<>();
-    edges = new HashSet<>();
-    outgoings = new HashMap<>();
-    incomings = new HashMap<>();
-    dfgp = new HashMap<>();
-    potentialConcurrency = new HashSet<>();
-    loopsL1 = new HashSet<>();
-
-    //        cLog.printConcurrencyMatrix();
-    //        cLog.printRelativeConcurrencyMatrix();
-    this.concurrencyMatrix = cLog.getRelativeConcurrencyMatrix();
-
-    double[] relativeDFG = cLog.getRelativeDFG(); // not recommended its usage (21 Apr 2020)
-    int[] dfg = cLog.getDFG();
-    Map<Integer, String> events = cLog.getEvents();
-    int totalActivities = events.size();
-
-    DFGNode node;
-    DFGEdge edge;
-
-    //        cLog.printDFG();
-    //        cLog.printRelativeDFG();
-    for (int k = 0; k < totalActivities; k++) {
-      node = new DFGNode(events.get(k), k);
-      this.addNode(node);
-    }
-
-    for (int i = 0; i < totalActivities; i++)
-      for (int j = 0; j < totalActivities; j++)
-        if (dfg[i * totalActivities + j] > 0) {
-          //                if( relativeDFG[i*totalActivities + j] > 0.1 ) {
-          if (i == j) loopsL1.add(i);
-          else {
-            edge = new DFGEdge(nodes.get(i), nodes.get(j), dfg[i * totalActivities + j]);
-            this.addEdge(edge);
-            if (concurrencyMatrix[i * totalActivities + j] > parallelismsThreshold) {
-              potentialConcurrency.add(edge);
-              removedEdges++;
-            }
-          }
-        }
-
-    for (int k = 0; k < totalActivities; k++)
-      if (incomings.get(k).size() == outgoings.get(k).size() && outgoings.get(k).size() == 0) {
-        System.out.println("DEBUG - node removed: " + events.get(k) + " (" + k + ")");
-        this.removeNode(k);
-      }
-
-    System.out.println("DEBUG - potential parallelisms: " + removedEdges);
+    if (filterType == DFGPUIResult.FilterType.FWG) filterWithGuarantees();
   }
 
   public void buildDirectlyFollowsGraph() {
@@ -451,7 +257,6 @@ public class DirectlyFollowGraphPlus {
     incomings = new HashMap<>();
     dfgp = new HashMap<>();
     loopsL1 = new HashSet<>();
-    loopsL1Freq = new HashMap<>();
 
     autogenStart = new DFGNode(events.get(startcode), startcode);
     this.addNode(autogenStart);
@@ -476,11 +281,7 @@ public class DirectlyFollowGraphPlus {
         event = Integer.valueOf(trace.nextToken());
 
         if (prevEvent == event) {
-          if (loopsL1.contains(event)) loopsL1Freq.put(event, (loopsL1Freq.get(event) + 1));
-          else {
-            loopsL1.add(event);
-            loopsL1Freq.put(event, 1);
-          }
+          loopsL1.add(event);
           continue;
         }
 
@@ -562,37 +363,6 @@ public class DirectlyFollowGraphPlus {
     }
 
     System.out.println("DFGP - loops length TWO found: " + loopsL2.size() / 2);
-  }
-
-  public void detectParallelismsFromComplexLog() {
-    int confirmedParallelisms = 0;
-
-    int src;
-    int tgt;
-
-    parallelisms = new HashMap<>();
-
-    ArrayList<DFGEdge> orderedRemovableEdges = new ArrayList<>(potentialConcurrency);
-    Collections.sort(orderedRemovableEdges);
-    while (!orderedRemovableEdges.isEmpty()) {
-      DFGEdge re = orderedRemovableEdges.remove(0);
-      src = re.getSourceCode();
-      tgt = re.getTargetCode();
-      if (!this.removeEdge(re, true)) {
-        //                System.out.println("DEBUG - impossible remove: " + re.print());
-        if (parallelisms.containsKey(src)) parallelisms.get(src).remove(tgt);
-        if (parallelisms.containsKey(tgt)) parallelisms.get(tgt).remove(src);
-        if ((re = dfgp.get(tgt).get(src)) != null) this.removeEdge(re, true);
-      } else {
-        confirmedParallelisms++;
-        if (!parallelisms.containsKey(src)) parallelisms.put(src, new HashSet<>());
-        parallelisms.get(src).add(tgt);
-        if (!parallelisms.containsKey(tgt)) parallelisms.put(tgt, new HashSet<>());
-        parallelisms.get(tgt).add(src);
-      }
-    }
-
-    System.out.println("DEBUG - removed parallelism edges: " + confirmedParallelisms);
   }
 
   public void detectRelationsOnLog() {
@@ -969,9 +739,7 @@ public class DirectlyFollowGraphPlus {
       src = e1.getSourceCode();
       tgt = e1.getTargetCode();
 
-      if (parallelismsFirst) priorityCheck = !loopsL2.contains(e1);
-      else
-        priorityCheck = !loopsL2.contains(e1) && !loopsL1.contains(src) && !loopsL1.contains(tgt);
+      priorityCheck = !loopsL2.contains(e1) && !loopsL1.contains(src) && !loopsL1.contains(tgt);
 
       if (dfgp.get(tgt).containsKey(src) && priorityCheck && !removableEdges.contains(e1)) {
         //                this means: src || tgt is candidate parallelism
@@ -1021,42 +789,6 @@ public class DirectlyFollowGraphPlus {
     // totalParallelisms + " , " + confirmedParallelisms + ")");
   }
 
-  public void removeEventSubprocesses() {
-    int maxP = (int) (nodes.size() * 0.30);
-    HashSet<Integer> eventSubprocesses = new HashSet<>();
-
-    System.out.println("DEBUG - max parallelisms allowed: " + maxP);
-    for (int n : nodes.keySet())
-      if (parallelisms.containsKey(n) && parallelisms.get(n).size() >= maxP)
-        eventSubprocesses.add(n);
-    System.out.println("DEBUG - total event subprocesses: " + eventSubprocesses.size());
-
-    for (int es : eventSubprocesses) this.removeNode(es);
-
-    exploreAndRemove();
-  }
-
-  private void standardFilter() {
-    int src;
-    int tgt;
-    DFGEdge recoverableEdge;
-
-    bestEdgesOnMaxFrequencies();
-    ArrayList<DFGEdge> frequencyOrderedBestEdges = new ArrayList<>(bestEdges);
-
-    for (DFGEdge e : new HashSet<>(edges)) this.removeEdge(e, false);
-
-    Collections.sort(frequencyOrderedBestEdges);
-    for (int i = (frequencyOrderedBestEdges.size() - 1); i >= 0; i--) {
-      recoverableEdge = frequencyOrderedBestEdges.get(i);
-
-      src = recoverableEdge.getSourceCode();
-      tgt = recoverableEdge.getTargetCode();
-      if (outgoings.get(src).isEmpty() || incomings.get(tgt).isEmpty())
-        this.addEdge(recoverableEdge);
-    }
-  }
-
   private void bestEdgesOnMaxFrequencies() {
     bestEdges = new HashSet<>();
 
@@ -1066,35 +798,6 @@ public class DirectlyFollowGraphPlus {
         bestEdges.add(Collections.max(outgoings.get(node)));
       }
       if (node != startcode) bestEdges.add(Collections.max(incomings.get(node)));
-    }
-  }
-
-  private void filterWithThreshold() {
-    int src;
-    int tgt;
-    DFGEdge recoverableEdge;
-
-    bestEdgesOnMaxFrequencies();
-    computeFilterThreshold();
-
-    ArrayList<DFGEdge> orderedMostFrequentEdges = new ArrayList<>(bestEdges);
-
-    for (DFGEdge e : orderedMostFrequentEdges) this.removeEdge(e, false);
-    for (DFGEdge e : new HashSet<>(edges)) {
-      if (e.getFrequency() > filterThreshold) orderedMostFrequentEdges.add(e);
-      this.removeEdge(e, false);
-    }
-
-    Collections.sort(orderedMostFrequentEdges);
-    for (int i = (orderedMostFrequentEdges.size() - 1); i >= 0; i--) {
-      recoverableEdge = orderedMostFrequentEdges.get(i);
-      if (recoverableEdge.getFrequency() > filterThreshold) this.addEdge(recoverableEdge);
-      else {
-        src = recoverableEdge.getSourceCode();
-        tgt = recoverableEdge.getTargetCode();
-        if (outgoings.get(src).isEmpty() || incomings.get(tgt).isEmpty())
-          this.addEdge(recoverableEdge);
-      }
     }
   }
 
@@ -1122,8 +825,11 @@ public class DirectlyFollowGraphPlus {
   }
 
   private void bestEdgesOnMaxCapacities() {
+    bestEdges = maximumCapacityWitnesses();
+  }
+
+  private Set<DFGEdge> maximumCapacityWitnesses() {
     int src, tgt, cap, maxCap;
-    DFGEdge bp, bs;
 
     Map<Integer, List<DFGEdge>> forward = orderedAdjacency(outgoings);
     Map<Integer, List<DFGEdge>> backward = orderedAdjacency(incomings);
@@ -1194,61 +900,13 @@ public class DirectlyFollowGraphPlus {
       }
     }
 
-    bestEdges = new HashSet<>();
+    Set<DFGEdge> witnesses = new HashSet<>();
     for (int n : nodes.keySet()) {
-      bestEdges.add(bestPredecessorFromSource.get(n));
-      bestEdges.add(bestSuccessorToSink.get(n));
+      witnesses.add(bestPredecessorFromSource.get(n));
+      witnesses.add(bestSuccessorToSink.get(n));
     }
-    bestEdges.remove(null);
-  }
-
-  private void exploreAndRemove() {
-    int src, tgt;
-
-    LinkedList<Integer> toVisit = new LinkedList<>();
-
-    //      forward exploration
-    toVisit.add(startcode);
-    Set<Integer> unvisited = new HashSet<>(nodes.keySet());
-    unvisited.remove(startcode);
-
-    while (!toVisit.isEmpty()) {
-      src = toVisit.removeFirst();
-      for (DFGEdge oe : outgoings.get(src)) {
-        tgt = oe.getTargetCode();
-        if (unvisited.contains(tgt)) {
-          toVisit.addLast(tgt);
-          unvisited.remove(tgt);
-        }
-      }
-    }
-
-    for (int n : unvisited) {
-      System.out.println("DEBUG - fwd removed: " + nodes.get(n).print());
-      removeNode(n);
-    }
-
-    //      backward exploration
-    toVisit.add(endcode);
-    unvisited.clear();
-    unvisited.addAll(nodes.keySet());
-    unvisited.remove(endcode);
-
-    while (!toVisit.isEmpty()) {
-      tgt = toVisit.removeFirst();
-      for (DFGEdge oe : incomings.get(tgt)) {
-        src = oe.getSourceCode();
-        if (unvisited.contains(src)) {
-          toVisit.addLast(src);
-          unvisited.remove(src);
-        }
-      }
-    }
-
-    for (int n : unvisited) {
-      System.out.println("DEBUG - bkw removed: " + nodes.get(n).print());
-      removeNode(n);
-    }
+    witnesses.remove(null);
+    return witnesses;
   }
 
   private void addNode(DFGNode n) {
@@ -1261,14 +919,6 @@ public class DirectlyFollowGraphPlus {
   }
 
   /* data objects management */
-
-  private void removeNode(int code) {
-    HashSet<DFGEdge> removable = new HashSet<>();
-    nodes.remove(code);
-    removable.addAll(incomings.get(code));
-    removable.addAll(outgoings.get(code));
-    for (DFGEdge e : removable) removeEdge(e, false);
-  }
 
   private void addEdge(DFGEdge e) {
     int src = e.getSourceCode();
@@ -1298,239 +948,10 @@ public class DirectlyFollowGraphPlus {
     //        System.out.println("DEBUG - removed edge: " + src + " -> " + tgt);
   }
 
-  public int enhance(Set<String> subtraces) {
-    int enhancement = 0;
-    StringTokenizer trace;
-
-    DFGNode node, prevNode;
-    DFGEdge edge;
-
-    int event, prevEvent;
-
-    for (String t : subtraces) {
-      System.out.println("INFO - (dfgp) subtrace : " + t);
-      trace = new StringTokenizer(t, ":");
-
-      prevEvent = Integer.parseInt(trace.nextToken());
-      prevNode = nodes.get(prevEvent);
-
-      while (trace.hasMoreTokens()) {
-
-        event = Integer.parseInt(trace.nextToken());
-        node = nodes.get(event);
-
-        if (!dfgp.containsKey(prevEvent) || !dfgp.get(prevEvent).containsKey(event)) {
-          edge = new DFGEdge(prevNode, node);
-          this.addEdge(edge);
-          enhancement++;
-        }
-
-        prevEvent = event;
-        prevNode = node;
-      }
-    }
-
-    return enhancement;
-  }
-
-  public int reduce(Set<String> subtraces) {
-    int reduction = 0;
-    StringTokenizer trace;
-    int event, prevEvent;
-
-    for (String t : subtraces) {
-      trace = new StringTokenizer(t, ":");
-      prevEvent = Integer.parseInt(trace.nextToken());
-
-      while (trace.hasMoreTokens()) {
-        event = Integer.parseInt(trace.nextToken());
-        if (dfgp.containsKey(prevEvent) && dfgp.get(prevEvent).containsKey(event)) {
-          if (this.removeEdge(dfgp.get(prevEvent).get(event), false)) reduction++;
-        }
-        prevEvent = event;
-      }
-    }
-
-    //        detectParallelisms();
-    return reduction;
-  }
-
-  public void printEdges(boolean includeL1) {
-    String edge;
-    Map<Integer, String> events = log.getEvents();
-
-    for (DFGEdge e : edges) {
-      edge =
-          events.get(e.getSourceCode())
-              + " > "
-              + events.get(e.getTargetCode())
-              + " ["
-              + e.getFrequency()
-              + "]";
-      System.out.println("DEBUG - edge : " + edge);
-    }
-
-    for (int l1 : loopsL1) {
-      System.out.println(
-          "DEBUG - edge : "
-              + events.get(l1)
-              + " > "
-              + events.get(l1)
-              + " [ "
-              + loopsL1Freq.get(l1)
-              + " ]");
-    }
-  }
-
   /* DEBUG methods */
 
-  public void printNodes() {
-    for (DFGNode n : nodes.values()) System.out.println("DEBUG - node : " + n.print());
-  }
-
-  public void printParallelisms() {
-    System.out.println("DEBUG - printing parallelisms:");
-    for (int A : parallelisms.keySet()) {
-      System.out.print("DEBUG - " + A + " || ");
-      for (int B : parallelisms.get(A)) System.out.print(B + ",");
-      System.out.println();
-    }
-  }
-
-  // this method is exactly the same of bestEdgesOnMaxCapacities
   private void bestEdgesOnMaxCapacitiesForConnectedness() {
-    int src, tgt, cap, maxCap;
-    DFGEdge bp, bs;
-
-    Map<Integer, List<DFGEdge>> forward = orderedAdjacency(outgoings);
-    Map<Integer, List<DFGEdge>> backward = orderedAdjacency(incomings);
-
-    LinkedList<Integer> toVisit = new LinkedList<>();
-
-    HashMap<Integer, DFGEdge> bestPredecessorFromSource = new HashMap<>();
-    HashMap<Integer, DFGEdge> bestSuccessorToSink = new HashMap<>();
-
-    Map<Integer, Integer> maxCapacitiesFromSource = new HashMap<>();
-    Map<Integer, Integer> maxCapacitiesToSink = new HashMap<>();
-
-    for (int n : nodes.keySet()) {
-      maxCapacitiesFromSource.put(n, 0);
-      maxCapacitiesToSink.put(n, 0);
-    }
-
-    maxCapacitiesFromSource.put(startcode, Integer.MAX_VALUE);
-    maxCapacitiesToSink.put(endcode, Integer.MAX_VALUE);
-
-    //      forward exploration
-    toVisit.add(startcode);
-    Set<Integer> unvisited = new HashSet<>(nodes.keySet());
-    unvisited.remove(startcode);
-
-    while (!toVisit.isEmpty()) {
-      ExecutionChecks.check();
-      src = toVisit.removeFirst();
-      cap = maxCapacitiesFromSource.get(src);
-      for (DFGEdge oe : forward.get(src)) {
-        tgt = oe.getTargetCode();
-        maxCap = (Math.min(cap, oe.getFrequency()));
-        if ((maxCap
-            > maxCapacitiesFromSource.get(
-                tgt))) { // || ((maxCap == maxCapacitiesFromSource.get(tgt)) &&
-          // (bestPredecessorFromSource.get(tgt).getFrequency() < oe.getFrequency()))
-          // ) {
-          maxCapacitiesFromSource.put(tgt, maxCap);
-          bestPredecessorFromSource.put(tgt, oe);
-          if (!toVisit.contains(tgt)) unvisited.add(tgt);
-        }
-        if (unvisited.contains(tgt)) {
-          toVisit.addLast(tgt);
-          unvisited.remove(tgt);
-        }
-      }
-    }
-
-    //      backward exploration
-    toVisit.add(endcode);
-    unvisited.clear();
-    unvisited.addAll(nodes.keySet());
-    unvisited.remove(endcode);
-
-    while (!toVisit.isEmpty()) {
-      ExecutionChecks.check();
-      tgt = toVisit.removeFirst();
-      cap = maxCapacitiesToSink.get(tgt);
-      for (DFGEdge ie : backward.get(tgt)) {
-        src = ie.getSourceCode();
-        maxCap = (Math.min(cap, ie.getFrequency()));
-        if ((maxCap
-            > maxCapacitiesToSink.get(src))) { // || ((maxCap == maxCapacitiesToSink.get(src)) &&
-          // (bestSuccessorToSink.get(src).getFrequency() < ie.getFrequency())) ) {
-          maxCapacitiesToSink.put(src, maxCap);
-          bestSuccessorToSink.put(src, ie);
-          if (!toVisit.contains(src)) unvisited.add(src);
-        }
-        if (unvisited.contains(src)) {
-          toVisit.addLast(src);
-          unvisited.remove(src);
-        }
-      }
-    }
-
-    untouchableEdges = new HashSet<>();
-    for (int n : nodes.keySet()) {
-      untouchableEdges.add(bestPredecessorFromSource.get(n));
-      untouchableEdges.add(bestSuccessorToSink.get(n));
-    }
-    untouchableEdges.remove(null);
-  }
-
-  //    EXPERIMENTAL
-
-  private boolean isConnected() {
-    int src, tgt;
-
-    LinkedList<Integer> toVisit = new LinkedList<>();
-
-    //      forward exploration
-    toVisit.add(startcode);
-    Set<Integer> unvisited = new HashSet<>(nodes.keySet());
-    unvisited.remove(startcode);
-
-    while (!toVisit.isEmpty()) {
-      src = toVisit.removeFirst();
-      for (DFGEdge oe : outgoings.get(src)) {
-        tgt = oe.getTargetCode();
-        if (unvisited.contains(tgt)) {
-          toVisit.addLast(tgt);
-          unvisited.remove(tgt);
-        }
-      }
-    }
-
-    if (!unvisited.isEmpty()) return false;
-
-    //      backward exploration
-    toVisit.add(endcode);
-    unvisited.clear();
-    unvisited.addAll(nodes.keySet());
-    unvisited.remove(endcode);
-
-    while (!toVisit.isEmpty()) {
-      tgt = toVisit.removeFirst();
-      for (DFGEdge oe : incomings.get(tgt)) {
-        src = oe.getSourceCode();
-        if (unvisited.contains(src)) {
-          toVisit.addLast(src);
-          unvisited.remove(src);
-        }
-      }
-    }
-
-    return unvisited.isEmpty();
-  }
-
-  public void addLoops1() {
-    for (int l1 : loopsL1) addEdge(new DFGEdge(nodes.get(l1), nodes.get(l1), 1));
+    untouchableEdges = maximumCapacityWitnesses();
   }
 
   public enum Gate {
@@ -1576,10 +997,6 @@ class Matrix {
     for (BitSet bs : lowFrequency) matrix.remove(bs);
   }
 
-  int[] getSuccessors() {
-    return successors;
-  }
-
   int totalSuccessors() {
     return is;
   }
@@ -1588,20 +1005,4 @@ class Matrix {
     return matrix.keySet().size();
   }
 
-  Set<BitSet> getObservations() {
-    return matrix.keySet();
-  }
-
-  void print() {
-    System.out.println("DEBUG - # successors: " + is);
-    System.out.println("DEBUG - matrix size: " + matrix.keySet().size());
-    System.out.println("DEBUG - matrix full @: " + (int) (Math.pow(2, is) - 1));
-    for (BitSet combo : matrix.keySet()) {
-      for (int s = 0; s < is; s++) {
-        if (combo.get(s)) System.out.print("1");
-        else System.out.print("0");
-      }
-      System.out.println();
-    }
-  }
 }

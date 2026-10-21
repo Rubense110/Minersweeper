@@ -37,3 +37,20 @@ installations.
 
 Changes to these policies require bumping `SplitMiner.determinismPolicyVersion()`.
 Do not remove the vendored classes without changing discovery/metadata/tests.
+
+## Service-specific API
+
+The fork is specialized for the service's `XLog` discovery with eta/epsilon,
+FWG filtering (NOF when eta is zero), log-based relation detection, retained loop
+activities, no token injection and no post-structuring. The safe-DFG recovery
+still uses graph-based parallelism detection, followed by the bare-DFG fallback.
+Both capacity-witness selections share the same ordered traversal. The v2
+determinism policy and its algorithmic corrections remain unchanged.
+
+Unused ComplexLog, STD/WTH filtering, graph editing/diagnostics, structuring and
+token-generator APIs have been removed. This intentionally breaks the original
+`splitminer.App` CLI's generic Java calls; that launcher is not used by the service.
+The dependency's `SimpleDirectlyFollowGraph` still references the protected empty
+constructor and basic accessors, which remain available. Supported launchers must
+continue putting service classes first; substituting the original library is not
+supported.
