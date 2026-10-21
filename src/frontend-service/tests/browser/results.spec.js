@@ -133,3 +133,26 @@ test('an empty Pareto remains empty while the full population can be inspected',
   await expect(detail(page)).toBeVisible()
   await expect(page.getByText('Empty Pareto front: no eligible non-dominated models.', { exact: true })).toBeVisible()
 })
+
+test('terminal bootstrap retries empty persisted populations and accepts the final empty result', async ({ page }) => {
+  await installApi(page)
+  await page.clock.install()
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch
+    window.fetch = async (url, options) => {
+      if (new URL(url, location.href).pathname.endsWith('/solutions')) {
+        window.__test.emptyAttempts = (window.__test.emptyAttempts || 0) + 1
+        return new Response(JSON.stringify({ solutions: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      return originalFetch(url, options)
+    }
+  })
+  await page.goto('/results/fixture')
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
+    await expect.poll(() => page.evaluate(() => window.__test.emptyAttempts)).toBe(attempt)
+    if (attempt < 8) await page.clock.runFor(1200)
+  }
+  await expect(page.getByText('No solutions recorded for this experiment.', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => window.__test.streams)).toHaveLength(0)
+  expect(await page.evaluate(() => sessionStorage.getItem('results:auto-refresh:fixture'))).toBe(null)
+})

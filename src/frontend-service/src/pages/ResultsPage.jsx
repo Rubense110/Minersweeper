@@ -2,76 +2,11 @@ import { formatConstraint } from '../optimizationConstraints'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { isCancelableStatus, toLocalDate } from '../experimentPresentation'
-import {
-  cancelOptimization,
-  downloadExperimentData,
-  getExperiment,
-  getExperimentSolutions,
-  getEventsUrl,
-  getOptimization,
-  selectExperimentModel,
-} from '../api'
+import { selectExperimentModel } from '../api'
 import ParetoFrontScatter from '../components/ParetoFrontScatter'
 import PetriModelViewer from '../components/PetriModelViewer'
 import usePetriImage from '../hooks/usePetriImage'
-import { modelIdentity } from '../modelIdentity'
-
-const TERMINAL_LOAD_ERRORS = new Map([
-  ['completed', 'Could not load final results'],
-  ['failed', 'Optimization failed'],
-  ['cancelled', 'Optimization cancelled'],
-])
-
-function toJsonSafe(raw) {
-  try {
-    return JSON.parse(raw)
-  } catch (_error) {
-    return null
-  }
-}
-
-function metricPairsFromObjectives(objectives, metricsOrder) {
-  if (!Array.isArray(objectives) || objectives.length === 0) return {}
-  const pairs = {}
-  objectives.forEach((objective, index) => {
-    const key = metricsOrder[index] || `objective_${index + 1}`
-    if (typeof objective === 'number' && Number.isFinite(objective)) {
-      pairs[key] = Number((-objective).toFixed(6))
-    } else {
-      pairs[key] = objective
-    }
-  })
-  return pairs
-}
-
-function mapDbSolution(item, index, metricsOrder, population = []) {
-  const solutionId = item.solution_id || index + 1
-  const storedMetrics = item.metrics && typeof item.metrics === 'object' && !Array.isArray(item.metrics) ? item.metrics : null
-  return {
-    id: `db-${solutionId}`,
-    solutionId,
-    ...modelIdentity(item, solutionId, population),
-    pipeline: item.pipeline || {},
-    runtimeMs: item.runtime_ms ?? null,
-    metrics: storedMetrics || metricPairsFromObjectives(item.objectives, metricsOrder),
-    objectives: Array.isArray(item.objectives) ? item.objectives : [],
-    variables: Array.isArray(item.variables) ? item.variables : [],
-    isPareto: Boolean(item.is_pareto),
-    isFeasible: typeof item.is_feasible === 'boolean' ? item.is_feasible : null,
-    optimizationFeasible: item.optimization_feasible ?? (item.is_feasible !== false && !(item.constraints || []).some(value => value < 0)),
-    constraintValues: item.constraints || [],
-    constraintViolations: Array.isArray(item.constraint_violations) ? item.constraint_violations : [],
-    modelSchemaVersion: item.model_schema_version ?? null,
-    petri: {
-      places: Array.isArray(item.places) ? item.places : [],
-      transitions: Array.isArray(item.transitions) ? item.transitions : [],
-      arcs: Array.isArray(item.arcs) ? item.arcs : [],
-      initial_marking: Array.isArray(item.initial_marking) ? item.initial_marking : [],
-      final_marking: Array.isArray(item.final_marking) ? item.final_marking : null,
-      final_markings: Array.isArray(item.final_markings) ? item.final_markings : [],
-    },
-  }
-}
+import useResultsData from '../hooks/useResultsData'
 
 function hasAnyMetric(solution) {
   return solution && solution.metrics && Object.keys(solution.metrics).length > 0
@@ -227,296 +162,38 @@ function clampSliderValue(value) {
   return Math.min(100, Math.max(0, Math.round(parsed)))
 }
 
+const NO_SOLUTIONS = []
+
+function useSelection(items, fallbackToFirst = false) {
+  const [selectedId, select] = useState('')
+  useEffect(() => {
+    select(previous => items.some(item => previous && item.id === previous) ? previous : items[0]?.id || '')
+  }, [items])
+  const selected = useMemo(
+    () => items.find(item => item.id === selectedId) || (fallbackToFirst ? items[0] : null) || null,
+    [items, selectedId, fallbackToFirst]
+  )
+  return [selectedId, select, selected]
+}
+
 export default function ResultsPage() {
   const { jobId } = useParams()
-  const [job, setJob] = useState(null)
-  const [solutions, setSolutions] = useState([])
-  const [selectedGroupId, setSelectedGroupId] = useState('')
-  const [selectedSolutionId, setSelectedSolutionId] = useState('')
-  const [progress, setProgress] = useState(null)
-  const [error, setError] = useState('')
+  const { job, solutions, progress, error, cancelPending, downloadPending, handleCancel, handleDownloadData } = useResultsData(jobId)
   const [solutionsListMaxHeight, setSolutionsListMaxHeight] = useState(null)
   const [petriViewMode, setPetriViewMode] = useState('interactive')
   const [finalSelection, setFinalSelection] = useState({ solutionId: '', index: 0 })
-  const [cancelPending, setCancelPending] = useState(false)
-  const [downloadPending, setDownloadPending] = useState(false)
   const [modelWeights, setModelWeights] = useState({})
   const [modelSelectionPending, setModelSelectionPending] = useState(false)
   const [modelSelectionError, setModelSelectionError] = useState('')
   const [modelSelectionResult, setModelSelectionResult] = useState(null)
-  const [showOnlyFeasible, setShowOnlyFeasible] = useState(false)
   const [modelPetriViewMode, setModelPetriViewMode] = useState('interactive')
   const [modelFinalSelection, setModelFinalSelection] = useState({ solutionId: '', index: 0 })
   const solutionDetailRef = useRef(null)
 
-  useEffect(() => {
-    if (!jobId) return undefined
+  const solutionGroups = useMemo(() => buildSolutionGroups(solutions), [solutions])
 
-    let active = true
-    let stream = null
-    const autoRefreshKey = `results:auto-refresh:${jobId}`
-
-    function wasAutoRefreshed() {
-      try {
-        return window.sessionStorage.getItem(autoRefreshKey) === '1'
-      } catch (_error) {
-        return false
-      }
-    }
-
-    function markAutoRefreshed() {
-      try {
-        window.sessionStorage.setItem(autoRefreshKey, '1')
-      } catch (_error) {
-        // Ignore storage failures.
-      }
-    }
-
-    function clearAutoRefreshMark() {
-      try {
-        window.sessionStorage.removeItem(autoRefreshKey)
-      } catch (_error) {
-        // Ignore storage failures.
-      }
-    }
-
-    async function loadDbData(experimentId, options = {}) {
-      const { allowEmpty = true } = options
-      const [experimentPayload, solutionsPayload] = await Promise.all([
-        getExperiment(experimentId),
-        getExperimentSolutions(experimentId, 'all'),
-      ])
-      if (!active) return 0
-
-      const mapped = (solutionsPayload.solutions || []).map((item, index) =>
-        mapDbSolution(item, index, experimentPayload.metrics || [], solutionsPayload.solutions || [])
-      )
-
-      if (!allowEmpty && mapped.length === 0) {
-        return 0
-      }
-
-      setJob({
-        job_id: experimentPayload.experiment_id,
-        status: 'completed',
-        created_at: experimentPayload.start_at,
-        started_at: experimentPayload.start_at,
-        finished_at: experimentPayload.end_at,
-        request: {
-          execution_name: experimentPayload.experiment_name,
-          log_path: experimentPayload.log_path,
-          metrics: experimentPayload.metrics || [],
-          constraints: experimentPayload.constraints || [],
-          discover: {
-            max_evaluations: experimentPayload.max_evals,
-            population_size: experimentPayload.pop_size,
-            n_workers: experimentPayload.workers,
-            seed: experimentPayload.seed,
-          },
-        },
-      })
-      setProgress({
-        job_id: experimentPayload.experiment_id,
-        status: 'completed',
-        evaluations_done: experimentPayload.max_evals || 0,
-        max_evaluations: experimentPayload.max_evals || 0,
-        percentage: 100,
-      })
-      setSolutions(mapped)
-      return mapped.length
-    }
-
-    async function loadDbDataWithRetry(experimentId, attempts = 8, delayMs = 1200) {
-      let lastError = null
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        if (!active) return
-        try {
-          const isLast = attempt === attempts - 1
-          const count = await loadDbData(experimentId, { allowEmpty: isLast })
-          if (count > 0 || isLast) return
-        } catch (error) {
-          lastError = error
-        }
-        if (attempt < attempts - 1) {
-          await new Promise((resolve) => {
-            setTimeout(resolve, delayMs)
-          })
-        }
-      }
-
-      if (lastError) throw lastError
-    }
-
-    async function loadHistoricalExperiment() {
-      try {
-        await loadDbData(jobId, { allowEmpty: true })
-      } catch (loadError) {
-        if (!active) return
-        setError(loadError.message || 'Could not load historical experiment')
-      }
-    }
-
-    async function bootstrap() {
-      try {
-        setError('')
-        const current = await getOptimization(jobId)
-        if (!active) return
-        setJob(current)
-        setProgress(current.progress || null)
-
-        if (TERMINAL_LOAD_ERRORS.has(current.status)) {
-          setCancelPending(false)
-          clearAutoRefreshMark()
-          if (current.status === 'completed') {
-            await loadDbDataWithRetry(jobId)
-          } else if (current.status === 'failed') {
-            setError(current?.error?.message || 'Optimization failed')
-          }
-          return
-        }
-
-        stream = new EventSource(getEventsUrl(jobId))
-
-        stream.addEventListener('status_changed', async (event) => {
-          if (!active) return
-          const payload = toJsonSafe(event.data)
-          if (!payload) return
-          setJob((previous) => ({ ...(previous || {}), status: payload.status }))
-
-          const status = payload.status
-          if (!TERMINAL_LOAD_ERRORS.has(status)) return
-          if (status !== 'cancelled') setCancelPending(false)
-          if (status === 'completed' && !wasAutoRefreshed()) {
-            markAutoRefreshed()
-            window.location.reload()
-            return
-          }
-
-          stream?.close()
-          try {
-            const latest = await getOptimization(jobId)
-            if (!active) return
-            setJob(latest)
-            setProgress(latest.progress || null)
-            clearAutoRefreshMark()
-            if (status === 'completed') {
-              await loadDbDataWithRetry(jobId)
-            } else if (status === 'failed') {
-              setError(latest?.error?.message || 'Optimization failed')
-            }
-          } catch (loadError) {
-            if (!active) return
-            setError(loadError.message || TERMINAL_LOAD_ERRORS.get(status))
-          } finally {
-            if (status === 'cancelled' && active) setCancelPending(false)
-          }
-        })
-
-        stream.addEventListener('progress', (event) => {
-          if (!active) return
-          const payload = toJsonSafe(event.data)
-          if (!payload) return
-          setProgress(payload)
-        })
-
-        stream.addEventListener('error', () => {
-          if (!active) return
-        })
-      } catch (loadError) {
-        if (!active) return
-        if (loadError?.status === 404) {
-          await loadHistoricalExperiment()
-          return
-        }
-        setError(loadError.message || 'Could not load experiment')
-      }
-    }
-
-    bootstrap()
-    return () => {
-      active = false
-      if (stream) stream.close()
-    }
-  }, [jobId])
-
-  async function handleCancel() {
-    if (!jobId || !isCancelableStatus(job?.status) || cancelPending) return
-    setError('')
-    setCancelPending(true)
-    try {
-      const payload = await cancelOptimization(jobId)
-      setJob((previous) => ({ ...(previous || {}), status: payload.status || 'cancelling' }))
-      setProgress((previous) =>
-        previous
-          ? {
-              ...previous,
-              status: payload.status || 'cancelling',
-            }
-          : previous
-      )
-    } catch (cancelError) {
-      setError(cancelError.message || 'Could not cancel experiment')
-      setCancelPending(false)
-    }
-  }
-
-  async function handleDownloadData() {
-    if (!jobId || job?.status !== 'completed' || downloadPending) return
-    setError('')
-    setDownloadPending(true)
-    try {
-      const { blob, filename } = await downloadExperimentData(jobId)
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = filename
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      URL.revokeObjectURL(url)
-    } catch (downloadError) {
-      setError(downloadError.message || 'Could not download experiment data')
-    } finally {
-      setDownloadPending(false)
-    }
-  }
-
-  const filteredSolutions = useMemo(
-    () => (showOnlyFeasible ? solutions.filter((solution) => solution.modelSchemaVersion === 3 && solution.isFeasible === true && solution.optimizationFeasible) : solutions),
-    [showOnlyFeasible, solutions]
-  )
-
-  const solutionGroups = useMemo(() => buildSolutionGroups(filteredSolutions), [filteredSolutions])
-
-  useEffect(() => {
-    setSelectedGroupId((previous) => {
-      if (previous && solutionGroups.some((group) => group.id === previous)) return previous
-      return solutionGroups[0]?.id || ''
-    })
-  }, [solutionGroups])
-
-  const selectedGroup = useMemo(
-    () => solutionGroups.find((group) => group.id === selectedGroupId) || null,
-    [solutionGroups, selectedGroupId]
-  )
-
-  useEffect(() => {
-    if (!selectedGroup) {
-      setSelectedSolutionId('')
-      return
-    }
-    setSelectedSolutionId((previous) => {
-      if (previous && selectedGroup.solutions.some((solution) => solution.id === previous)) {
-        return previous
-      }
-      return selectedGroup.solutions[0]?.id || ''
-    })
-  }, [selectedGroup])
-
-  const selectedSolution = useMemo(() => {
-    if (!selectedGroup) return null
-    return selectedGroup.solutions.find((item) => item.id === selectedSolutionId) || selectedGroup.solutions[0] || null
-  }, [selectedGroup, selectedSolutionId])
+  const [selectedGroupId, setSelectedGroupId, selectedGroup] = useSelection(solutionGroups)
+  const [selectedSolutionId, setSelectedSolutionId, selectedSolution] = useSelection(selectedGroup?.solutions || NO_SOLUTIONS, true)
 
   const preferredMetricOrder = useMemo(() => {
     if (!Array.isArray(job?.request?.metrics)) return []
@@ -810,7 +487,7 @@ export default function ResultsPage() {
             <h3>Groups by objectives ({solutionGroups.length})</h3>
             <div className="header-row">
               <p className="small muted">
-                Total recorded solutions: {solutions.length} | Showing: {filteredSolutions.length}
+                Total recorded solutions: {solutions.length} | Showing: {solutions.length}
               </p>
             </div>
             {solutions.length === 0 ? <p>No solutions recorded for this experiment.</p> : null}
