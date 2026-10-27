@@ -119,39 +119,14 @@ public class DirectlyFollowGraphPlus {
   }
 
   public BPMNDiagram convertIntoBPMNDiagram() {
-    BPMNDiagram diagram = new BPMNDiagramImpl("eDFGP-diagram");
-    HashMap<Integer, BPMNNode> mapping = new HashMap<>();
-    String label;
-    BPMNNode node;
-    BPMNNode src, tgt;
-
-    for (int event : new TreeSet<>(nodes.keySet())) {
-      label = Integer.toString(event);
-
-      if (event == startcode || event == endcode)
-        node =
-            diagram.addEvent(
-                label,
-                (event == startcode ? Event.EventType.START : Event.EventType.END),
-                Event.EventTrigger.NONE,
-                (event == startcode ? Event.EventUse.CATCH : Event.EventUse.THROW),
-                true,
-                null);
-      else node = diagram.addActivity(label, loopsL1.contains(event), false, false, false, false);
-
-      mapping.put(event, node);
-    }
-
-    for (DFGEdge edge : orderedEdges(edges)) {
-      src = mapping.get(edge.getSourceCode());
-      tgt = mapping.get(edge.getTargetCode());
-      diagram.addFlow(src, tgt, edge.toString());
-    }
-
-    return diagram;
+    return convertIntoBPMNDiagram(false);
   }
 
   public BPMNDiagram convertIntoBPMNDiagramWithOriginalLabels() {
+    return convertIntoBPMNDiagram(true);
+  }
+
+  private BPMNDiagram convertIntoBPMNDiagram(boolean originalLabels) {
     BPMNDiagram diagram = new BPMNDiagramImpl("eDFGP-diagram");
     HashMap<Integer, BPMNNode> mapping = new HashMap<>();
     String label;
@@ -159,7 +134,7 @@ public class DirectlyFollowGraphPlus {
     BPMNNode src, tgt;
 
     for (int event : new TreeSet<>(nodes.keySet())) {
-      label = nodes.get(event).getLabel();
+      label = originalLabels ? nodes.get(event).getLabel() : Integer.toString(event);
 
       if (event == startcode || event == endcode)
         node =
@@ -417,260 +392,105 @@ public class DirectlyFollowGraphPlus {
   }
 
   private void generateBitmatrixSplits() {
-    //      METHOD-DEPENDENT DATA STRUCTURES
-
-    //        for each split task, we have a matrix of bits, each column being a combination of
-    // successors tasks that are executed
+    // Each split observes which successors occur together, weighted by trace frequency.
     HashMap<Integer, Matrix> splitMaps = new HashMap<>();
-    //        for each split task, we have an array storing the successors ids
-    //        we query the array to know the index of the successor to update accordingly the row of
-    // a matrix
     HashMap<Integer, ArrayList<Integer>> successors = new HashMap<>();
-
-    //        these two structures keep track of the mapping between integer successors codes and
-    // the BPMN nodes
-    //        as well as the incoming edge of each successor, this is fundamental to edit the BPMN
-    // diagram later
-    HashMap<Integer, Integer> successorsToNodes = new HashMap<>();
-    HashMap<Integer, DFGEdge> successorsToEdges = new HashMap<>();
-
-    //      TRACE-DEPENDENT DATA STRUCTURES
-
-    //        while parsing each trace, we have to keep track of all the split tasks that we
-    // encountered
-    //        then for each of them, if we see one of their successors, we update their bit set
     HashMap<Integer, BitSet> splitTasksInTrace = new HashMap<>();
-    //        for each encountered split task, we remember how far in time we encountered it
-    //        we can set a max distance after which we do not update anymore the bitarray for that
-    // split task
-    HashMap<Integer, Integer> distances = new HashMap<>();
-
-    StringTokenizer trace;
-    int traceFrequency;
-    int event;
-    //        int MAXD = 5;
-    int MAXD = Integer.MAX_VALUE;
-    int skipcounter = 0;
-    int i;
-
     Map<String, Integer> traces = log.getTraces();
+    int skipcounter = 0;
 
-    int size;
-    int SID; // tmp successors ID
-    ArrayList<Integer> tmpSuccessors;
-    for (int TID : nodes.keySet())
-      if ((size = outgoings.get(TID).size()) > 1) {
-        splitMaps.put(TID, new Matrix(size));
-
-        tmpSuccessors = new ArrayList<>(size);
-        for (DFGEdge e : outgoings.get(TID)) {
-          SID = e.getTargetCode();
-          tmpSuccessors.add(SID);
-          splitMaps.get(TID).addSuccessor(SID);
-          //                    successorsToNodes.put(SID, e.getTargetCode());
-          //                    successorsToEdges.put(SID, e);
-        }
-        successors.put(TID, tmpSuccessors);
+    for (int task : nodes.keySet()) {
+      int size = outgoings.get(task).size();
+      if (size <= 1) continue;
+      Matrix matrix = new Matrix(size);
+      splitMaps.put(task, matrix);
+      ArrayList<Integer> taskSuccessors = new ArrayList<>(size);
+      for (DFGEdge edge : outgoings.get(task)) {
+        int successor = edge.getTargetCode();
+        taskSuccessors.add(successor);
+        matrix.addSuccessor(successor);
       }
+      successors.put(task, taskSuccessors);
+    }
 
-    for (String t : traces.keySet()) {
-      trace = new StringTokenizer(t, "::");
-      traceFrequency = traces.get(t);
+    for (String trace : traces.keySet()) {
+      StringTokenizer events = new StringTokenizer(trace, "::");
+      int frequency = traces.get(trace);
       splitTasksInTrace.clear();
-
-      //            consuming the start event that is always 0
-      //            we assume that the start event is not a successor of any split or a split itself
-      trace.nextToken();
-      while (trace.hasMoreTokens()) {
-        event = Integer.valueOf(trace.nextToken());
-        if (splitMaps.containsKey(event)) {
-          distances.put(event, 0); // not sure we need this, for the moment we keep it
-          if (!splitTasksInTrace.containsKey(event)) splitTasksInTrace.put(event, new BitSet());
-        }
-
-        for (int sti : splitTasksInTrace.keySet()) {
-          //                    we now scan all the split tasks that we encountered so far
-          //                    however, split task executed too long ago or same of the current
-          // event are not taken into account
-          //                    distances.put(sti, distances.get(sti)+1);
-          if (distances.get(sti) > MAXD || event == sti) {
+      events.nextToken(); // Artificial start is never a split or a successor.
+      while (events.hasMoreTokens()) {
+        int event = Integer.valueOf(events.nextToken());
+        if (splitMaps.containsKey(event) && !splitTasksInTrace.containsKey(event))
+          splitTasksInTrace.put(event, new BitSet());
+        for (int split : splitTasksInTrace.keySet()) {
+          // Distances were always zero: only the current split itself is skipped.
+          if (event == split) {
             skipcounter++;
             continue;
           }
-          //                    if the current event is a successor for one or more of them (in
-          // which case the event is also a join)
-          //                    we update the observation bitset of the split task for this trace
-          if ((i = successors.get(sti).indexOf(event)) != -1) splitTasksInTrace.get(sti).set(i);
+          int index = successors.get(split).indexOf(event);
+          if (index != -1) splitTasksInTrace.get(split).set(index);
         }
       }
-
-      //            once the whole trace has been parsed, we add the bitset of each split task to
-      // its matrix of bitsets
-      for (int sti : splitTasksInTrace.keySet())
-        splitMaps.get(sti).addBitset(splitTasksInTrace.get(sti), traceFrequency);
+      for (int split : splitTasksInTrace.keySet())
+        splitMaps.get(split).addBitset(splitTasksInTrace.get(split), frequency);
     }
 
-    for (int sti : splitMaps.keySet())
-      generateSplitsHierarchyFromObservationMatrix(sti, splitMaps.get(sti));
-
+    for (int split : splitMaps.keySet())
+      generateSplitsHierarchyFromObservationMatrix(split, splitMaps.get(split));
     System.out.println("DEBUG - skipcounter = " + skipcounter);
   }
 
   private void generateSplitsHierarchyFromObservationMatrix(int split, Matrix matrix) {
-    boolean print = false;
-
     System.out.println("DEBUG - split task: " + log.getEvents().get(split) + " (" + split + ")");
-    //        matrix.print();
     matrix.prune(parallelismsThreshold);
 
     HashMap<Integer, BitSet> transposedMatrix = new HashMap<>();
-    int ROWS = matrix.rows();
-
-    //      first we transpose the matrix
+    int rows = matrix.rows();
     for (int i = 0; i < matrix.totalSuccessors(); i++)
-      transposedMatrix.put(matrix.successors[i], new BitSet(ROWS));
-
-    int r = 0; // row = bitset
-    for (BitSet bs : matrix.matrix.keySet()) {
-      int sl = 0; // location of the successor in the current biset
-      for (; sl < matrix.totalSuccessors(); sl++)
-        transposedMatrix.get(matrix.successors[sl]).set(r, bs.get(sl));
-      r++;
-    }
-    //      transposition is over
-
-    if (print) {
-      System.out.println("DEBUG - printing transposed matrix:");
-      for (int s : transposedMatrix.keySet()) {
-        System.out.print("S: " + s + " :");
-        for (int si = 0; si < ROWS; si++) {
-          if (transposedMatrix.get(s).get(si)) System.out.print("1");
-          else System.out.print("0");
-        }
-        System.out.println();
-      }
+      transposedMatrix.put(matrix.successors[i], new BitSet(rows));
+    int row = 0;
+    for (BitSet observation : matrix.matrix.keySet()) {
+      for (int i = 0; i < matrix.totalSuccessors(); i++)
+        transposedMatrix.get(matrix.successors[i]).set(row, observation.get(i));
+      row++;
     }
 
-    //        we compare the successors observations in the same trace
-    Set<Pair<Integer, Integer>> ANDs = new HashSet<>();
-    Set<Pair<Integer, Integer>> SANDs = new HashSet<>();
-    Set<Pair<Integer, Integer>> XORs = new HashSet<>();
-    Set<Pair<Integer, Integer>> ORs = new HashSet<>();
-    Set<Integer> skips = new HashSet<>();
-    BitSet bs0, bs1, bs2;
-    Set<Integer> removableSuccessors = new HashSet<>();
+    Set<Pair<Integer, Integer>> ands = new HashSet<>();
+    Set<Pair<Integer, Integer>> xors = new HashSet<>();
+    Set<Pair<Integer, Integer>> ors = new HashSet<>();
     Set<Integer> analysed = new HashSet<>();
-    Gate type;
-
     System.out.println("DEBUG - discovering relations");
-    for (int s1 : transposedMatrix.keySet()) {
-      bs1 = transposedMatrix.get(s1);
-      analysed.add(s1);
-      for (int s2 : transposedMatrix.keySet()) {
-        if (analysed.contains(s2)) continue;
-        bs2 = transposedMatrix.get(s2);
-        type = determineRelation(s1, s2, bs1, bs2, ROWS, skips);
-        switch (type) {
-          case SAND:
-            SANDs.add(new ImmutablePair<>(s1, s2));
-            break;
-          case AND:
-            ANDs.add(new ImmutablePair<>(s1, s2));
-            break;
-          case XOR:
-            XORs.add(new ImmutablePair<>(s1, s2));
-            break;
-          case OR:
-            ORs.add(new ImmutablePair<>(s1, s2));
-            break;
+    for (int first : transposedMatrix.keySet()) {
+      analysed.add(first);
+      for (int second : transposedMatrix.keySet()) {
+        if (analysed.contains(second)) continue;
+        Gate relation = determineRelation(first, second, transposedMatrix.get(first),
+            transposedMatrix.get(second), rows);
+        switch (relation) {
+          case AND: ands.add(new ImmutablePair<>(first, second)); break;
+          case XOR: xors.add(new ImmutablePair<>(first, second)); break;
+          case OR: ors.add(new ImmutablePair<>(first, second)); break;
+          default: break;
         }
       }
     }
+    // Preserve group precedence and iteration order, including conflict diagnostics.
+    recordRelations(ands, Gate.AND);
+    recordRelations(xors, Gate.XOR);
+    recordRelations(ors, Gate.OR);
+  }
 
-    //            first we check if we found ANDs
-    for (Pair<Integer, Integer> p : ANDs) {
-      //                if(removableSuccessors.contains(p.getLeft()) ||
-      // removableSuccessors.contains(p.getRight())) continue;
-      //                when we find an AND we can remove one of the two without any issues
-      bs1 = transposedMatrix.get(p.getLeft());
-      removableSuccessors.add(p.getLeft());
-      removableSuccessors.add(p.getRight());
-      bs0 = new BitSet();
-      for (int i = 0; i < ROWS; i++) bs0.set(i, bs1.get(i));
-      //                transposedMatrix.put(p.getLeft()*100, bs0);
-      //            System.out.println("DEBUG - AND("+ p.getLeft() + "," + p.getRight() + ")");
-      if (relations.containsKey(p) && relations.get(p) != Gate.AND)
-        System.out.println(
-            "WARNING - double relation for: (" + p.getLeft() + "," + p.getRight() + ")");
-      relations.put(p, Gate.AND);
+  private void recordRelations(Set<Pair<Integer, Integer>> pairs, Gate type) {
+    for (Pair<Integer, Integer> pair : pairs) {
+      if (relations.containsKey(pair) && relations.get(pair) != type)
+        System.out.println("WARNING - double relation for: (" + pair.getLeft() + "," + pair.getRight() + ")");
+      relations.put(pair, type);
     }
-
-    //            then we check for XORs
-    for (Pair<Integer, Integer> p : XORs) {
-      //                if(removableSuccessors.contains(p.getLeft()) ||
-      // removableSuccessors.contains(p.getRight())) continue;
-      //            System.out.println("DEBUG - XOR("+ p.getLeft() + "," + p.getRight() + ")");
-      //                when we find an XOR....
-      bs1 = transposedMatrix.get(p.getLeft());
-      bs2 = transposedMatrix.get(p.getRight());
-      removableSuccessors.add(p.getLeft());
-      removableSuccessors.add(p.getRight());
-      bs0 = new BitSet();
-      for (int i = 0; i < ROWS; i++) bs0.set(i, bs1.get(i) || bs2.get(i));
-      //                transposedMatrix.put(p.getLeft()*100, bs0);
-      if (relations.containsKey(p) && relations.get(p) != Gate.XOR)
-        System.out.println(
-            "WARNING - double relation for: (" + p.getLeft() + "," + p.getRight() + ")");
-      relations.put(p, Gate.XOR);
-    }
-
-    //            then we consider ORs
-    for (Pair<Integer, Integer> p : ORs) {
-      //                if(removableSuccessors.contains(p.getLeft()) ||
-      // removableSuccessors.contains(p.getRight())) continue;
-      //            System.out.println("DEBUG - OR("+ p.getLeft() + "," + p.getRight() + ")");
-      //                when we find an OR...
-      bs1 = transposedMatrix.get(p.getLeft());
-      bs2 = transposedMatrix.get(p.getRight());
-      removableSuccessors.add(p.getLeft());
-      removableSuccessors.add(p.getRight());
-      bs0 = new BitSet();
-      for (int i = 0; i < ROWS; i++) bs0.set(i, bs1.get(i) || bs2.get(i));
-      //                transposedMatrix.put(p.getLeft()*100, bs0);
-      if (relations.containsKey(p) && relations.get(p) != Gate.OR)
-        System.out.println(
-            "WARNING - double relation for: (" + p.getLeft() + "," + p.getRight() + ")");
-      relations.put(p, Gate.OR);
-    }
-
-    /*      NOT USED ATM                 finally we consider ANDs with skips
-            for (Pair<Integer, Integer> p : SANDs) {
-    //                if(removableSuccessors.contains(p.getLeft()) || removableSuccessors.contains(p.getRight())) continue;
-                bs1 = transposedMatrix.get(p.getLeft());
-                bs2 = transposedMatrix.get(p.getRight());
-                removableSuccessors.add(p.getLeft());
-                removableSuccessors.add(p.getRight());
-                bs0 = new BitSet();
-
-                if( skips.contains(p.getLeft()) ) {
-                    System.out.println("DEBUG - AND(SKIP(" + p.getLeft() + ")," + p.getRight() + ")");
-                    for (int i = 0; i < ROWS; i++) bs0.set(i, bs2.get(i));
-                } else {
-                    System.out.println("DEBUG - AND("+ p.getLeft() + ",SKIP(" + p.getRight() + "))");
-                    for(int i = 0; i<ROWS; i++) bs0.set(i, bs1.get(i));
-                }
-    //                transposedMatrix.put(p.getLeft()*100, bs0);
-            }
-    */
-
-    for (int rs : removableSuccessors) transposedMatrix.remove(rs);
   }
 
   private Gate determineRelation(
-      int s1, int s2, BitSet bs1, BitSet bs2, int size, Set<Integer> skips) {
-    Gate type = Gate.OR;
-    boolean safe = true;
-    int mismatch = 0;
+      int s1, int s2, BitSet bs1, BitSet bs2, int size) {
     int match = 0;
 
     if (loopsL2.contains(dfgp.get(s1).get(s2))) {
@@ -690,10 +510,9 @@ public class DirectlyFollowGraphPlus {
     //        if all the observations match, we have an AND
     for (Pair<Boolean, Boolean> p : observations)
       if (p.getLeft() == p.getRight()) match++;
-      else mismatch++;
 
     if (match == size) return Gate.AND;
-    if (safe && (s1 < 0) || (s2 < 0)) return Gate.XOR; // this is to play safe with successor-joins
+    if (s1 < 0 || s2 < 0) return Gate.XOR; // this is to play safe with successor-joins
 
     //        otherwise we could have a XOR or OR
     Pair<Boolean, Boolean> skipL = new ImmutablePair<>(false, true);
@@ -702,12 +521,10 @@ public class DirectlyFollowGraphPlus {
     //        Pair<Boolean, Boolean> skipBoth = new ImmutablePair<>(false, false);
 
     if (observations.contains(skipL) && observations.contains(skipNone)) {
-      skips.add(s1);
       return Gate.XOR;
     }
 
     if (observations.contains(skipR) && observations.contains(skipNone)) {
-      skips.add(s2);
       return Gate.XOR;
     }
 

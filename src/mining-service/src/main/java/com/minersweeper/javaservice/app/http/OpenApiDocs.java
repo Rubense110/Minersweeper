@@ -1,23 +1,32 @@
 package com.minersweeper.javaservice.app.http;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 public final class OpenApiDocs {
     private OpenApiDocs() {}
 
     public static Map<String, Object> buildSpec(String serverUrl) {
-        Map<String, Object> spec = new LinkedHashMap<String, Object>();
-        spec.put("openapi", "3.1.0");
-        spec.put("info", info());
-        spec.put("servers", Arrays.<Object>asList(server(serverUrl)));
-        spec.put("tags", tags());
-        spec.put("paths", paths());
-        spec.put("components", components());
-        return spec;
+        return fields(
+            "openapi", "3.1.0",
+            "info", fields(
+                "title", "Minersweeper Mining API",
+                "version", "0.1.0",
+                "description", "HTTP API for pipeline evaluation, artifact retrieval, experiment cancellation and cleanup."
+            ),
+            "servers", Arrays.<Object>asList(fields("url", normalizeServerUrl(serverUrl))),
+            "tags", new ArrayList<Object>(Arrays.<Object>asList(
+                fields("name", "system", "description", "Operational endpoints"),
+                fields("name", "evaluation", "description", "Pipeline evaluation and conformance metrics"),
+                fields("name", "artifacts", "description", "Stored PNML and evaluation artifacts"),
+                fields("name", "experiments", "description", "Experiment cancellation and cleanup")
+            )),
+            "paths", paths(),
+            "components", components()
+        );
     }
 
     public static String swaggerUiHtml(String openapiUrl) {
@@ -49,523 +58,286 @@ public final class OpenApiDocs {
             + "</html>\n";
     }
 
-    private static Map<String, Object> info() {
-        Map<String, Object> info = new LinkedHashMap<String, Object>();
-        info.put("title", "Minersweeper Mining API");
-        info.put("version", "0.1.0");
-        info.put(
-            "description",
-            "HTTP API for pipeline evaluation, artifact retrieval, experiment cancellation and cleanup."
-        );
-        return info;
-    }
-
-    private static Map<String, Object> server(String serverUrl) {
-        Map<String, Object> server = new LinkedHashMap<String, Object>();
-        server.put("url", normalizeServerUrl(serverUrl));
-        return server;
-    }
-
-    private static List<Object> tags() {
-        List<Object> tags = new ArrayList<Object>();
-        tags.add(tag("system", "Operational endpoints"));
-        tags.add(tag("evaluation", "Pipeline evaluation and conformance metrics"));
-        tags.add(tag("artifacts", "Stored PNML and evaluation artifacts"));
-        tags.add(tag("experiments", "Experiment cancellation and cleanup"));
-        return tags;
-    }
-
-    private static Map<String, Object> tag(String name, String description) {
-        Map<String, Object> tag = new LinkedHashMap<String, Object>();
-        tag.put("name", name);
-        tag.put("description", description);
-        return tag;
-    }
-
     private static Map<String, Object> paths() {
-        Map<String, Object> paths = new LinkedHashMap<String, Object>();
-        paths.put("/health", healthPath());
-        paths.put("/pipeline", pipelinePath());
-        paths.put("/artifacts/bulk", artifactsBulkPath());
-        paths.put("/experiments/{experimentId}/cancel", cancelPath());
-        paths.put("/experiments/{experimentId}/evaluations/{requestId}/cancel", evaluationCancelPath());
-        paths.put("/experiments/{experimentId}/evaluations/{requestId}/status", evaluationStatusPath());
-        paths.put("/experiments/{experimentId}/cleanup", cleanupPath());
-        return paths;
-    }
-
-    private static Map<String, Object> operation(String tag, String id, String summary) {
-        Map<String, Object> operation = new LinkedHashMap<String, Object>();
-        operation.put("tags", Arrays.<Object>asList(tag));
-        operation.put("summary", summary);
-        operation.put("operationId", id);
-        return operation;
-    }
-
-    private static Map<String, Object> healthPath() {
-        Map<String, Object> operation = operation("system", "getHealth", "Service health");
-        Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response("Coordinator available; returns isolated worker capacity and transport budget", inlineHealthSchema()));
-        responseMap.put("503", response("Worker recovery unavailable; admission closed", schemaRef("ErrorResponse")));
-        operation.put("responses", responseMap);
-        return singleMethod("get", operation);
-    }
-
-    private static Map<String, Object> pipelinePath() {
-        Map<String, Object> operation = operation("evaluation", "evaluatePipeline", "Evaluate a mining pipeline");
-        operation.put(
-            "description",
-            "Runs one pipeline in a reusable isolated JVM. A deadline triggers cancellation and verified process replacement before a recoverable timeout response. Discovers a Petri net and checks feasibility. Rejected models return empty metrics and metrics_status=skipped_infeasible; admitted models compute requested metrics."
+        return fields(
+            "/health", endpoint(
+                "get", "system", "getHealth", "Service health",
+                "responses", fields(
+                    "200", response(
+                        "Coordinator available; returns isolated worker capacity and transport budget",
+                        object(
+                            required("status"),
+                            "status", schema("string"),
+                            "mode", schema("string"),
+                            "workers", schema("integer"),
+                            "http_timeout_seconds", schema("integer")
+                        )
+                    ),
+                    "503", response("Worker recovery unavailable; admission closed", ref("ErrorResponse"))
+                )
+            ),
+            "/pipeline", endpoint(
+                "post", "evaluation", "evaluatePipeline", "Evaluate a mining pipeline",
+                "description", "Runs one pipeline in a reusable isolated JVM. A deadline triggers cancellation and verified process replacement before a recoverable timeout response. Discovers a Petri net and checks feasibility. Rejected models return empty metrics and metrics_status=skipped_infeasible; admitted models compute requested metrics.",
+                "requestBody", body(ref("PipelineRequest"), true),
+                "responses", fields(
+                    "200", response("Pipeline evaluation completed", ref("PipelineResponse")),
+                    "504", response(
+                        "Evaluation timed out; worker stopped and replaced; candidate may be penalized",
+                        ref("ErrorResponse")
+                    ),
+                    "503", response("Capacity or recovery failure; not a candidate quality result", ref("ErrorResponse")),
+                    "400", response("Invalid JSON or invalid request payload", ref("ErrorResponse")),
+                    "409", response("Experiment was cancelled while the evaluation was running", ref("ErrorResponse")),
+                    "500", response("Unexpected evaluation failure", ref("ErrorResponse"))
+                )
+            ),
+            "/artifacts/bulk", endpoint(
+                "post", "artifacts", "fetchArtifactsBulk", "Fetch stored artifacts for one or more evaluations",
+                "requestBody", body(ref("ArtifactBulkRequest"), true),
+                "responses", fields(
+                    "200", response("Artifacts found", ref("ArtifactBulkResponse")),
+                    "400", response("Invalid JSON or invalid request payload", ref("ErrorResponse")),
+                    "404", response("One or more evaluation ids were not found", ref("ErrorResponse")),
+                    "500", response("Artifact loading failed", ref("ErrorResponse"))
+                )
+            ),
+            "/experiments/{experimentId}/cancel", endpoint(
+                "post", "experiments", "cancelExperiment", "Request cancellation of an experiment",
+                "parameters", Arrays.<Object>asList(
+                    pathParameter("experimentId", "Experiment identifier used to group evaluation artifacts.")
+                ),
+                "responses", fields(
+                    "200", response("Cancellation request accepted", ref("ExperimentCancelResponse")),
+                    "400", response("Invalid experiment id", ref("ErrorResponse")),
+                    "500", response("Cancellation request failed", ref("ErrorResponse"))
+                )
+            ),
+            "/experiments/{experimentId}/evaluations/{requestId}/cancel", endpoint(
+                "post", "experiments", "cancelEvaluation", "Request cancellation of one evaluation",
+                "parameters", Arrays.<Object>asList(
+                    pathParameter("experimentId", "Experiment identifier used to group evaluation artifacts."),
+                    pathParameter("requestId", "Client-side evaluation request identifier.")
+                ),
+                "responses", fields(
+                    "200", response("Cancellation request accepted", ref("EvaluationCancelResponse")),
+                    "400", response("Invalid experiment or request id", ref("ErrorResponse")),
+                    "500", response("Cancellation request failed", ref("ErrorResponse"))
+                )
+            ),
+            "/experiments/{experimentId}/evaluations/{requestId}/status", endpoint(
+                "get", "experiments", "getEvaluationStatus", "Check whether a registered evaluation has terminated",
+                "parameters", Arrays.<Object>asList(
+                    pathParameter("experimentId", "Experiment identifier used to group evaluation artifacts."),
+                    pathParameter("requestId", "Client-side evaluation request identifier.")
+                ),
+                "responses", fields(
+                    "200", response(
+                        "True only after execution has left its registered scope; null means unknown",
+                        object(
+                            required("experiment_id", "request_id", "termination_confirmed"),
+                            "experiment_id", schema("string"),
+                            "request_id", schema("string"),
+                            "termination_confirmed", fields("type", Arrays.<Object>asList("boolean", "null"))
+                        )
+                    ),
+                    "400", response("Invalid identifiers", ref("ErrorResponse"))
+                )
+            ),
+            "/experiments/{experimentId}/cleanup", endpoint(
+                "post", "experiments", "cleanupExperiment", "Delete persisted artifacts for an experiment",
+                "parameters", Arrays.<Object>asList(
+                    pathParameter("experimentId", "Experiment identifier used to group evaluation artifacts.")
+                ),
+                "responses", fields(
+                    "200", response("Cleanup completed", ref("ExperimentCleanupResponse")),
+                    "400", response("Invalid experiment id", ref("ErrorResponse")),
+                    "500", response("Cleanup failed", ref("ErrorResponse"))
+                )
+            )
         );
-        operation.put("requestBody", jsonRequestBody(schemaRef("PipelineRequest"), true));
-
-        Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response("Pipeline evaluation completed", schemaRef("PipelineResponse")));
-        responseMap.put("504", response("Evaluation timed out; worker stopped and replaced; candidate may be penalized", schemaRef("ErrorResponse")));
-        responseMap.put("503", response("Capacity or recovery failure; not a candidate quality result", schemaRef("ErrorResponse")));
-        responseMap.put("400", errorResponse("Invalid JSON or invalid request payload"));
-        responseMap.put("409", errorResponse("Experiment was cancelled while the evaluation was running"));
-        // 503 also includes explicit reproducibility safety cutoffs from a worker.
-        responseMap.put("500", errorResponse("Unexpected evaluation failure"));
-        operation.put("responses", responseMap);
-        return singleMethod("post", operation);
-    }
-
-    private static Map<String, Object> artifactsBulkPath() {
-        Map<String, Object> operation = operation("artifacts", "fetchArtifactsBulk", "Fetch stored artifacts for one or more evaluations");
-        operation.put("requestBody", jsonRequestBody(schemaRef("ArtifactBulkRequest"), true));
-
-        Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response("Artifacts found", schemaRef("ArtifactBulkResponse")));
-        responseMap.put("400", errorResponse("Invalid JSON or invalid request payload"));
-        responseMap.put("404", errorResponse("One or more evaluation ids were not found"));
-        responseMap.put("500", errorResponse("Artifact loading failed"));
-        operation.put("responses", responseMap);
-        return singleMethod("post", operation);
-    }
-
-    private static Map<String, Object> cancelPath() {
-        Map<String, Object> operation = operation("experiments", "cancelExperiment", "Request cancellation of an experiment");
-        operation.put("parameters", Arrays.<Object>asList(experimentIdParameter()));
-
-        Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response("Cancellation request accepted", schemaRef("ExperimentCancelResponse")));
-        responseMap.put("400", errorResponse("Invalid experiment id"));
-        responseMap.put("500", errorResponse("Cancellation request failed"));
-        operation.put("responses", responseMap);
-        return singleMethod("post", operation);
-    }
-
-    private static Map<String, Object> evaluationCancelPath() {
-        Map<String, Object> operation = operation("experiments", "cancelEvaluation", "Request cancellation of one evaluation");
-        operation.put("parameters", Arrays.<Object>asList(experimentIdParameter(), requestIdParameter()));
-
-        Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response("Cancellation request accepted", schemaRef("EvaluationCancelResponse")));
-        responseMap.put("400", errorResponse("Invalid experiment or request id"));
-        responseMap.put("500", errorResponse("Cancellation request failed"));
-        operation.put("responses", responseMap);
-        return singleMethod("post", operation);
-    }
-
-    private static Map<String, Object> evaluationStatusPath() {
-        Map<String, Object> operation = operation("experiments", "getEvaluationStatus", "Check whether a registered evaluation has terminated");
-        operation.put("parameters", Arrays.<Object>asList(experimentIdParameter(), requestIdParameter()));
-        Map<String, Object> schema = objectSchema("experiment_id", "request_id", "termination_confirmed");
-        schema.put("properties", properties(property("experiment_id", scalarSchema("string")),
-            property("request_id", scalarSchema("string")), property("termination_confirmed", terminationSchema())));
-        Map<String, Object> responses = new LinkedHashMap<String, Object>();
-        responses.put("200", response("True only after execution has left its registered scope; null means unknown", schema));
-        responses.put("400", errorResponse("Invalid identifiers"));
-        operation.put("responses", responses);
-        return singleMethod("get", operation);
-    }
-    private static Map<String, Object> terminationSchema() {
-        Map<String, Object> schema = new LinkedHashMap<String, Object>();
-        schema.put("type", Arrays.<Object>asList("boolean", "null"));
-        return schema;
-    }
-    private static Map<String, Object> conformanceModeSchema() {
-        Map<String, Object> schema = stringEnumSchema("alignment", "replay", "replay-token");
-        schema.put("default", "replay-token"); return schema;
-    }
-
-    private static Map<String, Object> cleanupPath() {
-        Map<String, Object> operation = operation("experiments", "cleanupExperiment", "Delete persisted artifacts for an experiment");
-        operation.put("parameters", Arrays.<Object>asList(experimentIdParameter()));
-
-        Map<String, Object> responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("200", response("Cleanup completed", schemaRef("ExperimentCleanupResponse")));
-        responseMap.put("400", errorResponse("Invalid experiment id"));
-        responseMap.put("500", errorResponse("Cleanup failed"));
-        operation.put("responses", responseMap);
-        return singleMethod("post", operation);
-    }
-
-    private static Map<String, Object> experimentIdParameter() {
-        Map<String, Object> parameter = new LinkedHashMap<String, Object>();
-        parameter.put("name", "experimentId");
-        parameter.put("in", "path");
-        parameter.put("required", Boolean.TRUE);
-        parameter.put("description", "Experiment identifier used to group evaluation artifacts.");
-        parameter.put("schema", scalarSchema("string"));
-        return parameter;
-    }
-
-    private static Map<String, Object> requestIdParameter() {
-        Map<String, Object> parameter = new LinkedHashMap<String, Object>();
-        parameter.put("name", "requestId");
-        parameter.put("in", "path");
-        parameter.put("required", Boolean.TRUE);
-        parameter.put("description", "Client-side evaluation request identifier.");
-        parameter.put("schema", scalarSchema("string"));
-        return parameter;
     }
 
     private static Map<String, Object> components() {
-        Map<String, Object> components = new LinkedHashMap<String, Object>();
-        Map<String, Object> schemas = new LinkedHashMap<String, Object>();
-        schemas.put("HealthResponse", inlineHealthSchema());
-        schemas.put("ErrorResponse", errorSchema());
-        schemas.put("PipelineRequest", pipelineRequestSchema());
-        schemas.put("PipelineResponse", pipelineResponseSchema());
-        schemas.put("ArtifactBulkRequest", artifactBulkRequestSchema());
-        schemas.put("ArtifactBulkResponse", artifactBulkResponseSchema());
-        schemas.put("ArtifactEntry", artifactEntrySchema());
-        schemas.put("MarkingEntry", markingEntrySchema());
-        schemas.put("TransitionEntry", transitionEntrySchema());
-        schemas.put("ExperimentCancelResponse", experimentCancelResponseSchema());
-        schemas.put("EvaluationCancelResponse", evaluationCancelResponseSchema());
-        schemas.put("ExperimentCleanupResponse", experimentCleanupResponseSchema());
-        schemas.put("PipelineConfig", pipelineConfigSchema());
-        schemas.put("PreprocessingConfig", preprocessingConfigSchema());
-        schemas.put("MinerConfig", minerConfigSchema());
-        components.put("schemas", schemas);
-        return components;
-    }
-
-    private static Map<String, Object> inlineHealthSchema() {
-        return objectSchema(
-            properties(
-                property("status", scalarSchema("string")),
-                property("mode", scalarSchema("string")),
-                property("workers", scalarSchema("integer")),
-                property("http_timeout_seconds", scalarSchema("integer"))
-            ),
-            "status"
+        return fields(
+            "schemas", fields(
+                "HealthResponse", object(
+                    required("status"),
+                    "status", schema("string"),
+                    "mode", schema("string"),
+                    "workers", schema("integer"),
+                    "http_timeout_seconds", schema("integer")
+                ),
+                "ErrorResponse", object(required("error", "message"), "error", schema("string"), "message", schema("string")),
+                "PipelineRequest", object(
+                    required("experiment_id", "log_path", "pipeline", "metrics"),
+                    "experiment_id", schema("string"),
+                    "request_id", schema("string"),
+                    "log_path", schema("string"),
+                    "conformance_mode", fields(
+                        "type", "string",
+                        "enum", strings("alignment", "replay", "replay-token"),
+                        "default", "replay-token"
+                    ),
+                    "pipeline", ref("PipelineConfig"),
+                    "metrics", array(schema("string")),
+                    "excluded_miners", array(schema("string"))
+                ),
+                "PipelineResponse", object(
+                    required(
+                        "experiment_id",
+                        "evaluation_id",
+                        "fingerprint",
+                        "metrics",
+                        "model_schema_version",
+                        "visible_transition_count",
+                        "is_feasible",
+                        "constraint_violations"
+                    ),
+                    "experiment_id", schema("string"),
+                    "evaluation_id", schema("string"),
+                    "fingerprint", schema("string"),
+                    "evaluation_policy_version", schema("string"),
+                    "model_semantic_sha256", schema("string"),
+                    "evaluation_environment", schema("object"),
+                    "discovery_metadata", schema("object"),
+                    "metrics", fields("type", "object", "additionalProperties", schema("number", "double")),
+                    "metrics_status", fields("type", "string", "enum", strings("computed", "skipped_infeasible")),
+                    "model_schema_version", schema("integer", "int32"),
+                    "visible_transition_count", schema("integer", "int32"),
+                    "is_feasible", schema("boolean"),
+                    "constraint_violations", array(schema("string"))
+                ),
+                "ArtifactBulkRequest", object(
+                    required("experiment_id", "evaluation_ids"),
+                    "experiment_id", schema("string"),
+                    "evaluation_ids", array(schema("string")),
+                    "include_pnml", schema("boolean")
+                ),
+                "ArtifactBulkResponse", object(
+                    required("experiment_id", "artifacts"),
+                    "experiment_id", schema("string"),
+                    "artifacts", array(ref("ArtifactEntry"))
+                ),
+                "ArtifactEntry", object(
+                    required(
+                        "experiment_id",
+                        "evaluation_id",
+                        "fingerprint",
+                        "log_path",
+                        "created_at_epoch_ms",
+                        "metrics",
+                        "pipeline",
+                        "model_schema_version",
+                        "visible_transition_count",
+                        "is_feasible",
+                        "constraint_violations",
+                        "initial_marking",
+                        "final_marking",
+                        "final_markings",
+                        "transitions"
+                    ),
+                    "experiment_id", schema("string"),
+                    "evaluation_id", schema("string"),
+                    "fingerprint", schema("string"),
+                    "log_path", schema("string"),
+                    "created_at_epoch_ms", schema("integer", "int64"),
+                    "metrics", fields("type", "object", "additionalProperties", schema("number", "double")),
+                    "metrics_status", fields("type", "string", "enum", strings("computed", "skipped_infeasible")),
+                    "pipeline", ref("PipelineConfig"),
+                    "model_schema_version", schema("integer", "int32"),
+                    "visible_transition_count", schema("integer", "int32"),
+                    "is_feasible", schema("boolean"),
+                    "constraint_violations", array(schema("string")),
+                    "initial_marking", array(ref("MarkingEntry")),
+                    "final_marking", array(ref("MarkingEntry")),
+                    "final_markings", array(array(ref("MarkingEntry"))),
+                    "transitions", array(ref("TransitionEntry")),
+                    "pnml", schema("string")
+                ),
+                "MarkingEntry", object(required("place_id", "tokens"), "place_id", schema("string"), "tokens", schema("integer")),
+                "TransitionEntry", object(
+                    required("id", "invisible"),
+                    "id", schema("string"),
+                    "label", schema("string"),
+                    "invisible", schema("boolean")
+                ),
+                "ExperimentCancelResponse", object(
+                    required("experiment_id", "cancel_requested"),
+                    "experiment_id", schema("string"),
+                    "cancel_requested", schema("boolean")
+                ),
+                "EvaluationCancelResponse", object(
+                    required("experiment_id", "request_id", "cancel_requested"),
+                    "experiment_id", schema("string"),
+                    "request_id", schema("string"),
+                    "termination_confirmed", fields("type", Arrays.<Object>asList("boolean", "null")),
+                    "cancel_requested", schema("boolean")
+                ),
+                "ExperimentCleanupResponse", object(
+                    required("experiment_id", "deleted_paths", "deleted"),
+                    "experiment_id", schema("string"),
+                    "deleted_paths", schema("integer", "int32"),
+                    "deleted", schema("boolean")
+                ),
+                "PipelineConfig", object(
+                    required("miner"),
+                    "preprocessing", ref("PreprocessingConfig"),
+                    "preprocessings", array(ref("PreprocessingConfig")),
+                    "miner", ref("MinerConfig")
+                ),
+                "PreprocessingConfig", object(
+                    required("key"),
+                    "key", schema("string"),
+                    "method", schema("string"),
+                    "variant", schema("string"),
+                    "parameters", fields("type", "object", "additionalProperties", true)
+                ),
+                "MinerConfig", object(
+                    required("key"),
+                    "key", schema("string"),
+                    "family", schema("string"),
+                    "variant", schema("string"),
+                    "parameters", fields("type", "object", "additionalProperties", true)
+                )
+            )
         );
     }
 
-    private static Map<String, Object> errorSchema() {
-        return objectSchema(
-            properties(
-                property("error", scalarSchema("string")),
-                property("message", scalarSchema("string"))
-            ),
-            "error", "message"
-        );
+    private static Map<String, Object> endpoint(String method, String tag, String id, String summary,
+        Object... details) {
+        Map<String, Object> operation = fields("tags", Arrays.<Object>asList(tag), "summary", summary, "operationId", id);
+        operation.putAll(fields(details));
+        return fields(method, operation);
     }
 
-    private static Map<String, Object> pipelineRequestSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("request_id", scalarSchema("string")),
-                property("log_path", scalarSchema("string")),
-                property("conformance_mode", conformanceModeSchema()),
-                property("pipeline", schemaRef("PipelineConfig")),
-                property("metrics", arraySchema(scalarSchema("string"))),
-                property("excluded_miners", arraySchema(scalarSchema("string")))
-            ),
-            "experiment_id", "log_path", "pipeline", "metrics"
-        );
-    }
-
-    private static Map<String, Object> pipelineResponseSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("evaluation_id", scalarSchema("string")),
-                property("fingerprint", scalarSchema("string")),
-                property("evaluation_policy_version", scalarSchema("string")),
-                property("model_semantic_sha256", scalarSchema("string")),
-                property("evaluation_environment", objectSchema()),
-                property("discovery_metadata", objectSchema()),
-                property("metrics", numberMapSchema()),
-                property("metrics_status", stringEnumSchema("computed", "skipped_infeasible")),
-                property("model_schema_version", scalarSchema("integer", "int32")),
-                property("visible_transition_count", scalarSchema("integer", "int32")),
-                property("is_feasible", scalarSchema("boolean")),
-                property("constraint_violations", arraySchema(scalarSchema("string")))
-            ),
-            "experiment_id",
-            "evaluation_id",
-            "fingerprint",
-            "metrics",
-            "model_schema_version",
-            "visible_transition_count",
-            "is_feasible",
-            "constraint_violations"
-        );
-    }
-
-    private static Map<String, Object> artifactBulkRequestSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("evaluation_ids", arraySchema(scalarSchema("string"))),
-                property("include_pnml", scalarSchema("boolean"))
-            ),
-            "experiment_id", "evaluation_ids"
-        );
-    }
-
-    private static Map<String, Object> artifactBulkResponseSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("artifacts", arraySchema(schemaRef("ArtifactEntry")))
-            ),
-            "experiment_id", "artifacts"
-        );
-    }
-
-    private static Map<String, Object> artifactEntrySchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("evaluation_id", scalarSchema("string")),
-                property("fingerprint", scalarSchema("string")),
-                property("log_path", scalarSchema("string")),
-                property("created_at_epoch_ms", scalarSchema("integer", "int64")),
-                property("metrics", numberMapSchema()),
-                property("metrics_status", stringEnumSchema("computed", "skipped_infeasible")),
-                property("pipeline", schemaRef("PipelineConfig")),
-                property("model_schema_version", scalarSchema("integer", "int32")),
-                property("visible_transition_count", scalarSchema("integer", "int32")),
-                property("is_feasible", scalarSchema("boolean")),
-                property("constraint_violations", arraySchema(scalarSchema("string"))),
-                property("initial_marking", arraySchema(schemaRef("MarkingEntry"))),
-                property("final_marking", arraySchema(schemaRef("MarkingEntry"))),
-                property("final_markings", arraySchema(arraySchema(schemaRef("MarkingEntry")))),
-                property("transitions", arraySchema(schemaRef("TransitionEntry"))),
-                property("pnml", scalarSchema("string"))
-            ),
-            "experiment_id",
-            "evaluation_id",
-            "fingerprint",
-            "log_path",
-            "created_at_epoch_ms",
-            "metrics",
-            "pipeline",
-            "model_schema_version",
-            "visible_transition_count",
-            "is_feasible",
-            "constraint_violations",
-            "initial_marking",
-            "final_marking",
-            "final_markings",
-            "transitions"
-        );
-    }
-
-    private static Map<String, Object> markingEntrySchema() {
-        return objectSchema(
-            properties(
-                property("place_id", scalarSchema("string")),
-                property("tokens", scalarSchema("integer"))
-            ),
-            "place_id", "tokens"
-        );
-    }
-
-    private static Map<String, Object> transitionEntrySchema() {
-        return objectSchema(
-            properties(
-                property("id", scalarSchema("string")),
-                property("label", scalarSchema("string")),
-                property("invisible", scalarSchema("boolean"))
-            ),
-            "id", "invisible"
-        );
-    }
-
-    private static Map<String, Object> experimentCancelResponseSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("cancel_requested", scalarSchema("boolean"))
-            ),
-            "experiment_id", "cancel_requested"
-        );
-    }
-
-    private static Map<String, Object> evaluationCancelResponseSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("request_id", scalarSchema("string")),
-                property("termination_confirmed", terminationSchema()),
-                property("cancel_requested", scalarSchema("boolean"))
-            ),
-            "experiment_id", "request_id", "cancel_requested"
-        );
-    }
-
-    private static Map<String, Object> experimentCleanupResponseSchema() {
-        return objectSchema(
-            properties(
-                property("experiment_id", scalarSchema("string")),
-                property("deleted_paths", scalarSchema("integer", "int32")),
-                property("deleted", scalarSchema("boolean"))
-            ),
-            "experiment_id", "deleted_paths", "deleted"
-        );
-    }
-
-    private static Map<String, Object> pipelineConfigSchema() {
-        return objectSchema(
-            properties(
-                property("preprocessing", schemaRef("PreprocessingConfig")),
-                property("preprocessings", arraySchema(schemaRef("PreprocessingConfig"))),
-                property("miner", schemaRef("MinerConfig"))
-            ),
-            "miner"
-        );
-    }
-
-    private static Map<String, Object> preprocessingConfigSchema() {
-        return objectSchema(
-            properties(
-                property("key", scalarSchema("string")),
-                property("method", scalarSchema("string")),
-                property("variant", scalarSchema("string")),
-                property("parameters", freeFormObjectSchema())
-            ),
-            "key"
-        );
-    }
-
-    private static Map<String, Object> minerConfigSchema() {
-        return objectSchema(
-            properties(
-                property("key", scalarSchema("string")),
-                property("family", scalarSchema("string")),
-                property("variant", scalarSchema("string")),
-                property("parameters", freeFormObjectSchema())
-            ),
-            "key"
-        );
-    }
-
-    private static Map<String, Object> objectSchema(Map<String, Object> schemaProperties, String... requiredKeys) {
-        Map<String, Object> schema = objectSchema(requiredKeys);
-        schema.put("properties", schemaProperties);
-        return schema;
-    }
-
-    private static Map<String, Object> objectSchema(String... requiredKeys) {
-        Map<String, Object> schema = new LinkedHashMap<String, Object>();
-        schema.put("type", "object");
-        if (requiredKeys != null && requiredKeys.length > 0) {
-            schema.put("required", Arrays.<Object>asList(requiredKeys));
-        }
-        return schema;
-    }
-
-    private static Map<String, Object> freeFormObjectSchema() {
-        Map<String, Object> schema = objectSchema();
-        schema.put("additionalProperties", Boolean.TRUE);
-        return schema;
-    }
-
-    private static Map<String, Object> scalarSchema(String type) {
-        Map<String, Object> schema = new LinkedHashMap<String, Object>();
-        schema.put("type", type);
-        return schema;
-    }
-
-    private static Map<String, Object> scalarSchema(String type, String format) {
-        Map<String, Object> schema = scalarSchema(type);
-        schema.put("format", format);
-        return schema;
-    }
-
-    private static Map<String, Object> stringConstSchema(String value) {
-        Map<String, Object> schema = scalarSchema("string");
-        schema.put("const", value);
-        return schema;
-    }
-
-    private static Map<String, Object> stringEnumSchema(String... values) {
-        Map<String, Object> schema = scalarSchema("string");
-        schema.put("enum", Arrays.<Object>asList(values));
-        return schema;
-    }
-
-    private static Map<String, Object> numberMapSchema() {
-        Map<String, Object> schema = objectSchema();
-        schema.put("additionalProperties", scalarSchema("number", "double"));
-        return schema;
-    }
-
-    private static Map<String, Object> arraySchema(Object itemSchema) {
-        Map<String, Object> schema = new LinkedHashMap<String, Object>();
-        schema.put("type", "array");
-        schema.put("items", itemSchema);
-        return schema;
-    }
-
-    private static Map<String, Object> schemaRef(String componentName) {
-        Map<String, Object> ref = new LinkedHashMap<String, Object>();
-        ref.put("$ref", "#/components/schemas/" + componentName);
-        return ref;
+    /** Ordered map literals: each call owns its data, including nested schemas. */
+    private static Map<String, Object> fields(Object... entries) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (int i = 0; i < entries.length; i += 2) result.put((String) entries[i], entries[i + 1]);
+        return result;
     }
 
     private static Map<String, Object> response(String description, Object schema) {
-        Map<String, Object> response = new LinkedHashMap<String, Object>();
-        response.put("description", description);
-        Map<String, Object> json = new LinkedHashMap<String, Object>();
-        json.put("schema", schema);
-        Map<String, Object> content = new LinkedHashMap<String, Object>();
-        content.put("application/json", json);
-        response.put("content", content);
-        return response;
+        return fields("description", description, "content", fields("application/json", fields("schema", schema)));
     }
-
-    private static Map<String, Object> errorResponse(String description) {
-        return response(description, schemaRef("ErrorResponse"));
+    private static Map<String, Object> body(Object schema, boolean required) {
+        return fields("required", required, "content", fields("application/json", fields("schema", schema)));
     }
-
-    private static Map<String, Object> jsonRequestBody(Object schema, boolean required) {
-        Map<String, Object> requestBody = new LinkedHashMap<String, Object>();
-        requestBody.put("required", Boolean.valueOf(required));
-        Map<String, Object> json = new LinkedHashMap<String, Object>();
-        json.put("schema", schema);
-        Map<String, Object> content = new LinkedHashMap<String, Object>();
-        content.put("application/json", json);
-        requestBody.put("content", content);
-        return requestBody;
+    private static Map<String, Object> schema(String type) { return fields("type", type); }
+    private static Map<String, Object> schema(String type, String format) {
+        return fields("type", type, "format", format);
     }
-
-    private static Map<String, Object> singleMethod(String method, Map<String, Object> operation) {
-        Map<String, Object> path = new LinkedHashMap<String, Object>();
-        path.put(method, operation);
-        return path;
+    private static Map<String, Object> ref(String name) { return fields("$ref", "#/components/schemas/" + name); }
+    private static Map<String, Object> array(Object items) { return fields("type", "array", "items", items); }
+    private static Map<String, Object> object(String[] required, Object... properties) {
+        if (required.length == 0) return fields("type", "object", "properties", fields(properties));
+        return fields("type", "object", "required", Arrays.<Object>asList(required), "properties", fields(properties));
     }
-
-    private static Map<String, Object> properties(Map<String, Object>... items) {
-        Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        for (Map<String, Object> item : items) {
-            properties.putAll(item);
-        }
-        return properties;
-    }
-
-    private static Map<String, Object> property(String name, Object schema) {
-        Map<String, Object> property = new LinkedHashMap<String, Object>();
-        property.put(name, schema);
-        return property;
+    private static String[] required(String... names) { return names; }
+    private static List<Object> strings(String... values) { return Arrays.<Object>asList(values); }
+    private static Map<String, Object> pathParameter(String name, String description) {
+        return fields("name", name, "in", "path", "required", true, "description", description, "schema", schema("string"));
     }
 
     private static String normalizeServerUrl(String serverUrl) {

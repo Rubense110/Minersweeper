@@ -49,14 +49,11 @@ public class GatewayMap {
   private Map<BPMNNode, List<BPMNNode>> parents;
   //    gateway map data
   private Set<Gateway> gateways;
-  private Set<GatewayMapFlow> flows;
   private Map<Gateway, Set<GatewayMapFlow>>
       incomings; // this keep tracks of the incoming flows of a gate
   private Map<Gateway, Set<GatewayMapFlow>>
       outgoings; // this keep tracks of the outgoing flows of a gate
   private Map<Gateway, Set<Gateway>> successors; // all the successor gateways of the key gate
-  private Map<Gateway, Set<Gateway>> predecessors; // all the predecessor gateways of the key gate
-  private Map<Gateway, Map<Gateway, Set<GatewayMapFlow>>> map; // the map itself
   //    data used to evaluate the dominators
   private Map<Gateway, Integer> gateIDs;
   private Map<Integer, Gateway> idToGate;
@@ -87,13 +84,10 @@ public class GatewayMap {
     helper.removeJoinSplit(diagram);
 
     //        initializing all the data structures of the gateway map
-    flows = new HashSet<>();
     gateways = new HashSet<>();
     incomings = new HashMap<>();
     outgoings = new HashMap<>();
     successors = new HashMap<>();
-    predecessors = new HashMap<>();
-    map = new HashMap<>();
 
     //        we firstly read the diagram to check that it is correct
     if (!init(diagram)) return false;
@@ -168,7 +162,6 @@ public class GatewayMap {
     //        at this point we need to check that there are NO join/split gateways (just for debug)
     if (!checkGateways()) return false;
 
-    //        debug("DEBUG - flows: " + flows.size() );
 
     //        finally, we explore the gateway map created in order to:
     //        1. find loops
@@ -776,8 +769,6 @@ public class GatewayMap {
     incomings.put(gate, new HashSet<>());
     outgoings.put(gate, new HashSet<>());
     successors.put(gate, new HashSet<>());
-    predecessors.put(gate, new HashSet<>());
-    map.put(gate, new HashMap<>());
   }
 
   private GatewayMapFlow addFlow(BPMNNode src, BPMNNode tgt, BPMNNode first, BPMNNode last) {
@@ -793,14 +784,10 @@ public class GatewayMap {
     Gateway exit = (Gateway) tgt;
     GatewayMapFlow flow = new GatewayMapFlow(++FID, entry, exit, first, last);
 
-    flows.add(flow);
     incomings.get(exit).add(flow);
     outgoings.get(entry).add(flow);
     successors.get(entry).add(exit);
-    predecessors.get(exit).add(entry);
 
-    if (!map.get(entry).containsKey(exit)) map.get(entry).put(exit, new HashSet<>());
-    map.get(entry).get(exit).add(flow);
 
     return flow;
   }
@@ -831,13 +818,10 @@ public class GatewayMap {
 
     //        debug("DEBUG - removing flow");
 
-    flows.remove(flow);
     outgoings.get(entry).remove(flow);
     incomings.get(exit).remove(flow);
     successors.get(entry).remove(exit);
-    predecessors.get(exit).remove(entry);
 
-    map.get(entry).get(exit).remove(flow);
   }
 
   public void checkANDLoops(boolean fix) {

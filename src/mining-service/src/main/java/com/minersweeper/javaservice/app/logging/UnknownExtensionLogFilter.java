@@ -224,13 +224,15 @@ public final class UnknownExtensionLogFilter {
             "not removable!",
             "printing parallelisms"
         };
-        private static final Pattern MATRIX_SIZE = Pattern.compile("^\\s*\\d+\\s+x\\s+\\d+\\s+matrix\\s*$");
-        private static final Pattern NUMERIC_ROW = Pattern.compile("^\\s*-?\\d+(?:\\.\\d+)?(?:\\s+-?\\d+(?:\\.\\d+)?)+\\s*$");
-        private static final Pattern BOOLEAN_ROW = Pattern.compile("^\\s*(?:true|false|-1)(?:\\s+(?:true|false|-1))*\\s*$");
-        private static final Pattern COLON_COUNT = Pattern.compile("^\\s*:\\s*\\d+\\s*$");
-        private static final Pattern SIMPLE_MAP = Pattern.compile("^\\s*\\{[A-Za-z0-9_\\- ]+=\\d+(?:,\\s*[A-Za-z0-9_\\- ]+=\\d+)*\\}\\s*$");
-        private static final Pattern STRUCTURAL_ROW = Pattern.compile("^[\\s\\d\\-\\.,\\[\\]]+$");
-        private static final Pattern QUEUE_STATUS_ROW = Pattern.compile("^\\s*(?:Accepted|Completed|Queued)(?:\\s+(?:Accepted|Completed|Queued))*\\s*$");
+        private static final Pattern[] NOISE_ROWS = {
+            Pattern.compile("^\\s*\\d+\\s+x\\s+\\d+\\s+matrix\\s*$"),
+            Pattern.compile("^\\s*-?\\d+(?:\\.\\d+)?(?:\\s+-?\\d+(?:\\.\\d+)?)+\\s*$"),
+            Pattern.compile("^\\s*(?:true|false|-1)(?:\\s+(?:true|false|-1))*\\s*$"),
+            Pattern.compile("^\\s*:\\s*\\d+\\s*$"),
+            Pattern.compile("^\\s*\\{[A-Za-z0-9_\\- ]+=\\d+(?:,\\s*[A-Za-z0-9_\\- ]+=\\d+)*\\}\\s*$"),
+            Pattern.compile("^[\\s\\d\\-\\.,\\[\\]]+$"),
+            Pattern.compile("^\\s*(?:Accepted|Completed|Queued)(?:\\s+(?:Accepted|Completed|Queued))*\\s*$"),
+        };
         private static final String LIFECYCLE_SEGMENT = "[A-Za-z][A-Za-z0-9]*(?:(?:\\s+-\\s+|\\s+)[A-Za-z0-9][A-Za-z0-9]*)*";
         private static final Pattern LIFECYCLE_TRACE_ENTRY = Pattern.compile("^" + LIFECYCLE_SEGMENT + "\\+" + LIFECYCLE_SEGMENT + "$");
         private static final Pattern SCORE_SUFFIX = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
@@ -245,7 +247,7 @@ public final class UnknownExtensionLogFilter {
         @Override
         public synchronized void write(int b) throws IOException {
             if (b == '\n') {
-                flushLine(true);
+                flushLine();
                 return;
             }
             if (b != '\r') {
@@ -255,11 +257,11 @@ public final class UnknownExtensionLogFilter {
 
         @Override
         public synchronized void flush() throws IOException {
-            flushLine(true);
+            flushLine();
             delegate.flush();
         }
 
-        private void flushLine(boolean withNewline) {
+        private void flushLine() {
             if (lineBuffer.length() == 0) {
                 return;
             }
@@ -269,70 +271,22 @@ public final class UnknownExtensionLogFilter {
                 return;
             }
             String taggedLine = "[" + LocalDateTime.now().format(TIMESTAMP_FORMAT) + "] " + SERVICE_PREFIX + line;
-            if (withNewline) {
-                delegate.println(taggedLine);
-            } else {
-                delegate.print(taggedLine);
-            }
+            delegate.println(taggedLine);
         }
 
         private static boolean shouldSuppressLine(String line, boolean suppressPromNoise) {
-            if (!suppressPromNoise) {
-                return false;
-            }
-            if (line.startsWith(PREFIX)) {
-                return true;
-            }
-            if (line.startsWith(TOOLBOX_PREFIX)) {
-                return true;
-            }
+            if (!suppressPromNoise) return false;
+            if (line.startsWith(PREFIX) || line.startsWith(TOOLBOX_PREFIX)) return true;
             String normalized = line.trim().toLowerCase();
-            if (normalized.contains(LIFE_CYCLE_REPAIR_MESSAGE)) {
-                return true;
+            if (normalized.contains(LIFE_CYCLE_REPAIR_MESSAGE) || normalized.equals(UNMATCHED_MESSAGE)
+                || isSplitMinerNoise(line, normalized) || line.trim().isEmpty()
+                || line.contains("#/trace") || line.equals("None")) return true;
+            for (Pattern pattern : NOISE_ROWS) {
+                if (pattern.matcher(line).matches()) return true;
             }
-            if (normalized.equals(UNMATCHED_MESSAGE)) {
-                return true;
-            }
-            if (isSplitMinerNoise(line, normalized)) {
-                return true;
-            }
-            if (line.trim().isEmpty()) {
-                return true;
-            }
-            if (line.contains("#/trace")) {
-                return true;
-            }
-            if (line.equals("None")) {
-                return true;
-            }
-            if (MATRIX_SIZE.matcher(line).matches()) {
-                return true;
-            }
-            if (NUMERIC_ROW.matcher(line).matches()) {
-                return true;
-            }
-            if (BOOLEAN_ROW.matcher(line).matches()) {
-                return true;
-            }
-            if (COLON_COUNT.matcher(line).matches()) {
-                return true;
-            }
-            if (SIMPLE_MAP.matcher(line).matches()) {
-                return true;
-            }
-            if (STRUCTURAL_ROW.matcher(line).matches()) {
-                return true;
-            }
-            if (QUEUE_STATUS_ROW.matcher(line).matches()) {
-                return true;
-            }
-            if (isLifecycleTraceScoreRow(line)) {
-                return true;
-            }
+            if (isLifecycleTraceScoreRow(line)) return true;
             for (String prefix : HEURISTICS_PREFIXES) {
-                if (line.startsWith(prefix)) {
-                    return true;
-                }
+                if (line.startsWith(prefix)) return true;
             }
             return false;
         }
@@ -342,29 +296,14 @@ public final class UnknownExtensionLogFilter {
         }
 
         private static boolean isSplitMinerNoise(String line, String normalized) {
-            if (line.contains(EVAL_MARKER)) {
-                return false;
-            }
+            if (line.contains(EVAL_MARKER)) return false;
             String normalizedCore = normalizeCoreLine(normalized);
-            if (normalizedCore.contains(EVAL_MARKER.toLowerCase())) {
-                return false;
-            }
-            if (normalizedCore.startsWith("dfgp - ")) {
-                return true;
-            }
-            if (normalizedCore.startsWith("info - log parsed at ")) {
-                return true;
-            }
-            if (normalizedCore.equals("lpsolve libraries loaded")) {
-                return true;
-            }
-            if (!(normalizedCore.startsWith("debug -") || normalizedCore.startsWith("warning -"))) {
-                return false;
-            }
+            if (normalizedCore.contains(EVAL_MARKER.toLowerCase())) return false;
+            if (normalizedCore.startsWith("dfgp - ") || normalizedCore.startsWith("info - log parsed at ")
+                || normalizedCore.equals("lpsolve libraries loaded")) return true;
+            if (!(normalizedCore.startsWith("debug -") || normalizedCore.startsWith("warning -"))) return false;
             for (String marker : SPLIT_MINER_NOISE_MARKERS) {
-                if (normalizedCore.contains(marker)) {
-                    return true;
-                }
+                if (normalizedCore.contains(marker)) return true;
             }
             return false;
         }
