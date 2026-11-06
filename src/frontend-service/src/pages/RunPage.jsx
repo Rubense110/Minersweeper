@@ -80,6 +80,7 @@ export default function RunPage() {
   const [nWorkers, setNWorkers] = useState(Math.min(4, HW_CONCURRENCY))
   const [seed, setSeed] = useState('')
   const [conformanceMode, setConformanceMode] = useState('replay-token')
+  const [familiarityMode, setFamiliarityMode] = useState('petri')
   const [selectedMetrics, setSelectedMetrics] = useState(DEFAULT_SELECTED_METRICS)
   const [constraints, setConstraints] = useState([])
   const [submitting, setSubmitting] = useState(false)
@@ -176,6 +177,7 @@ export default function RunPage() {
         metrics: selectedMetrics,
         constraints: parseConstraints(constraints),
         conformance_mode: conformanceMode,
+        familiarity_mode: familiarityMode,
         max_evaluations: parsedMaxEvaluations,
         population_size: parsedPopulationSize,
         n_partitions: DEFAULT_N_PARTITIONS,
@@ -243,6 +245,17 @@ export default function RunPage() {
             </label>
 
             <label>
+              Familiarity evaluation
+              <FancySelect
+                ariaLabel="Select familiarity evaluation"
+                onChange={setFamiliarityMode}
+                options={[{ value: 'petri', label: 'Petri (historical)' }, { value: 'yinyang_bpmn', label: 'Yin Yang on BPMN' }]}
+                value={familiarityMode}
+              />
+              {familiarityMode === 'yinyang_bpmn' && <small>The fixed Yin Yang rule is added automatically using BPMN metrics.</small>}
+            </label>
+
+            <label>
               Seed
               <input
                 inputMode="numeric"
@@ -275,7 +288,7 @@ export default function RunPage() {
           <fieldset className="metric-fieldset">
             <legend>Constraints</legend>
             <p className="small muted">All top-level conditions must hold. Inside an OR group, any condition is enough; inside an AND group, all must hold. Constraint metrics are also evaluated.</p>
-            {constraints.length === 0 && <p className="small muted">No user constraints. Model feasibility checks always apply.</p>}
+            {constraints.length === 0 && <p className="small muted">{familiarityMode === 'yinyang_bpmn' ? 'The fixed Yin Yang BPMN rule applies automatically. Additional constraints are optional.' : 'No user constraints. Model feasibility checks always apply.'}</p>}
             <ConstraintEditor rows={constraints} onChange={setConstraints} metrics={METRIC_OPTIONS} />
           </fieldset>
 

@@ -12,7 +12,8 @@ from optimization_defaults import DEFAULT_MAX_EVALUATIONS, DEFAULT_N_PARTITIONS,
 from optimizer import PipelineNSGAIIIOptimizer
 from pipeline_space import PipelineSearchSpace
 from problem import PipelineOptimizationProblem
-from constraints import collect_required_metrics, normalize_constraints, normalize_metric_names
+from constraints import collect_required_metrics, normalize_metric_names
+from familiarity import FamiliarityPipelineEvaluator, familiarity_constraints, normalize_familiarity_mode
 
 
 class OptimizedProcessMiner:
@@ -37,11 +38,13 @@ class OptimizedProcessMiner:
         seed: int | None = None,
         constraints: Optional[List[Dict[str, Any]]] = None,
         observation_metrics: Optional[List[str]] = None,
+        familiarity_mode: str = "petri",
     ):
         self.execution_name = execution_name
         self.log_path = log
         self.metrics_list = metrics or ["fitness", "precision", "simplicity", "generalisation"]
-        self.constraints = normalize_constraints(constraints)
+        self.familiarity_mode = normalize_familiarity_mode(familiarity_mode)
+        self.constraints = familiarity_constraints(constraints, self.familiarity_mode)
         self.observation_metrics = normalize_metric_names(observation_metrics) if observation_metrics else []
         self.required_metrics = collect_required_metrics(self.metrics_list + self.observation_metrics, self.constraints)
         self.service_url = service_url
@@ -97,7 +100,9 @@ class OptimizedProcessMiner:
             metrics_list=self.metrics_list,
             required_metrics=self.required_metrics,
             search_space=self.search_space,
-            evaluator=self.service_client.evaluate_pipeline,
+            evaluator=(FamiliarityPipelineEvaluator(self.service_client) if self.familiarity_mode == "yinyang_bpmn"
+                       else self.service_client.evaluate_pipeline),
+            familiarity_mode=self.familiarity_mode,
             maximize_metrics=[True] * len(self.metrics_list),
             on_evaluation=progress_callback,
             rng=self.rng,

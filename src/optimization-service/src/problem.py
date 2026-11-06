@@ -14,7 +14,8 @@ from execution_control import JobCancelled, EvaluationTerminationUnconfirmed, Re
 from jmetal.core.problem import FloatProblem
 from jmetal.core.solution import FloatSolution
 from model_quality import validate_v3_feasibility
-from constraints import collect_required_metrics, evaluate_constraints, normalize_constraints
+from constraints import collect_required_metrics, evaluate_constraints
+from familiarity import familiarity_constraints, normalize_familiarity_mode
 
 from pipeline_space import PipelineSearchSpace
 from preprocessing_constraints import repair_pipeline_preprocessing
@@ -45,6 +46,7 @@ class PipelineOptimizationProblem(FloatProblem):
         "model_semantic_sha256",
         "evaluation_environment",
         "discovery_metadata",
+        "familiarity",
     )
 
     def __init__(
@@ -60,6 +62,7 @@ class PipelineOptimizationProblem(FloatProblem):
         rng: random.Random | None = None,
         execution_control: ExecutionControl | None = None,
         constraints: List[Dict[str, Any]] | None = None,
+        familiarity_mode: str = "petri",
     ):
         super().__init__()
         if not metrics_list:
@@ -67,7 +70,8 @@ class PipelineOptimizationProblem(FloatProblem):
 
         self.log_path = log_path
         self.metrics_list = metrics_list
-        self.user_constraints = normalize_constraints(constraints)
+        self.familiarity_mode = normalize_familiarity_mode(familiarity_mode)
+        self.user_constraints = familiarity_constraints(constraints, self.familiarity_mode)
         self.required_metrics = collect_required_metrics(required_metrics or metrics_list, self.user_constraints)
         self.search_space = search_space
         self.evaluator = evaluator
@@ -157,9 +161,9 @@ class PipelineOptimizationProblem(FloatProblem):
                 solution.attributes["is_feasible"] = cached["is_feasible"]
                 solution.attributes["constraint_violations"] = list(cached["constraint_violations"])
                 solution.attributes["visible_transition_count"] = cached["visible_transition_count"]
-            for key in ("evaluation_policy_version", "model_semantic_sha256", "evaluation_environment", "discovery_metadata"):
+            for key in ("evaluation_policy_version", "model_semantic_sha256", "evaluation_environment", "discovery_metadata", "familiarity"):
                 if cached.get(key) is not None:
-                    solution.attributes[key] = cached[key]
+                    solution.attributes[key] = deepcopy(cached[key])
             self._notify_evaluation(solution, cached, cache_hit=True)
             return solution
 
@@ -177,6 +181,7 @@ class PipelineOptimizationProblem(FloatProblem):
     ) -> FloatSolution:
         eval_started_ns = time.perf_counter_ns()
         metrics_status = "computed"
+        evaluation_payload = {}
         try:
             evaluation_payload = self.evaluator(self.log_path, decoded_pipeline, self.required_metrics)
             self.raise_if_cancel_requested()
@@ -196,7 +201,7 @@ class PipelineOptimizationProblem(FloatProblem):
             visible_transition_count = evaluation_payload.get("visible_transition_count")
             is_feasible = evaluation_payload.get("is_feasible")
             constraint_violations = evaluation_payload.get("constraint_violations")
-            evaluation_error = None
+            evaluation_error = evaluation_payload.get("evaluation_error") or None
         except (EvaluationTerminationUnconfirmed, ReproducibilityError, EvaluationInfrastructureError) as error:
             if self.execution_control is not None:
                 self.execution_control.request_failure(error)
@@ -223,6 +228,15 @@ class PipelineOptimizationProblem(FloatProblem):
         if not isinstance(metric_values, dict):
             raise ValueError("evaluator returned an invalid metrics payload")
         metric_values = dict(metric_values)
+        familiarity = evaluation_payload.get("familiarity")
+        constraint_metric_values = dict(metric_values)
+        if self.familiarity_mode == "yinyang_bpmn":
+            if not isinstance(familiarity, dict) or familiarity.get("status") != "computed":
+                evaluation_error = evaluation_error or "Missing or failed Yin Yang BPMN evaluation"
+            else:
+                bpmn_metrics = familiarity["metrics"]
+                constraint_metric_values.update(elc=bpmn_metrics["elc"], cfc=bpmn_metrics["cfc"], transitions=bpmn_metrics["t"])
+                metric_values.update({f"bpmn_{k}": v for k, v in bpmn_metrics.items()})
 
         objectives: List[float] = []
         objective_metrics: Dict[str, float] = {}
@@ -258,8 +272,8 @@ class PipelineOptimizationProblem(FloatProblem):
                     if not valid:
                         evaluation_error = f"missing or non-finite required metric '{metric_name}'"
                         break
-        if evaluation_error is None and isinstance(evaluation_payload, dict):
-            for key in ("evaluation_policy_version", "model_semantic_sha256", "evaluation_environment", "discovery_metadata"):
+        if isinstance(evaluation_payload, dict):
+            for key in ("evaluation_policy_version", "model_semantic_sha256", "evaluation_environment", "discovery_metadata", "familiarity"):
                 if evaluation_payload.get(key) is not None:
                     solution.attributes[key] = evaluation_payload[key]
         solution.objectives = objectives
@@ -286,10 +300,15 @@ class PipelineOptimizationProblem(FloatProblem):
             # even if the returned net passed the model-quality checks.
             solution.constraints[0] = -1.0
             solution.attributes["evaluation_error"] = evaluation_error
-        solution.constraints[1:] = evaluate_constraints(
-            metric_values if metrics_status != "skipped_infeasible" and evaluation_error is None else {},
-            self.user_constraints,
-        )
+        if self.familiarity_mode == "yinyang_bpmn" and evaluation_error is not None:
+            # Technical failure is excluded by constraint[0], not classified BAD.
+            solution.constraints[1:] = [0.0] * len(self.user_constraints)
+        else:
+            solution.constraints[1:] = evaluate_constraints(
+                constraint_metric_values if evaluation_error is None and
+                (self.familiarity_mode == "yinyang_bpmn" or metrics_status != "skipped_infeasible") else {},
+                self.user_constraints,
+            )
         if evaluation_id:
             solution.attributes["evaluation_id"] = evaluation_id
         if experiment_id:
@@ -302,6 +321,7 @@ class PipelineOptimizationProblem(FloatProblem):
             "model_semantic_sha256": solution.attributes.get("model_semantic_sha256"),
             "evaluation_environment": solution.attributes.get("evaluation_environment"),
             "discovery_metadata": solution.attributes.get("discovery_metadata"),
+            "familiarity": deepcopy(solution.attributes.get("familiarity")),
             "constraints": list(solution.constraints),
             "pipeline": decoded_pipeline,
             "metrics": metric_values,
@@ -323,6 +343,7 @@ class PipelineOptimizationProblem(FloatProblem):
             cached_result = {
                 **result, "pipeline": deepcopy(decoded_pipeline),
                 "metrics": dict(metric_values), "objective_metrics": dict(objective_metrics),
+                "familiarity": deepcopy(result.get("familiarity")),
             }
             with self._cache_lock:
                 self.evaluation_cache[cache_key] = cached_result
@@ -360,6 +381,7 @@ class PipelineOptimizationProblem(FloatProblem):
                     "model_semantic_sha256": result.get("model_semantic_sha256"),
                     "evaluation_environment": result.get("evaluation_environment"),
                     "discovery_metadata": result.get("discovery_metadata"),
+                    "familiarity": result.get("familiarity"),
                     "cache_hit": cache_hit,
                     "has_error": bool(result.get("evaluation_error")),
                     "evaluation_error": result.get("evaluation_error"),

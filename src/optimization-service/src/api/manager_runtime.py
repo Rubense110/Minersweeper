@@ -185,6 +185,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
                 "model_semantic_sha256": event.get("model_semantic_sha256"),
                 "evaluation_environment": event.get("evaluation_environment"),
                 "discovery_metadata": event.get("discovery_metadata"),
+                "familiarity": event.get("familiarity"),
             })
         update_progress(manager, job_id, evaluations_done)
         try:
@@ -241,6 +242,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         seed=discover.get("seed"),
         constraints=config.get("constraints"),
         observation_metrics=config.get("observation_metrics"),
+        familiarity_mode=config.get("familiarity_mode", "petri"),
     )
     with manager._lock:
         job = manager._jobs.get(job_id)
@@ -295,6 +297,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         "jmetalpy_version": version("jmetalpy"),
         "objective_directions": {metric: "maximize" for metric in miner.metrics_list},
         "observation_metrics": list(miner.observation_metrics),
+        "familiarity_mode": getattr(miner, "familiarity_mode", "petri"),
         "required_metrics": list(miner.required_metrics),
         "evaluation_pool": getattr(miner, "evaluation_pool", {}),
         "model_schema_versions": sorted({
@@ -311,6 +314,8 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
     # Hash scientific outcomes in logical population order, not UUID/timing order.
     stable_keys = ("variables", "pipeline", "objectives", "constraints", "is_feasible",
                    "constraint_violations", "model_semantic_sha256", "discovery_metadata")
+    if config.get("familiarity_mode") == "yinyang_bpmn":
+        stable_keys += ("familiarity",)
     final_state = [{key: solution.get(key) for key in stable_keys} for solution in all_solutions]
     effective_config["result_sha256"] = hashlib.sha256(
         json.dumps(final_state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()

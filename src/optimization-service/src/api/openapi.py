@@ -68,6 +68,7 @@ def _components() -> Dict[str, Any]:
                 "required": ["log_path"],
                 "properties": {
                     "execution_name": {"type": "string", "example": "run_1"},
+                    "familiarity_mode": {"type": "string", "enum": ["petri", "yinyang_bpmn"], "default": "petri", "description": "yinyang_bpmn adds the fixed Yin Yang OR rule using original-PNML to BPMN metrics; technical failures are errors, never BAD."},
                     "constraints": {"type": "array", "items": _schema_ref("Constraint"), "default": []},
                     "observation_metrics": {"type": "array", "items": {"type": "string", "enum": sorted(SUPPORTED_METRICS)}, "default": [], "description": "Additional measured metrics; neither objectives nor user constraints."},
                     "log_path": {"type": "string", "example": "BPI_Challenge_2013_open_problems.xes"},
@@ -196,6 +197,14 @@ def _components() -> Dict[str, Any]:
                     "is_feasible": {"type": "boolean", "nullable": True},
                     "constraint_violations": {"type": "array", "items": {"type": "string"}},
                     "evaluation_error": {"type": "string", "nullable": True},
+                    "familiarity": {"type": "object", "nullable": True, "properties": {
+                        "mode": {"type": "string", "enum": ["yinyang_bpmn"]},
+                        "version": {"type": "string"},
+                        "status": {"type": "string", "enum": ["computed", "error"]},
+                        "classification": {"type": "string", "enum": ["GOOD", "BAD"], "nullable": True},
+                        "metrics": {"type": "object", "properties": {
+                            "elc": {"type": "number"}, "cfc": {"type": "integer"}, "t": {"type": "integer"}}},
+                    }, "additionalProperties": True},
                     "places": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
                     "transitions": {
                         "type": "array",

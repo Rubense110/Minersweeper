@@ -147,7 +147,7 @@ def persist_completed_experiment(
             "transitions": graph["transitions"],
             "arcs": graph["arcs"],
             "model_schema_version": metadata["model_schema_version"],
-            **{key: solution.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata")},
+            **{key: solution.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata", "familiarity")},
             "visible_transition_count": metadata["visible_transition_count"],
             "is_feasible": is_feasible,
             "constraint_violations": metadata["constraint_violations"],

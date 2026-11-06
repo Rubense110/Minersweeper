@@ -420,6 +420,80 @@ common ZIP export/import. `is_feasible` and `constraint_violations` retain their
 native Petri meanings; `optimization_feasible` reports overall eligibility.
 With no user limits, the existing single semantic constraint remains in place.
 
+### Yin Yang constraints on converted BPMN
+
+Choose **Yin Yang on BPMN** in the experiment form, or set
+`"familiarity_mode": "yinyang_bpmn"` in `POST /optimizations`:
+
+```json
+{
+  "log_path": "Sepsis-Cases/example.xes",
+  "metrics": ["fitness", "precision", "simplicity", "generalisation"],
+  "familiarity_mode": "yinyang_bpmn"
+}
+```
+
+This mode automatically adds the fixed rule
+`ELC <= 137.5 OR (CFC > 69 AND T <= 178)`, even when these metrics are not
+objectives. Additional user constraints remain AND conditions. In this mode,
+constraint variables `elc`, `cfc`, and `transitions` refer to **BPMN ELC, CFC,
+and sequence-flow count T**. The existing normalized numeric AND/OR margins and
+strict/inclusive boundaries are retained. The four quality objectives and native
+Petri feasibility are unchanged. The default `"familiarity_mode": "petri"`
+retains the historical evaluator and does not automatically add a familiarity rule.
+
+Python obtains the original PNML and native markings from the existing artifact
+endpoint, verifies their consistency, and converts using **PM4Py 2.7.11.13**
+(already pinned in `requirements.txt`). ELC uses directed shortest-path fractions
+without pair normalization; equivalently its mean is the sum of finite ordered
+shortest distances divided by the number of sequence flows. CFC includes joins
+and auxiliary gateways: XOR/complex=1, inclusive/event-based=outdegree,
+AND=`2**outdegree-1`. T counts sequence flows, never Petri transitions.
+Contradictory gateway direction attributes are normalized to `Unspecified`
+without modifying topology, types or metric inputs.
+
+Original Petri metrics remain in `metrics`. Additional `bpmn_elc`, `bpmn_cfc`,
+and `bpmn_t` are observations, not new objectives. A separate `familiarity`
+object records BPMN metrics, `GOOD`/`BAD`, the matching OR branch, evaluator
+version and native-structure cache key. It survives final/snapshot persistence,
+evaluation traces, ZIP export and reimport. The effective optimizer configuration
+records `familiarity_mode`. There is no database schema migration.
+
+Conversion/validation failures produce `familiarity.status="error"`, an empty
+classification and `evaluation_error`; they are **never classified BAD** and
+cannot enter Pareto. There is no third familiarity class. Native semantic
+validity remains independently recorded. On technical failure, slot zero excludes
+the evaluation and user-rule slots are neutral rather than invented BAD margins.
+Valid BAD evaluations retain their ordinary negative margins to guide the search.
+
+Weighted arcs, multiple alternative final markings, non-single-token initial
+markings, empty finals and repeated tokens within a final place are rejected as
+technical incompatibilities. A single final marking spanning several unit-token
+places is supported. Successful conversion does not establish general behavioral
+equivalence; data-aware BPMN semantics and unproven conversions remain limitations.
+This mode does not perform an exhaustive language-equivalence proof per candidate.
+
+The per-job, thread-safe LRU cache holds at most 512 small numeric results, keyed
+by native Petri structure/labels/invisibility/weights/markings and evaluator
+version. It coalesces concurrent conversions of the same input and never caches
+errors or log-dependent quality metrics. Original bytes are validated even on
+cache hits; BPMN UUIDs are not cache identities. Historical Petri structural metrics
+are still requested separately for traceability; their cost has not been removed.
+
+The optional offline regression reads the frozen study without mining or
+optimizing and writes outside that study directory:
+
+```bash
+venv/bin/python src/optimization-service/tests/integration/validate_yinyang_study.py \
+  --study-dir docs/estudios/yinyang-bpmn-20261105 \
+  --output docs/validaciones/yinyang-bpmn-20261106/study-regression.csv
+```
+
+It reproduces all 1,014 numeric study results. Production admits 1,008 of these
+inputs; six have repeated-token final places and correctly yield technical errors
+(11 original population copies). Computing their historical numbers in the raw
+regression kernel does not bypass the production validator.
+
 ## Experimental Model Exploration
 
 Open **Exploración** (`/exploration`) or **Explorar población** from History.

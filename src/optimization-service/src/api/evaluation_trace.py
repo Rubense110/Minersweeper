@@ -47,6 +47,7 @@ def append_evaluation_trace(
         "model_semantic_sha256": event.get("model_semantic_sha256"),
         "evaluation_environment": event.get("evaluation_environment"),
         "discovery_metadata": event.get("discovery_metadata"),
+        "familiarity": event.get("familiarity"),
         "cache_hit": bool(event.get("cache_hit")),
         "solution_cache_size": event.get("solution_cache_size"),
         "runtime_ms": event.get("runtime_ms"),

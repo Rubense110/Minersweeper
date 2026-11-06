@@ -56,6 +56,7 @@ def _serialize_solution(solution: Any, pareto_ids: set[str]) -> Dict[str, Any]:
         "evaluation_policy_version": attrs.get("evaluation_policy_version"),
         "model_semantic_sha256": attrs.get("model_semantic_sha256"),
         "discovery_metadata": attrs.get("discovery_metadata"),
+        "familiarity": attrs.get("familiarity"),
         "variables": list(getattr(solution, "variables", []) or []),
         "is_pareto": bool(is_feasible_solution(solution) and evaluation_id and evaluation_id in pareto_ids),
         "model_schema_version": attrs.get("model_schema_version"),
@@ -157,6 +158,7 @@ def _build_experiment_export_archive(
         "evaluation_policy_version",
         "model_semantic_sha256",
         "discovery_metadata",
+        "familiarity",
         "metrics_status",
         "import_provenance",
     ]
