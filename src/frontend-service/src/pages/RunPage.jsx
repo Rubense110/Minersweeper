@@ -12,6 +12,7 @@ const METRIC_OPTIONS = [
   { value: 'generalisation', label: 'generalisation' },
   { value: 'places', label: 'places' },
   { value: 'transitions', label: 'transitions' },
+  { value: 'activities', label: 'activities (distinct visible labels)' },
   { value: 'arcs', label: 'arcs' },
   { value: 't_edges', label: 't_edges' },
   { value: 'cycl_complx', label: 'cycl_complex' },

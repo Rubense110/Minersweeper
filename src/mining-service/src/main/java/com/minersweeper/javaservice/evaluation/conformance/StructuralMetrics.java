@@ -1,5 +1,7 @@
 package com.minersweeper.javaservice.evaluation.conformance;
 
+import java.util.HashSet;
+import java.util.Set;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
 import org.processmining.models.graphbased.directed.petrinet.elements.Place;
 import org.processmining.models.graphbased.directed.petrinet.elements.Transition;
@@ -7,6 +9,15 @@ import org.processmining.models.graphbased.directed.petrinet.elements.Transition
 /** Structural formulas shared by the catalog, independent of replay/alignment. */
 final class StructuralMetrics {
     private StructuralMetrics() {}
+
+    /** Distinct visible activity labels; duplicate transitions and invisible routing do not add activities. */
+    static double activities(Petrinet net) {
+        Set<String> labels = new HashSet<String>();
+        for (Transition transition : net.getTransitions()) {
+            if (!transition.isInvisible()) labels.add(transition.getLabel());
+        }
+        return labels.size();
+    }
 
     static double cyclomaticComplexity(Petrinet net) {
         double arcs = net.getEdges().size();

@@ -1,5 +1,9 @@
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceMetricCatalog;
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceMode;
+import com.minersweeper.javaservice.evaluation.conformance.ConformanceComputation;
+import org.processmining.models.graphbased.directed.petrinet.Petrinet;
+import org.processmining.models.graphbased.directed.petrinet.impl.PetrinetFactory;
+import org.processmining.models.graphbased.directed.petrinet.elements.Transition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -12,7 +16,7 @@ public class ConformanceMetricCatalogTest {
     @Test
     public void everyRegisteredMetricIsAvailableInEveryModeIncludingLegacyNull() {
         List<String> keys = new ArrayList<String>(ConformanceMetricCatalog.metricsByKey().keySet());
-        assertEquals(Arrays.asList("places", "transitions", "arcs", "t_edges", "cycl_complx", "cfc",
+        assertEquals(Arrays.asList("places", "transitions", "activities", "arcs", "t_edges", "cycl_complx", "cfc",
             "elc", "ratio", "joins", "splits", "fitness", "precision", "generalisation", "simplicity"), keys);
         List<ConformanceMode> modes = new ArrayList<ConformanceMode>(Arrays.asList(ConformanceMode.values()));
         modes.add(null);
@@ -45,8 +49,27 @@ public class ConformanceMetricCatalogTest {
             ConformanceMetricCatalog.metricsByKey().clear();
             fail("Expected an unmodifiable catalog");
         } catch (UnsupportedOperationException expected) {
-            assertEquals(14, ConformanceMetricCatalog.metricsByKey().size());
+            assertEquals(15, ConformanceMetricCatalog.metricsByKey().size());
         }
+    }
+
+    @Test
+    public void activitiesCountDistinctVisibleLabelsWithoutCountingRouting() throws Exception {
+        Petrinet net = PetrinetFactory.newPetrinet("activity-count");
+        net.addTransition("A");
+        net.addTransition("A");
+        net.addTransition("B");
+        net.addTransition("tau"); // A visible activity whose name happens to be tau.
+        Transition hidden = net.addTransition("hidden");
+        hidden.setInvisible(true);
+        ConformanceComputation computation = new ConformanceComputation(
+            null, null, net, null, null, ConformanceMode.REPLAY_TOKEN, null);
+        assertEquals(3.0, ConformanceMetricCatalog.ACTIVITIES.compute(computation), 0.0);
+        assertFalse(ConformanceMetricCatalog.ACTIVITIES.boundedUnitInterval());
+
+        Petrinet empty = PetrinetFactory.newPetrinet("empty");
+        assertEquals(0.0, ConformanceMetricCatalog.ACTIVITIES.compute(new ConformanceComputation(
+            null, null, empty, null, null, ConformanceMode.REPLAY_TOKEN, null)), 0.0);
     }
 
     private static void assertRejected(Iterable<String> keys, String message) {

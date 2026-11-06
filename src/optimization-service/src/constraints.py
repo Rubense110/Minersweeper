@@ -14,6 +14,7 @@ SUPPORTED_METRICS = {
     "generalisation",
     "places",
     "transitions",
+    "activities",
     "arcs",
     "t_edges",
     "cycl_complx",

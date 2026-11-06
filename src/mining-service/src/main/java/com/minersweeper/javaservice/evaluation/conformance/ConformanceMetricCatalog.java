@@ -14,6 +14,7 @@ import java.util.Set;
 public enum ConformanceMetricCatalog implements ConformanceMetric {
     PLACES("places", false, c -> c.getNet().getPlaces().size()),
     TRANSITIONS("transitions", false, c -> c.getNet().getTransitions().size()),
+    ACTIVITIES("activities", false, c -> StructuralMetrics.activities(c.getNet())),
     ARCS("arcs", false, c -> c.getNet().getEdges().size()),
     T_EDGES("t_edges", false, c -> c.getNet().getEdges().size()),
     CYCL_COMPLX("cycl_complx", false, c -> StructuralMetrics.cyclomaticComplexity(c.getNet())),

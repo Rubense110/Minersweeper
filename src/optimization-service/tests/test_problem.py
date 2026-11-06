@@ -69,6 +69,21 @@ class PipelineOptimizationProblemTest(unittest.TestCase):
         self.assertEqual(evaluated.attributes["fingerprint"], "fp-1")
         self.assertEqual(evaluated.attributes["runtime_ms"], 123)
 
+    def test_activities_is_an_unbounded_fifth_maximization_objective(self):
+        from constraints import normalize_metric_names
+        metrics = ["fitness", "precision", "simplicity", "generalisation", "activities"]
+        self.assertEqual(metrics, normalize_metric_names(metrics))
+
+        def evaluator(_log, _pipeline, requested):
+            self.assertEqual(metrics, requested)
+            return test_support.evaluation_result(dict(zip(metrics, [0.9, 0.8, 0.7, 0.6, 16.0])))
+
+        problem = self._problem(evaluator, metrics=metrics, maximize_metrics=[True] * 5)
+        solution = problem.evaluate(problem.create_solution())
+        self.assertEqual([-0.9, -0.8, -0.7, -0.6, -16.0], solution.objectives)
+        self.assertEqual(16.0, solution.attributes["metrics"]["activities"])
+        self.assertEqual([0.0], solution.constraints)
+
     def test_infeasible_feasibility_is_a_constraint_without_replacing_metrics(self):
         def evaluator(_log, _pipeline, _metrics):
             return test_support.evaluation_result(
