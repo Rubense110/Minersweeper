@@ -80,6 +80,10 @@ export async function selectExperimentModel(experimentId, payload) {
   })
 }
 
+export const selectDeclarativeModel = (id, payload) => request(`/experiments/${encodeURIComponent(id)}/declarative-selection`, {
+  method: 'POST', body: JSON.stringify(payload),
+})
+
 export async function downloadExperimentData(experimentId) {
   const response = await fetch(`${API_BASE}/experiments/${encodeURIComponent(experimentId)}/download`)
 

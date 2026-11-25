@@ -104,6 +104,36 @@ The **Results** page presents:
 
 The interface also supports weighted model selection from the solution set and allows interactive or rendered views of discovered Petri nets.
 
+### Experimental guided selection
+
+Completed results include **Encuentra tu modelo**, a declarative preference interview
+over the eligible final Pareto. Questions adapt to the remaining alternatives:
+activity count, presence of an activity, mandatory activities in complete cases,
+and whether an activity can repeat. Answers can be skipped, changed or undone;
+additional preferences can be entered even when no candidate satisfies them.
+
+The interview uses original Petri nets and native markings. Bounded reachability
+checks behavioral claims; inconclusive facts are explicitly unverified. It never
+infers executable loops from graph cycles alone. If no original model satisfies
+every answer, it returns the nearest candidates with conflicts and ties shown.
+Each answered preference has equal weight; count mismatch uses `d/(d+s)`, where
+`d` is distance to the requested interval and `s` the larger of one, the original
+front count span and the requested interval width. Quality objectives do not
+break ties. All original individuals remain inspectable.
+
+Users can choose a model, inspect it with the existing Petri/PM4Py/BPMN viewers,
+and download a JSON decision record. This does not change mining, optimization
+constraints, the existing ASF selector or the stored population. Synthesizing a
+new model is a future extension; the current result is always an original.
+
+API: `POST /experiments/{experiment_id}/declarative-selection`, initially `{}`;
+subsequent requests send `answers`, `skipped` and the returned `front_version`.
+For example, `{"answers":{"activity_count":{"min":8,"max":12},"repeat_any":false}}`.
+The response includes the next question, rule catalog, ranked solution IDs,
+per-rule explanations, analysis limits and source-front fingerprint. Activity
+counts from the original XES log are shown only when its stored hash can be
+verified; otherwise model activity counts are clearly distinguished.
+
 ### 4. Revisit completed experiments
 
 The **History** page exposes persisted experiments from PostgreSQL and provides access to previously completed runs and their stored solutions.

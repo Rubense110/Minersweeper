@@ -7,6 +7,7 @@ import ParetoFrontScatter from '../components/ParetoFrontScatter'
 import PetriModelViewer from '../components/PetriModelViewer'
 import usePetriImage from '../hooks/usePetriImage'
 import useResultsData from '../hooks/useResultsData'
+import DeclarativeSelection from '../components/DeclarativeSelection'
 
 function hasAnyMetric(solution) {
   return solution && solution.metrics && Object.keys(solution.metrics).length > 0
@@ -388,6 +389,7 @@ export default function ResultsPage() {
 
         {job?.status === 'completed' ? (
           <>
+            <DeclarativeSelection experimentId={jobId} solutions={solutions} />
             <details className="weighted-selection-card weighted-selection-panel">
               <summary className="weighted-selection-summary">
                 <div>
