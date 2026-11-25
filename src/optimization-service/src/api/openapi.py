@@ -636,7 +636,21 @@ def build_openapi_spec(server_url: str) -> Dict[str, Any]:
             {"name": "petri", "description": "Petri net rendering utilities"},
             {"name": "explorations", "description": "Experimental structural exploration of the complete final population"},
         ],
-        "paths": {**_paths(), **_exploration_paths()},
+        "paths": {**_paths(), **_exploration_paths(),
+            "/experiments/{experiment_id}/declarative-selection": {"post": {
+                "tags": ["experiments"], "operationId": "selectDeclarativeModel",
+                "summary": "Experimental dynamic preference interview over the eligible final Pareto",
+                "parameters": [_path_parameter("experiment_id")],
+                "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object", "properties": {
+                        "answers": {"type": "object", "additionalProperties": {"oneOf": [
+                            {"type": "boolean"}, {"type": "object", "required": ["min", "max"],
+                             "properties": {"min": {"type": "integer", "minimum": 0}, "max": {"type": "integer", "minimum": 0}}, "additionalProperties": False}]}},
+                        "skipped": {"type": "array", "items": {"type": "string"}},
+                        "front_version": {"type": "string"}}}}}},
+                "responses": {"200": {"description": "Next discriminating question, ranked original models, explicit ties, conflicts and unverified facts",
+                    "content": {"application/json": {"schema": {"type": "object"}}}}, **_error_responses("400", "404", "409")}
+            }}},
         "components": _components(),
     }
 
