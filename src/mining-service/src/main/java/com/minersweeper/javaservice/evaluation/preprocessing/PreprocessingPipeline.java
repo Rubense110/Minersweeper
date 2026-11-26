@@ -20,9 +20,7 @@ import org.processmining.filterd.parameters.ParameterOneFromSet;
 import org.processmining.filterd.parameters.ParameterValueFromRange;
 import org.processmining.filterd.tools.Toolbox;
 import org.processmining.framework.plugin.PluginContext;
-import org.processmining.logfiltering.algorithms.FilterBasedOnRelationMatrixK;
 import org.processmining.logfiltering.parameters.MatrixFilterParameter;
-import org.processmining.logfiltering.plugins.RepairLog;
 
 public final class PreprocessingPipeline {
     private static final Set<String> SUPPORTED_KEYS = Collections.unmodifiableSet(
@@ -212,7 +210,7 @@ public final class PreprocessingPipeline {
         MatrixFilterParameter parameters = new MatrixFilterParameter();
         parameters.setProbabilityOfRemoval(probabilityOfRemoval);
         parameters.setSubsequenceLength(subsequenceLength);
-        XLog filteredLog = FilterBasedOnRelationMatrixK.apply(workingLog, parameters);
+        XLog filteredLog = MatrixFilter.apply(workingLog, parameters);
         return restoreClassifiers(filteredLog, workingLog);
     }
 
@@ -234,7 +232,7 @@ public final class PreprocessingPipeline {
         MatrixFilterParameter parameters = new MatrixFilterParameter();
         parameters.setProbabilityOfRemoval(probabilityOfRemoval);
         parameters.setSubsequenceLength(windowSize);
-        XLog filteredLog = RepairLog.run(null, workingLog, parameters);
+        XLog filteredLog = RepairLogFilter.apply(workingLog, parameters);
         return restoreClassifiers(filteredLog, workingLog);
     }
 
