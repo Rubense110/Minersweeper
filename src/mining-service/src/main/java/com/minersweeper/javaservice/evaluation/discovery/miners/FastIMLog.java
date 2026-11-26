@@ -38,6 +38,8 @@ final class FastIMLog implements IMLog {
         this.core = core;
     }
 
+    Core core() { return core; }
+
     @Override public int size() { return core.size(); }
     @Override public IMTraceIterator iterator() { return core.iterator(); }
     @Override public int getNumberOfActivities() { return core.getNumberOfActivities(); }
@@ -161,6 +163,21 @@ final class FastIMLog implements IMLog {
                 if (src.trackReliability) {
                     this.prepStartRel = Arrays.copyOf(src.prepStartRel, src.prepCount);
                     this.prepEndRel = Arrays.copyOf(src.prepEndRel, src.prepCount);
+                }
+            }
+        }
+
+        void visitTraces(FastIMLogInfo summary) {
+            for (int i = prepCount - 1; i >= 0; i--) {
+                if (prepTraces[i] != null) {
+                    summary.addTrace(prepTraces[i], prepOffsets[i], prepLens[i],
+                            !trackReliability || prepStartRel[i], !trackReliability || prepEndRel[i]);
+                }
+            }
+            for (int i = 0; i < baseCount; i++) {
+                if (baseTraces[i] != null) {
+                    summary.addTrace(baseTraces[i], baseOffsets[i], baseLens[i],
+                            !trackReliability || baseStartRel[i], !trackReliability || baseEndRel[i]);
                 }
             }
         }

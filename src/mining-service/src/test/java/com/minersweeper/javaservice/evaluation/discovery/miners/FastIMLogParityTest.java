@@ -76,6 +76,21 @@ public class FastIMLogParityTest {
     }
 
     @Test
+    public void mismatchedLogTypeFallsBackToUpstreamSummary() {
+        XEventClassifier classifier = new XEventNameClassifier();
+        FastIMLog log = new FastIMLog(randomLog(21, 3, 2, false, false), classifier, new LifeCycleClassifier());
+        boolean[] called = {false};
+
+        FastIMLogInfo.withFallback(value -> {
+            Assert.assertSame(log, value);
+            called[0] = true;
+            return null;
+        }, true).createLogInfo(log);
+
+        Assert.assertTrue(called[0]);
+    }
+
+    @Test
     public void allSevenInductiveMinerVariantsMatchReferenceIMLogExactly() throws Exception {
         XEventClassifier classifier = new XEventNameClassifier();
         XLifeCycleClassifier lc = new LifeCycleClassifier();
@@ -89,6 +104,7 @@ public class FastIMLogParityTest {
             new MiningParametersIMInfrequentPartialTraces(),
             new MiningParametersIMInfrequentPartialTracesAli(),
         };
+        String[] labels = {"IM", "IMf", "IMlc", "IMflc", "IMpt", "IMfpt", "IMfpta"};
         boolean[] isPartial = {false, false, false, false, true, true, true};
 
         for (int s = 0; s < 5; s++) {
@@ -108,7 +124,12 @@ public class FastIMLogParityTest {
                     : new FastIMLog(log, classifier, lc);
 
                 AcceptingPetriNet expected = InductiveMinerPlugin.minePetriNet(refLog, params, NEVER_CANCELLED);
-                AcceptingPetriNet actual = InductiveMinerPlugin.minePetriNet(fastLog, params, NEVER_CANCELLED);
+                MiningParametersAbstract fastParams = (MiningParametersAbstract) InductiveMinerDiscoverer.createInductiveParams(labels[v]);
+                fastParams.setClassifier(classifier);
+                fastParams.setNoiseThreshold(0.2f);
+                fastParams.setDebug(false);
+                fastParams.setUseMultithreading(false);
+                AcceptingPetriNet actual = InductiveMinerPlugin.minePetriNet(fastLog, fastParams, NEVER_CANCELLED);
 
                 Assert.assertEquals(
                     "Mismatch for variant=" + params.getClass().getSimpleName() + " seed=" + s,

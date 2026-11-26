@@ -27,6 +27,8 @@ final class FastIMLogPartialTraces extends IMLogImplPartialTraces {
         this.core = core;
     }
 
+    FastIMLog.Core core() { return core; }
+
     @Override public int size() { return core.size(); }
     @Override public IMTraceIterator iterator() { return core.iterator(); }
     @Override public int getNumberOfActivities() { return core.getNumberOfActivities(); }
