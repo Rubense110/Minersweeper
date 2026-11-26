@@ -254,4 +254,36 @@ public class PreprocessingReuseTest {
         Assert.assertEquals("none", pipeline.applyWithCache(null, source, request).cacheStatus());
         Assert.assertSame(source, pipeline.apply(null, source, request));
     }
+
+    @Test public void hybridSnapshotsAvoidPinningUnmodifiedTracesAndIsolateDeepCopies() throws Exception {
+        String[][] sequences = new String[20][];
+        for (int i = 0; i < 19; i++) sequences[i] = new String[]{"A", "B", "C"};
+        sequences[19] = new String[]{"A", "X", "C"};
+        XLog source = log(sequences);
+        long fullBytes = PreprocessedLogCache.estimateBytes(source, Long.MAX_VALUE);
+        PreprocessedLogCache cache = new PreprocessedLogCache(fullBytes / 2);
+        PreprocessingPipeline.Access first = cache.get(source, "hybrid", "repair", () -> {
+            XLog out = XFactoryRegistry.instance().currentDefault().createLog((XAttributeMap) source.getAttributes().clone());
+            out.getClassifiers().addAll(source.getClassifiers());
+            for (int i = 0; i < 19; i++) out.add(source.get(i));
+            out.add((XTrace) source.get(19).clone());
+            return out;
+        }, true);
+        Assert.assertEquals("miss", first.cacheStatus());
+        Assert.assertTrue("hybrid snapshot should retain far less than full log", cache.retainedBytes() < fullBytes / 2);
+        Assert.assertNotSame(source.get(0).get(0), first.log().get(0).get(0));
+        ((XAttributeLiteral) first.log().get(19).get(1).getAttributes().get("concept:name")).setValue("MUTATED");
+        PreprocessingPipeline.Access second = cache.get(source, "hybrid", "repair", () -> {
+            throw new AssertionError("should hit cache");
+        }, true);
+        Assert.assertEquals("hit", second.cacheStatus());
+        Assert.assertEquals("X", second.log().get(19).get(1).getAttributes().get("concept:name").toString());
+        PreprocessingPipeline.Access shallow = cache.get(source, "hybrid", "repair", () -> {
+            throw new AssertionError("should hit cache");
+        }, false);
+        Assert.assertEquals("hit", shallow.cacheStatus());
+        Assert.assertNotSame(source, shallow.log());
+        Assert.assertSame(source.get(0), shallow.log().get(0));
+        Assert.assertEquals("X", shallow.log().get(19).get(1).getAttributes().get("concept:name").toString());
+    }
 }

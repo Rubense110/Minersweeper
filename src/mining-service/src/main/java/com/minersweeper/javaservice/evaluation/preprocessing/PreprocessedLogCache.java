@@ -1,13 +1,12 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
-import java.lang.ref.WeakReference;
 import java.io.*;
-import java.util.IdentityHashMap;
-import org.deckfour.xes.classification.XEventClassifier;
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -16,20 +15,28 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.deckfour.xes.classification.XEventAttributeClassifier;
+import org.deckfour.xes.classification.XEventClassifier;
+import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.factory.XFactory;
 import org.deckfour.xes.factory.XFactoryRegistry;
 import org.deckfour.xes.model.*;
 
-/** Bounded snapshots for immutable source logs. Each cached consumer gets its own deep copy. */
+/** Bounded snapshots for immutable source logs. Deep copies isolate mutating callers; shallow views avoid cloning immutable events for read-only discovery. */
 final class PreprocessedLogCache {
     interface Loader { XLog load() throws Exception; }
     private final long maxBytes;
     private final List<Entry> entries = new ArrayList<Entry>();
+    private final List<TraceIndexEntry> traceIndexes = new ArrayList<TraceIndexEntry>();
     private long usedBytes;
 
     PreprocessedLogCache(long maxBytes) { this.maxBytes = Math.max(0L, maxBytes); }
 
     PreprocessingPipeline.Access get(XLog source, String experiment, String parameters, Loader loader) throws Exception {
+        return get(source, experiment, parameters, loader, true);
+    }
+
+    PreprocessingPipeline.Access get(XLog source, String experiment, String parameters, Loader loader, boolean deepCopy) throws Exception {
         if (maxBytes == 0L) return new PreprocessingPipeline.Access(loader.load(), "disabled");
         for (;;) {
             ExecutionChecks.check();
@@ -58,7 +65,7 @@ final class PreprocessedLogCache {
             if (owner) {
                 try {
                     XLog output = loader.load();
-                    Snapshot snapshot = Snapshot.create(source, output, maxBytes);
+                    Snapshot snapshot = Snapshot.create(source, output, maxBytes, this, experiment);
                     long bytes = snapshot.bytes;
                     if (bytes > maxBytes) {
                         // Never share the owner's mutable output with waiters when bypassing storage.
@@ -71,7 +78,7 @@ final class PreprocessedLogCache {
                         if (entries.contains(entry)) { entry.bytes = bytes; usedBytes += bytes; }
                         entry.future.complete(snapshot);
                     }
-                    return new PreprocessingPipeline.Access(snapshot.copy(source), "miss");
+                    return new PreprocessingPipeline.Access(deepCopy ? snapshot.copy(source) : snapshot.shallowCopy(source), "miss");
                 } catch (Throwable failure) {
                     synchronized (entries) { remove(entry); }
                     entry.future.completeExceptionally(failure);
@@ -87,7 +94,7 @@ final class PreprocessedLogCache {
                     catch (TimeoutException pending) { /* Check cancellation while another request computes. */ }
                 }
                 if (snapshot == null) return new PreprocessingPipeline.Access(loader.load(), "bypass_size");
-                return new PreprocessingPipeline.Access(snapshot.copy(source), "hit");
+                return new PreprocessingPipeline.Access(deepCopy ? snapshot.copy(source) : snapshot.shallowCopy(source), "hit");
             } catch (ExecutionException failure) {
                 Throwable cause = failure.getCause();
                 // The producer's cancellation belongs to that request. A live waiter may retry.
@@ -112,10 +119,38 @@ final class PreprocessedLogCache {
                 if (Objects.equals(entry.experiment, experiment)) { usedBytes -= entry.bytes; it.remove(); }
             }
         }
+        synchronized (traceIndexes) {
+            traceIndexes.removeIf(entry -> entry.source.get() == null || Objects.equals(entry.experiment, experiment));
+        }
     }
 
     long retainedBytes() { synchronized (entries) { purge(); return usedBytes; } }
     int size() { synchronized (entries) { purge(); return entries.size(); } }
+
+    private IdentityHashMap<XTrace, Integer> tracePositions(XLog source, String experiment) {
+        synchronized (traceIndexes) {
+            for (Iterator<TraceIndexEntry> it = traceIndexes.iterator(); it.hasNext();) {
+                TraceIndexEntry entry = it.next();
+                XLog cached = entry.source.get();
+                if (cached == null) { it.remove(); continue; }
+                if (cached == source && entry.traceCount == source.size() && Objects.equals(entry.experiment, experiment)) {
+                    return entry.positions;
+                }
+            }
+        }
+        int n = source.size();
+        IdentityHashMap<XTrace, Integer> positions = new IdentityHashMap<XTrace, Integer>(n + (n >>> 2) + 16);
+        for (int i = 0; i < n; i++) {
+            if ((i & 255) == 0) ExecutionChecks.check();
+            positions.put(source.get(i), Integer.valueOf(i));
+        }
+        synchronized (traceIndexes) {
+            traceIndexes.removeIf(entry -> entry.source.get() == null);
+            while (traceIndexes.size() >= 2) traceIndexes.remove(0);
+            traceIndexes.add(new TraceIndexEntry(source, experiment, positions));
+        }
+        return positions;
+    }
 
     private void purge() {
         for (Iterator<Entry> it = entries.iterator(); it.hasNext();) {
@@ -133,23 +168,23 @@ final class PreprocessedLogCache {
     }
 
     static XLog copy(XLog source) {
-        XLog output = copyMetadata(source);
-        for (XTrace trace : source) output.add(copyTrace(trace));
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XLog output = copyMetadata(source, factory);
+        for (XTrace trace : source) output.add(copyTrace(trace, factory));
         return output;
     }
 
-    private static XTrace copyTrace(XTrace trace) {
+    private static XTrace copyTrace(XTrace trace, XFactory factory) {
         ExecutionChecks.check();
-        XTrace copied = XFactoryRegistry.instance().currentDefault().createTrace((XAttributeMap) trace.getAttributes().clone());
-        for (XEvent event : trace) {
-            ExecutionChecks.check();
-            copied.add((XEvent) event.clone());
+        XTrace copied = factory.createTrace((XAttributeMap) trace.getAttributes().clone());
+        for (int i = 0, n = trace.size(); i < n; i++) {
+            if ((i & 255) == 0) ExecutionChecks.check();
+            copied.add((XEvent) trace.get(i).clone());
         }
         return copied;
     }
 
-    private static XLog copyMetadata(XLog source) {
-        XFactory factory = XFactoryRegistry.instance().currentDefault();
+    private static XLog copyMetadata(XLog source, XFactory factory) {
         XLog output = factory.createLog((XAttributeMap) source.getAttributes().clone());
         output.getExtensions().addAll(source.getExtensions());
         for (XEventClassifier classifier : source.getClassifiers()) output.getClassifiers().add(copyClassifier(classifier));
@@ -159,7 +194,17 @@ final class PreprocessedLogCache {
     }
 
     private static XEventClassifier copyClassifier(XEventClassifier classifier) {
-        // Classifiers have mutable names and key arrays. Preserve their concrete semantics.
+        // Classifiers have mutable names and key arrays. Fast-path standard concrete types.
+        Class<?> type = classifier.getClass();
+        if (type == XEventNameClassifier.class) {
+            XEventNameClassifier copy = new XEventNameClassifier();
+            if (!Objects.equals(copy.name(), classifier.name())) copy.setName(classifier.name());
+            return copy;
+        }
+        if (type == XEventAttributeClassifier.class) {
+            String[] keys = classifier.getDefiningAttributeKeys();
+            return new XEventAttributeClassifier(classifier.name(), keys == null ? new String[0] : keys.clone());
+        }
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (ObjectOutputStream writer = new ObjectOutputStream(bytes)) { writer.writeObject(classifier); }
@@ -174,35 +219,115 @@ final class PreprocessedLogCache {
     private static final class Snapshot {
         final XLog log;
         final int[] sourceTraces;
+        final XTrace[] customTraces;
         final long bytes;
-        Snapshot(XLog log, int[] sourceTraces, long bytes) { this.log = log; this.sourceTraces = sourceTraces; this.bytes = bytes; }
 
-        static Snapshot create(XLog source, XLog output, long limit) {
-            // Whole original traces can be represented by indices. No event payload or source
-            // reference is retained, and different thresholds fit without pinning entire logs.
-            IdentityHashMap<XTrace, Integer> positions = new IdentityHashMap<XTrace, Integer>();
-            for (int i = 0; i < source.size(); i++) { ExecutionChecks.check(); positions.put(source.get(i), i); }
-            int[] selected = new int[output.size()];
-            for (int i = 0; i < output.size(); i++) {
-                ExecutionChecks.check();
-                Integer position = positions.get(output.get(i));
-                if (position == null) return new Snapshot(output, null, estimateBytes(output, limit));
-                selected[i] = position;
+        Snapshot(XLog log, int[] sourceTraces, XTrace[] customTraces, long bytes) {
+            this.log = log;
+            this.sourceTraces = sourceTraces;
+            this.customTraces = customTraces;
+            this.bytes = bytes;
+        }
+
+        static Snapshot create(XLog source, XLog output, long limit, PreprocessedLogCache owner, String experiment) {
+            // Whole original traces are represented by indices. Modified traces are retained in customTraces
+            // so partially modified logs (RepairLogFilter, ProjectionFilter) do not pin unmodified events.
+            int srcSize = source.size();
+            int outSize = output.size();
+            int[] selected = new int[outSize];
+            List<XTrace> customList = null;
+            long customBytes = 0L;
+            IdentityHashMap<XTrace, Integer> positions = null;
+            int srcCursor = 0;
+
+            XFactory factory = XFactoryRegistry.instance().currentDefault();
+            long metaBytes = metadataBytes(output, limit);
+            long baseBytes = metaBytes + 64L + 4L * outSize;
+
+            for (int i = 0; i < outSize; i++) {
+                if ((i & 255) == 0) ExecutionChecks.check();
+                XTrace trace = output.get(i);
+                int matched = -1;
+                if (i < srcSize && source.get(i) == trace) {
+                    matched = i;
+                    srcCursor = i + 1;
+                } else if (srcCursor < srcSize && source.get(srcCursor) == trace) {
+                    matched = srcCursor++;
+                } else {
+                    if (positions == null) positions = owner.tracePositions(source, experiment);
+                    Integer position = positions.get(trace);
+                    if (position != null) {
+                        matched = position.intValue();
+                        srcCursor = matched + 1;
+                    }
+                }
+                if (matched >= 0) {
+                    selected[i] = matched;
+                } else {
+                    if (customList == null) customList = new ArrayList<XTrace>();
+                    customList.add(trace);
+                    selected[i] = -customList.size();
+                    customBytes += estimateTraceBytes(trace, limit - Math.min(limit, metaBytes + customBytes));
+                    if (metaBytes + customBytes > limit) {
+                        return new Snapshot(output, null, null, metaBytes + customBytes);
+                    }
+                }
             }
-            XLog metadata = copyMetadata(output);
-            return new Snapshot(metadata, selected, estimateBytes(metadata, limit) + 64L + 4L * selected.length);
+
+            if (customList == null) {
+                XLog metadata = copyMetadata(output, factory);
+                return new Snapshot(metadata, selected, null, baseBytes);
+            }
+            if (customList.size() == outSize) {
+                // Every trace is custom (e.g., full deep clone); keep exact payload accounting without index overhead.
+                return new Snapshot(output, null, null, metaBytes + customBytes);
+            }
+            XLog metadata = copyMetadata(output, factory);
+            XTrace[] customArr = customList.toArray(new XTrace[customList.size()]);
+            long totalBytes = baseBytes + 16L * customArr.length + customBytes;
+            return new Snapshot(metadata, selected, customArr, totalBytes);
         }
 
         XLog copy(XLog source) {
+            XFactory factory = XFactoryRegistry.instance().currentDefault();
             if (sourceTraces == null) return PreprocessedLogCache.copy(log);
-            XLog output = copyMetadata(log);
-            for (int position : sourceTraces) output.add(copyTrace(source.get(position)));
+            XLog output = copyMetadata(log, factory);
+            for (int position : sourceTraces) {
+                XTrace trace = position >= 0 ? source.get(position) : customTraces[-(position + 1)];
+                output.add(copyTrace(trace, factory));
+            }
+            return output;
+        }
+
+        XLog shallowCopy(XLog source) {
+            XFactory factory = XFactoryRegistry.instance().currentDefault();
+            XLog output = copyMetadata(log, factory);
+            if (sourceTraces == null) {
+                output.addAll(log);
+                return output;
+            }
+            for (int i = 0, n = sourceTraces.length; i < n; i++) {
+                if ((i & 4095) == 0) ExecutionChecks.check();
+                int position = sourceTraces[i];
+                output.add(position >= 0 ? source.get(position) : customTraces[-(position + 1)]);
+            }
             return output;
         }
     }
 
     /** Conservative payload estimate, not an RSS cap; stop as soon as the entry is too large. */
     static long estimateBytes(XLog log, long limit) {
+        long bytes = metadataBytes(log, limit);
+        if (bytes > limit) return bytes;
+        for (XTrace trace : log) {
+            ExecutionChecks.check();
+            bytes += estimateTraceBytes(trace, limit - bytes);
+            if (bytes > limit) return bytes;
+        }
+        return bytes;
+    }
+
+    private static long metadataBytes(XLog log, long limit) {
         long bytes = 256L + attributesBytes(log.getAttributes().values(), limit);
         bytes += attributesBytes(log.getGlobalTraceAttributes(), limit);
         bytes += attributesBytes(log.getGlobalEventAttributes(), limit);
@@ -211,32 +336,49 @@ final class PreprocessedLogCache {
             bytes += 224L + 4L * classifier.name().length();
             for (String key : classifier.getDefiningAttributeKeys()) bytes += 64L + 4L * key.length();
         }
-        for (XTrace trace : log) {
-            ExecutionChecks.check();
-            bytes += 192L + 16L * trace.size() + attributesBytes(trace.getAttributes().values(), limit);
-            if (bytes > limit) return bytes;
-            for (XEvent event : trace) {
-                ExecutionChecks.check();
-                bytes += 192L + attributesBytes(event.getAttributes().values(), limit);
-                if (bytes > limit) return bytes;
-            }
+        return bytes;
+    }
+
+    private static long estimateTraceBytes(XTrace trace, long remainingLimit) {
+        long bytes = 192L + 16L * trace.size() + attributesBytes(trace.getAttributes().values(), remainingLimit);
+        if (bytes > remainingLimit) return bytes;
+        for (int i = 0, n = trace.size(); i < n; i++) {
+            if ((i & 255) == 0) ExecutionChecks.check();
+            XEvent event = trace.get(i);
+            bytes += 192L + attributesBytes(event.getAttributes().values(), remainingLimit - bytes);
+            if (bytes > remainingLimit) return bytes;
         }
         return bytes;
     }
+
     private static long attributesBytes(Iterable<XAttribute> attributes, long limit) {
         long bytes = 64L;
-        Deque<Iterator<XAttribute>> pending = new ArrayDeque<Iterator<XAttribute>>();
-        pending.push(attributes.iterator());
-        while (!pending.isEmpty()) {
-            ExecutionChecks.check();
-            Iterator<XAttribute> current = pending.peek();
-            if (!current.hasNext()) { pending.pop(); continue; }
-            XAttribute attribute = current.next();
+        Deque<Iterator<XAttribute>> pending = null;
+        for (XAttribute attribute : attributes) {
             bytes += 224L + 4L * attribute.getKey().length();
             if (attribute instanceof XAttributeLiteral) bytes += 4L * ((XAttributeLiteral) attribute).getValue().length();
             if (bytes > limit) return bytes;
-            if (attribute.hasAttributes()) pending.push(attribute.getAttributes().values().iterator());
-            if (attribute instanceof XAttributeCollection) pending.push(((XAttributeCollection) attribute).getCollection().iterator());
+            if (attribute.hasAttributes()) {
+                if (pending == null) pending = new ArrayDeque<Iterator<XAttribute>>();
+                pending.push(attribute.getAttributes().values().iterator());
+            }
+            if (attribute instanceof XAttributeCollection) {
+                if (pending == null) pending = new ArrayDeque<Iterator<XAttribute>>();
+                pending.push(((XAttributeCollection) attribute).getCollection().iterator());
+            }
+        }
+        if (pending != null) {
+            while (!pending.isEmpty()) {
+                ExecutionChecks.check();
+                Iterator<XAttribute> current = pending.peek();
+                if (!current.hasNext()) { pending.pop(); continue; }
+                XAttribute attribute = current.next();
+                bytes += 224L + 4L * attribute.getKey().length();
+                if (attribute instanceof XAttributeLiteral) bytes += 4L * ((XAttributeLiteral) attribute).getValue().length();
+                if (bytes > limit) return bytes;
+                if (attribute.hasAttributes()) pending.push(attribute.getAttributes().values().iterator());
+                if (attribute instanceof XAttributeCollection) pending.push(((XAttributeCollection) attribute).getCollection().iterator());
+            }
         }
         return bytes;
     }
@@ -250,6 +392,19 @@ final class PreprocessedLogCache {
         Entry(XLog source, String experiment, String parameters) {
             this.source = new WeakReference<XLog>(source); this.traceCount = source.size();
             this.experiment = experiment; this.parameters = parameters;
+        }
+    }
+
+    private static final class TraceIndexEntry {
+        final WeakReference<XLog> source;
+        final int traceCount;
+        final String experiment;
+        final IdentityHashMap<XTrace, Integer> positions;
+        TraceIndexEntry(XLog source, String experiment, IdentityHashMap<XTrace, Integer> positions) {
+            this.source = new WeakReference<XLog>(source);
+            this.traceCount = source.size();
+            this.experiment = experiment;
+            this.positions = positions;
         }
     }
 }

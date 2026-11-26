@@ -23,13 +23,17 @@ final class MatrixFilter {
     private MatrixFilter() {}
 
     static XLog apply(XLog inputLog, MatrixFilterParameter parameters) {
+        return apply(inputLog, parameters, "");
+    }
+
+    static XLog apply(XLog inputLog, MatrixFilterParameter parameters, String experiment) {
         XEventClassifier eventCol = parameters.getEventClassifier();
         String attrKey = eventCol.getDefiningAttributeKeys()[0];
         int kLength = parameters.getSubsequenceLength();
         double probOfRemoval = parameters.getProbabilityOfRemoval();
         float adjustedThreshold = (float) probOfRemoval;
 
-        IndexedActivityLog indexed = IndexedActivityLog.build(inputLog, attrKey);
+        IndexedActivityLog indexed = IndexedActivityLog.forLog(inputLog, attrKey, experiment);
         int activitiesSize = indexed.activitiesSize;
         int logSize = indexed.logSize;
         double[] powA = IndexedActivityLog.powers(activitiesSize, kLength);

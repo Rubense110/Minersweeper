@@ -108,7 +108,7 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
                     request.pipeline.miner.parameters, "use_multithreading", false)));
 
             long preprocessStartNs = TimingTrace.nowNs();
-            PreprocessingPipeline.Access preprocessing = preprocessingPipeline.applyWithCache(context, log, request);
+            PreprocessingPipeline.Access preprocessing = preprocessingPipeline.applyForDiscovery(context, log, request);
             XLog processedLog = preprocessing.log();
             timing.putField("preprocess_cache", preprocessing.cacheStatus());
             timing.markFromStart("preprocess_ms", preprocessStartNs);

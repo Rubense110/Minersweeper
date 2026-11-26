@@ -31,6 +31,10 @@ final class RepairLogFilter {
     private RepairLogFilter() {}
 
     static XLog apply(XLog inputLog, MatrixFilterParameter parameters) {
+        return apply(inputLog, parameters, "");
+    }
+
+    static XLog apply(XLog inputLog, MatrixFilterParameter parameters, String experiment) {
         if (inputLog.size() < 2 || inputLog.get(1).size() < 2) {
             return RepairLog.run(null, inputLog, parameters);
         }
@@ -40,7 +44,7 @@ final class RepairLogFilter {
         int kLength = parameters.getSubsequenceLength();
         double probOfRemoval = parameters.getProbabilityOfRemoval();
 
-        IndexedActivityLog indexed = IndexedActivityLog.build(inputLog, attrKey);
+        IndexedActivityLog indexed = IndexedActivityLog.forLog(inputLog, attrKey, experiment);
         int activitiesSize = indexed.activitiesSize;
         if (Math.pow(activitiesSize + 1, kLength) + 2.0 > Integer.MAX_VALUE) {
             return RepairLog.run(null, inputLog, parameters);

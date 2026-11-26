@@ -3,19 +3,26 @@ package com.minersweeper.javaservice.evaluation.preprocessing;
 import com.minersweeper.javaservice.api.dto.PipelineRequest;
 import com.minersweeper.javaservice.evaluation.utils.ParameterReader;
 import com.minersweeper.javaservice.evaluation.utils.TextUtils;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClasses;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.classification.XEventNameClassifier;
+import org.deckfour.xes.factory.XFactory;
+import org.deckfour.xes.factory.XFactoryRegistry;
 import org.deckfour.xes.info.impl.XLogInfoImpl;
+import org.deckfour.xes.model.XEvent;
 import org.deckfour.xes.model.XLog;
+import org.deckfour.xes.model.XTrace;
 import org.processmining.filterd.parameters.ParameterOneFromSet;
 import org.processmining.filterd.parameters.ParameterValueFromRange;
 import org.processmining.filterd.tools.Toolbox;
@@ -36,6 +43,7 @@ public final class PreprocessingPipeline {
 
     private final PreprocessedLogCache cache;
     private final VariantFilter variantFilter = new VariantFilter();
+    private final List<CachedProjectionClasses> projectionClassesCache = new ArrayList<CachedProjectionClasses>();
 
     public PreprocessingPipeline() { this(defaultCacheBytes()); }
     public PreprocessingPipeline(long maxCacheBytes) { cache = new PreprocessedLogCache(maxCacheBytes); }
@@ -55,13 +63,24 @@ public final class PreprocessingPipeline {
     public Access applyWithCache(PluginContext context, XLog sourceLog, PipelineRequest request) throws Exception {
         if (sourceLog == null) throw new IllegalArgumentException("source log is required for preprocessing");
         if (steps(request).isEmpty()) return new Access(sourceLog, "none");
-        return cache.get(sourceLog, TextUtils.safe(request.experiment_id), cacheKey(request), () -> applyUncached(context, sourceLog, request));
+        return cache.get(sourceLog, TextUtils.safe(request.experiment_id), cacheKey(request), () -> applyUncached(context, sourceLog, request), true);
+    }
+
+    /** Returns an isolated XLog shell referencing immutable traces for read-only discovery, avoiding full event deep-cloning. */
+    public Access applyForDiscovery(PluginContext context, XLog sourceLog, PipelineRequest request) throws Exception {
+        if (sourceLog == null) throw new IllegalArgumentException("source log is required for preprocessing");
+        if (steps(request).isEmpty()) return new Access(sourceLog, "none");
+        return cache.get(sourceLog, TextUtils.safe(request.experiment_id), cacheKey(request), () -> applyUncached(context, sourceLog, request), false);
     }
 
     public void evictExperiment(String experiment) {
         String normalized = TextUtils.safe(experiment);
         cache.evictExperiment(normalized);
         variantFilter.evictExperiment(normalized);
+        IndexedActivityLog.evictExperiment(normalized);
+        synchronized (projectionClassesCache) {
+            projectionClassesCache.removeIf(entry -> entry.source.get() == null || Objects.equals(entry.experiment, normalized));
+        }
     }
 
     private static long defaultCacheBytes() {
@@ -99,16 +118,17 @@ public final class PreprocessingPipeline {
         }
 
         XLog current = sourceLog;
+        String experiment = TextUtils.safe(request.experiment_id);
         for (PipelineRequest.PreprocessingConfig preprocessing : preprocessings) {
             String key = normalizeKey(preprocessing == null ? null : preprocessing.key);
             if ("projection_filter".equals(key)) {
-                current = applyProjectionFilter(current, preprocessing);
+                current = applyProjectionFilter(current, preprocessing, experiment);
             } else if ("variant_filter".equals(key)) {
-                current = applyVariantFilter(current, preprocessing, TextUtils.safe(request.experiment_id));
+                current = applyVariantFilter(current, preprocessing, experiment);
             } else if ("repair_log_filter".equals(key)) {
-                current = applyRepairLogFilter(current, preprocessing);
+                current = applyRepairLogFilter(current, preprocessing, experiment);
             } else if ("matrix_filter".equals(key)) {
-                current = applyMatrixFilter(context, current, preprocessing);
+                current = applyMatrixFilter(context, current, preprocessing, experiment);
             } else {
                 throw new IllegalArgumentException("unsupported preprocessing key: " + key);
             }
@@ -134,7 +154,29 @@ public final class PreprocessingPipeline {
         return Collections.emptyList();
     }
 
-    private static XLog applyProjectionFilter(XLog inputLog, PipelineRequest.PreprocessingConfig preprocessing) {
+    private XEventClasses standardEventClasses(XLog inputLog, String experiment) {
+        synchronized (projectionClassesCache) {
+            for (Iterator<CachedProjectionClasses> it = projectionClassesCache.iterator(); it.hasNext();) {
+                CachedProjectionClasses entry = it.next();
+                XLog cached = entry.source.get();
+                if (cached == null) { it.remove(); continue; }
+                if (cached == inputLog && entry.traceCount == inputLog.size() && Objects.equals(entry.experiment, experiment)) {
+                    return entry.classes;
+                }
+            }
+        }
+        XEventClasses eventClasses = new XEventClasses(XLogInfoImpl.STANDARD_CLASSIFIER);
+        eventClasses.register(inputLog);
+        eventClasses.harmonizeIndices();
+        synchronized (projectionClassesCache) {
+            projectionClassesCache.removeIf(entry -> entry.source.get() == null);
+            while (projectionClassesCache.size() >= 16) projectionClassesCache.remove(0);
+            projectionClassesCache.add(new CachedProjectionClasses(inputLog, experiment, eventClasses));
+        }
+        return eventClasses;
+    }
+
+    private XLog applyProjectionFilter(XLog inputLog, PipelineRequest.PreprocessingConfig preprocessing, String experiment) {
         int keepThreshold = clampInt(
             ParameterReader.intParam(preprocessing.parameters, "keep_threshold_p", 50),
             0,
@@ -145,9 +187,7 @@ public final class PreprocessingPipeline {
         }
 
         // Projection uses only the standard event classes and their frequencies.
-        XEventClasses eventClasses = new XEventClasses(XLogInfoImpl.STANDARD_CLASSIFIER);
-        eventClasses.register(inputLog);
-        eventClasses.harmonizeIndices();
+        XEventClasses eventClasses = standardEventClasses(inputLog, experiment);
         if (eventClasses.getClasses().isEmpty()) {
             return (XLog) inputLog.clone();
         }
@@ -170,13 +210,42 @@ public final class PreprocessingPipeline {
         // its chosen/default argument, making every threshold a no-op.
         Set<String> chosen = new HashSet<String>(desiredEventClasses);
         XLog output = Toolbox.initializeLog(inputLog);
-        org.deckfour.xes.factory.XFactory factory = org.deckfour.xes.factory.XFactoryRegistry.instance().currentDefault();
-        for (org.deckfour.xes.model.XTrace trace : inputLog) {
-            com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
-            org.deckfour.xes.model.XTrace selected = factory.createTrace(trace.getAttributes());
-            for (org.deckfour.xes.model.XEvent event : trace) {
-                com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
-                if (chosen.contains(eventClasses.getClassOf(event).toString())) selected.add(event);
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        boolean allClassesChosen = chosen.size() == eventClasses.size();
+        for (int t = 0, tn = inputLog.size(); t < tn; t++) {
+            if ((t & 255) == 0) com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
+            XTrace trace = inputLog.get(t);
+            int n = trace.size();
+            if (n == 0) continue;
+            if (allClassesChosen) {
+                output.add(trace);
+                continue;
+            }
+            int firstDropped = -1;
+            for (int e = 0; e < n; e++) {
+                if ((e & 255) == 0) com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
+                XEvent event = trace.get(e);
+                String classId = XLogInfoImpl.STANDARD_CLASSIFIER.getClassIdentity(event);
+                String key = classId != null ? classId : eventClasses.getClassOf(event).toString();
+                if (!chosen.contains(key)) {
+                    firstDropped = e;
+                    break;
+                }
+            }
+            if (firstDropped < 0) {
+                output.add(trace);
+                continue;
+            }
+            XTrace selected = factory.createTrace(trace.getAttributes());
+            for (int e = 0; e < firstDropped; e++) {
+                selected.add(trace.get(e));
+            }
+            for (int e = firstDropped + 1; e < n; e++) {
+                if ((e & 255) == 0) com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
+                XEvent event = trace.get(e);
+                String classId = XLogInfoImpl.STANDARD_CLASSIFIER.getClassIdentity(event);
+                String key = classId != null ? classId : eventClasses.getClassOf(event).toString();
+                if (chosen.contains(key)) selected.add(event);
             }
             if (!selected.isEmpty()) output.add(selected);
         }
@@ -191,10 +260,12 @@ public final class PreprocessingPipeline {
     private static XLog applyMatrixFilter(
         PluginContext context,
         XLog sourceLog,
-        PipelineRequest.PreprocessingConfig preprocessing
+        PipelineRequest.PreprocessingConfig preprocessing,
+        String experiment
     ) {
+        boolean hadClassifiers = sourceLog.getClassifiers() != null && !sourceLog.getClassifiers().isEmpty();
         if (sourceLog.isEmpty()) {
-            return (XLog) sourceLog.clone();
+            return ensureClassifier(sourceLog);
         }
         int subsequenceLength = clampInt(
             ParameterReader.intParam(preprocessing.parameters, "subsequence_length_mf", 2),
@@ -206,18 +277,21 @@ public final class PreprocessingPipeline {
             0.0d,
             1.0d
         );
-        XLog workingLog = ensureClassifier(sourceLog);
         MatrixFilterParameter parameters = new MatrixFilterParameter();
         parameters.setProbabilityOfRemoval(probabilityOfRemoval);
         parameters.setSubsequenceLength(subsequenceLength);
-        XLog filteredLog = MatrixFilter.apply(workingLog, parameters);
-        return restoreClassifiers(filteredLog, workingLog);
+        XLog filteredLog = MatrixFilter.apply(sourceLog, parameters, experiment);
+        return restoreClassifiers(filteredLog, sourceLog, !hadClassifiers);
     }
 
-    private static XLog applyRepairLogFilter(XLog sourceLog, PipelineRequest.PreprocessingConfig preprocessing) {
-        XLog workingLog = ensureClassifier(sourceLog);
-        if (workingLog.isEmpty()) {
-            return (XLog) workingLog.clone();
+    private static XLog applyRepairLogFilter(
+        XLog sourceLog,
+        PipelineRequest.PreprocessingConfig preprocessing,
+        String experiment
+    ) {
+        boolean hadClassifiers = sourceLog.getClassifiers() != null && !sourceLog.getClassifiers().isEmpty();
+        if (sourceLog.isEmpty()) {
+            return ensureClassifier(sourceLog);
         }
         int windowSize = clampInt(
             ParameterReader.intParam(preprocessing.parameters, "subsequence_length_rl", 2),
@@ -232,8 +306,9 @@ public final class PreprocessingPipeline {
         MatrixFilterParameter parameters = new MatrixFilterParameter();
         parameters.setProbabilityOfRemoval(probabilityOfRemoval);
         parameters.setSubsequenceLength(windowSize);
-        XLog filteredLog = RepairLogFilter.apply(workingLog, parameters);
-        return restoreClassifiers(filteredLog, workingLog);
+        XLog workingLog = (sourceLog.size() < 2 || sourceLog.get(1).size() < 2) ? ensureClassifier(sourceLog) : sourceLog;
+        XLog filteredLog = RepairLogFilter.apply(workingLog, parameters, experiment);
+        return restoreClassifiers(filteredLog, sourceLog, !hadClassifiers);
     }
 
     private static XLog ensureClassifier(XLog sourceLog) {
@@ -245,7 +320,7 @@ public final class PreprocessingPipeline {
         return cloned;
     }
 
-    private static XLog restoreClassifiers(XLog filteredLog, XLog sourceLog) {
+    private static XLog restoreClassifiers(XLog filteredLog, XLog sourceLog, boolean addDefaultNameClassifier) {
         if (filteredLog == null) {
             return null;
         }
@@ -253,6 +328,9 @@ public final class PreprocessingPipeline {
             if (!filteredLog.getClassifiers().contains(classifier)) {
                 filteredLog.getClassifiers().add(classifier);
             }
+        }
+        if (addDefaultNameClassifier && filteredLog.getClassifiers().isEmpty()) {
+            filteredLog.getClassifiers().add(new XEventNameClassifier());
         }
         return filteredLog;
     }
@@ -277,5 +355,18 @@ public final class PreprocessingPipeline {
 
     private static double clampDouble(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private static final class CachedProjectionClasses {
+        final WeakReference<XLog> source;
+        final int traceCount;
+        final String experiment;
+        final XEventClasses classes;
+        CachedProjectionClasses(XLog source, String experiment, XEventClasses classes) {
+            this.source = new WeakReference<XLog>(source);
+            this.traceCount = source.size();
+            this.experiment = experiment;
+            this.classes = classes;
+        }
     }
 }

@@ -1,12 +1,15 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClasses;
@@ -24,6 +27,10 @@ import org.deckfour.xes.model.XTrace;
  * match LogFiltering's FilterBasedOnRelationMatrixK and RepairBasedOnWindows identically.
  */
 final class IndexedActivityLog {
+    private static final long MAX_CACHE_BYTES = 64L * 1024 * 1024;
+    private static final int MAX_CACHE_ENTRIES = 16;
+    private static final List<CacheEntry> CACHE = new ArrayList<CacheEntry>();
+
     final String attrKey;
     final String[] activities;
     final int activitiesSize;
@@ -31,6 +38,7 @@ final class IndexedActivityLog {
     final int[] traceVariants;
     final int[][] variantSequences;
     final int[] variantCounts;
+    final long estimatedBytes;
 
     private IndexedActivityLog(
         String attrKey,
@@ -38,7 +46,8 @@ final class IndexedActivityLog {
         int logSize,
         int[] traceVariants,
         int[][] variantSequences,
-        int[] variantCounts
+        int[] variantCounts,
+        long estimatedBytes
     ) {
         this.attrKey = attrKey;
         this.activities = activities;
@@ -47,6 +56,56 @@ final class IndexedActivityLog {
         this.traceVariants = traceVariants;
         this.variantSequences = variantSequences;
         this.variantCounts = variantCounts;
+        this.estimatedBytes = estimatedBytes;
+    }
+
+    static IndexedActivityLog forLog(XLog log, String attrKey, String experiment) {
+        if (log == null) {
+            return build(log, attrKey);
+        }
+        String exp = experiment == null ? "" : experiment;
+        synchronized (CACHE) {
+            for (Iterator<CacheEntry> it = CACHE.iterator(); it.hasNext();) {
+                CacheEntry entry = it.next();
+                XLog cached = entry.source.get();
+                if (cached == null) {
+                    it.remove();
+                    continue;
+                }
+                if (cached == log
+                    && entry.indexed.logSize == log.size()
+                    && attrKey.equals(entry.indexed.attrKey)
+                    && Objects.equals(entry.experiment, exp)) {
+                    return entry.indexed;
+                }
+            }
+        }
+        IndexedActivityLog built = build(log, attrKey);
+        if (built.estimatedBytes <= MAX_CACHE_BYTES) {
+            synchronized (CACHE) {
+                long used = 0L;
+                for (Iterator<CacheEntry> it = CACHE.iterator(); it.hasNext();) {
+                    CacheEntry entry = it.next();
+                    if (entry.source.get() == null) {
+                        it.remove();
+                    } else {
+                        used += entry.indexed.estimatedBytes;
+                    }
+                }
+                while (!CACHE.isEmpty() && (used + built.estimatedBytes > MAX_CACHE_BYTES || CACHE.size() >= MAX_CACHE_ENTRIES)) {
+                    used -= CACHE.remove(0).indexed.estimatedBytes;
+                }
+                CACHE.add(new CacheEntry(log, exp, built));
+            }
+        }
+        return built;
+    }
+
+    static void evictExperiment(String experiment) {
+        String exp = experiment == null ? "" : experiment;
+        synchronized (CACHE) {
+            CACHE.removeIf(entry -> entry.source.get() == null || Objects.equals(entry.experiment, exp));
+        }
     }
 
     static IndexedActivityLog build(XLog log, String attrKey) {
@@ -111,10 +170,12 @@ final class IndexedActivityLog {
         int numVariants = sequences.size();
         int[][] variantSequences = sequences.toArray(new int[numVariants][]);
         int[] variantCounts = new int[numVariants];
+        long estimatedBytes = 128L + 4L * traceCount + 4L * numVariants + 64L * activities.length;
         for (int i = 0; i < numVariants; i++) {
             variantCounts[i] = counts.get(i).intValue();
+            estimatedBytes += 24L + 4L * variantSequences[i].length;
         }
-        return new IndexedActivityLog(attrKey, activities, traceCount, traceVariants, variantSequences, variantCounts);
+        return new IndexedActivityLog(attrKey, activities, traceCount, traceVariants, variantSequences, variantCounts, estimatedBytes);
     }
 
     static double[] powers(int base, int maxLen) {
@@ -150,6 +211,18 @@ final class IndexedActivityLog {
         @Override
         public boolean equals(Object other) {
             return other instanceof IntSequence && Arrays.equals(values, ((IntSequence) other).values);
+        }
+    }
+
+    private static final class CacheEntry {
+        final WeakReference<XLog> source;
+        final String experiment;
+        final IndexedActivityLog indexed;
+
+        CacheEntry(XLog source, String experiment, IndexedActivityLog indexed) {
+            this.source = new WeakReference<XLog>(source);
+            this.experiment = experiment;
+            this.indexed = indexed;
         }
     }
 }
