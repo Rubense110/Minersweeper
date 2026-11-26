@@ -62,6 +62,28 @@ public class TokenReplayPerformanceTest {
         assertEquals(8002L, result.activatedTransitions()); assertEquals(2L, result.escapingEdges());
     }
 
+    @Test public void precisionCountsEquivalentCompletionLabelsOnce() {
+        Petrinet net = PetrinetFactory.newPetrinet("completion-labels");
+        Place place = net.addPlace("loop");
+        for (String label : Arrays.asList("A", "A+complete", "B")) {
+            Transition transition = net.addTransition(label);
+            net.addArc(place, transition);
+            net.addArc(transition, place);
+        }
+        Marking marking = new Marking();
+        marking.add(place);
+        XLog log = factory().createLog();
+        log.add(trace("A"));
+        log.add(trace("A+complete"));
+        TokenReplayPrecisionResult result = new TokenReplayPrecisionComputation(
+            log, engine(net, marking, marking), null
+        ).compute();
+
+        assertEquals(4L, result.replayedPrefixCount());
+        assertEquals(8L, result.activatedTransitions());
+        assertEquals(6L, result.escapingEdges());
+    }
+
     @Test public void cacheSharesStatisticsAndSeparatesClassifiers() {
         XLog log = factory().createLog(); log.add(trace("A", "B"));
         XEventClassifier name = new XEventNameClassifier();

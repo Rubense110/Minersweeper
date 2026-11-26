@@ -3,13 +3,13 @@ package com.minersweeper.javaservice.evaluation.conformance;
 import com.minersweeper.javaservice.app.logging.TimingTrace;
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import java.util.ArrayDeque;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.Set;
 import org.deckfour.xes.model.XLog;
 import org.processmining.models.semantics.petrinet.Marking;
 
 public class TokenReplayPrecisionComputation {
+    private static final String COMPLETE_SUFFIX = "+complete";
     private final XLog log;
     private final TokenReplayEngine engine;
     private final TimingTrace timing;
@@ -25,6 +25,7 @@ public class TokenReplayPrecisionComputation {
         LogReplayStatistics statistics = engine.statistics(log);
         long replayed = 0L, activatedCount = 0L, escapingCount = 0L, replayedEdges = 0L;
         ArrayDeque<Frame> stack = new ArrayDeque<Frame>();
+        Set<String> matchingLabels = new HashSet<String>();
         stack.push(new Frame(0, engine.initialPrefixMarking(), statistics));
         while (!stack.isEmpty()) {
             ExecutionChecks.check();
@@ -34,14 +35,22 @@ public class TokenReplayPrecisionComputation {
                 replayed += statistics.nodeCounts[frame.node];
                 Set<String> activated = normalize(engine.visibleActivitiesEventuallyEnabled(frame.marking));
                 if (!activated.isEmpty()) {
-                    Set<String> reflected = new LinkedHashSet<String>();
-                    for (int edge = statistics.childStarts[frame.node]; edge < statistics.childStarts[frame.node + 1]; edge++) {
-                        reflected.add(normalize(statistics.activities.get(statistics.nodeActivities[statistics.childNodes[edge]])));
+                    int first = statistics.childStarts[frame.node];
+                    int end = statistics.childStarts[frame.node + 1];
+                    int matchingCount = 0;
+                    if (end == first + 1) {
+                        matchingCount = activated.contains(childActivity(statistics, first)) ? 1 : 0;
+                    } else if (end > first) {
+                        matchingLabels.clear();
+                        for (int edge = first; edge < end; edge++) {
+                            String activity = childActivity(statistics, edge);
+                            if (activated.contains(activity)) matchingLabels.add(activity);
+                        }
+                        matchingCount = matchingLabels.size();
                     }
-                    long escaping = 0L;
-                    for (String activity : activated) if (!reflected.contains(activity)) escaping++;
-                    activatedCount += statistics.nodeCounts[frame.node] * activated.size();
-                    escapingCount += statistics.nodeCounts[frame.node] * escaping;
+                    long count = statistics.nodeCounts[frame.node];
+                    activatedCount += count * activated.size();
+                    escapingCount += count * (activated.size() - matchingCount);
                 }
             }
             if (frame.nextChild >= statistics.childStarts[frame.node + 1]) { stack.pop(); continue; }
@@ -62,14 +71,26 @@ public class TokenReplayPrecisionComputation {
         return result;
     }
 
-    private static Set<String> normalize(Set<String> activities) {
-        Set<String> normalized = new LinkedHashSet<String>();
-        for (String activity : activities) if (activity != null) normalized.add(normalize(activity));
-        return normalized;
+    private static String childActivity(LogReplayStatistics statistics, int edge) {
+        return normalize(statistics.activities.get(statistics.nodeActivities[statistics.childNodes[edge]]));
     }
+
+    private static Set<String> normalize(Set<String> activities) {
+        for (String activity : activities) {
+            if (activity == null || activity.endsWith(COMPLETE_SUFFIX)) {
+                Set<String> normalized = new HashSet<String>();
+                for (String raw : activities) {
+                    if (raw != null) normalized.add(normalize(raw));
+                }
+                return normalized;
+            }
+        }
+        return activities;
+    }
+
     private static String normalize(String activity) {
-        return activity.endsWith("+complete")
-            ? activity.substring(0, activity.length() - "+complete".length()) : activity;
+        return activity.endsWith(COMPLETE_SUFFIX)
+            ? activity.substring(0, activity.length() - COMPLETE_SUFFIX.length()) : activity;
     }
     private static final class Frame {
         final int node;
