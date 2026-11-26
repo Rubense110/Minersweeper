@@ -1,6 +1,8 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import gnu.trove.iterator.TIntIntIterator;
+import gnu.trove.map.hash.TIntIntHashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -60,11 +62,10 @@ final class RepairLogFilter {
 
         // Sparse counts: per context, map chCount -> count; plus dense summaryCount[ctx]
         int[] summaryCount = new int[numContexts];
-        @SuppressWarnings("unchecked")
-        Map<Integer, Integer>[] contextCounts = new HashMap[numContexts];
+        TIntIntHashMap[] contextCounts = new TIntIntHashMap[numContexts];
         Map<Integer, int[]> patternActivities = new HashMap<Integer, int[]>();
-        Map<Integer, Integer> patternLength = new HashMap<Integer, Integer>();
-        patternLength.put(Integer.valueOf(0), Integer.valueOf(0));
+        TIntIntHashMap patternLength = new TIntIntHashMap();
+        patternLength.put(0, 0);
 
         // Len = 0 (null pattern, chCount = 0)
         for (int v = 0; v < indexed.variantSequences.length; v++) {
@@ -99,7 +100,7 @@ final class RepairLogFilter {
                         System.arraycopy(seq, i, sub, 0, subLen);
                         patternActivities.put(chKey, sub);
                     }
-                    patternLength.put(chKey, Integer.valueOf(subLen));
+                    patternLength.put(ch, subLen);
 
                     int wB = (seq.length - 1 >= i + subLen) ? seq[i + subLen] : activitiesSize;
                     int wA = (i == 0) ? activitiesSize : seq[i - 1];
@@ -121,16 +122,17 @@ final class RepairLogFilter {
             if (sum <= frequentWindowThreshold) {
                 continue;
             }
-            Map<Integer, Integer> countsMap = contextCounts[ctx];
+            TIntIntHashMap countsMap = contextCounts[ctx];
             if (countsMap == null || countsMap.isEmpty()) {
                 continue;
             }
             double ctxProbThreshold = probOfRemoval * sum;
             int[] chKeys = new int[countsMap.size()];
             int nKeys = 0;
-            for (Map.Entry<Integer, Integer> entry : countsMap.entrySet()) {
-                if (entry.getValue().intValue() > ctxProbThreshold) {
-                    chKeys[nKeys++] = entry.getKey().intValue();
+            for (TIntIntIterator entry = countsMap.iterator(); entry.hasNext();) {
+                entry.advance();
+                if (entry.value() > ctxProbThreshold) {
+                    chKeys[nKeys++] = entry.key();
                 }
             }
             int[] bestForLen = new int[kLength + 1];
@@ -141,9 +143,8 @@ final class RepairLogFilter {
                 int[] lenArr = new int[nKeys];
                 for (int idx = 0; idx < nKeys; idx++) {
                     int ch = chKeys[idx];
-                    Integer key = Integer.valueOf(ch);
-                    freqArr[idx] = countsMap.get(key).intValue();
-                    lenArr[idx] = patternLength.get(key).intValue();
+                    freqArr[idx] = countsMap.get(ch);
+                    lenArr[idx] = patternLength.get(ch);
                 }
                 for (int anomalLen = 0; anomalLen <= kLength; anomalLen++) {
                     int tempMax = 0;
@@ -206,24 +207,18 @@ final class RepairLogFilter {
         return outputLog;
     }
 
-    private static void addContextCount(Map<Integer, Integer>[] contextCounts, int ctx, int ch, int delta) {
-        Map<Integer, Integer> map = contextCounts[ctx];
-        if (map == null) {
-            map = new HashMap<Integer, Integer>(8);
-            contextCounts[ctx] = map;
+    private static void addContextCount(TIntIntHashMap[] contextCounts, int ctx, int ch, int delta) {
+        TIntIntHashMap counts = contextCounts[ctx];
+        if (counts == null) {
+            counts = new TIntIntHashMap(8);
+            contextCounts[ctx] = counts;
         }
-        Integer key = Integer.valueOf(ch);
-        Integer prev = map.get(key);
-        map.put(key, Integer.valueOf(prev == null ? delta : prev.intValue() + delta));
+        counts.adjustOrPutValue(ch, delta, delta);
     }
 
-    private static int getContextCount(Map<Integer, Integer>[] contextCounts, int ctx, int ch) {
-        Map<Integer, Integer> map = contextCounts[ctx];
-        if (map == null) {
-            return 0;
-        }
-        Integer value = map.get(Integer.valueOf(ch));
-        return value == null ? 0 : value.intValue();
+    private static int getContextCount(TIntIntHashMap[] contextCounts, int ctx, int ch) {
+        TIntIntHashMap counts = contextCounts[ctx];
+        return counts == null ? 0 : counts.get(ch);
     }
 
     private static VariantPlan planVariant(
@@ -234,7 +229,7 @@ final class RepairLogFilter {
         double probOfRemoval,
         double[] powA,
         int[] summaryCount,
-        Map<Integer, Integer>[] contextCounts,
+        TIntIntHashMap[] contextCounts,
         int[][] bestReplacement,
         Map<Integer, int[]> patternActivities
     ) {
