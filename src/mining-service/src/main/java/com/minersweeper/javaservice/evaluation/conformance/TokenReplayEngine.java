@@ -98,12 +98,10 @@ public class TokenReplayEngine {
         ReplayOptions options = ReplayOptions.fitness();
         TraceReplay traceReplay = replayActivities(activities, options);
 
-        HiddenReplay finalReplay = reachFinalMarkingThroughHidden(traceReplay.marking);
-        Marking marking = finalReplay.marking;
-        Counts counts = traceReplay.counts.copy();
-        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>(traceReplay.activations);
-        counts.add(finalReplay.counts, 1);
-        mergeActivations(activations, finalReplay.activations, 1);
+        Marking marking = traceReplay.marking;
+        Counts counts = traceReplay.counts;
+        Map<Transition, Integer> activations = traceReplay.activations;
+        reachFinalMarkingThroughHidden(marking, counts, activations);
 
         long finalMissing = missingFinalTokens(marking);
         counts.missing += finalMissing;
@@ -284,11 +282,11 @@ public class TokenReplayEngine {
         return new HiddenReplay(marking, counts, activations);
     }
 
-    private HiddenReplay reachFinalMarkingThroughHidden(Marking sourceMarking) {
-        Marking marking = copyMarking(sourceMarking);
-        Counts counts = new Counts();
-        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
-
+    private void reachFinalMarkingThroughHidden(
+        Marking marking,
+        Counts counts,
+        Map<Transition, Integer> activations
+    ) {
         for (int iteration = 0; iteration < MAX_FINAL_MARKING_ITERATIONS && !hasFinalTokens(marking); iteration++) {
             ExecutionChecks.check();
             boolean changed = false;
@@ -304,7 +302,7 @@ public class TokenReplayEngine {
                         break;
                     }
                     if (hasFinalTokens(marking)) {
-                        return new HiddenReplay(marking, counts, activations);
+                        return;
                     }
                 }
             }
@@ -312,8 +310,6 @@ public class TokenReplayEngine {
                 break;
             }
         }
-
-        return new HiddenReplay(marking, counts, activations);
     }
 
     private List<List<Transition>> hiddenPathsToMissingPlaces(Transition target, Marking marking) {
@@ -635,15 +631,6 @@ public class TokenReplayEngine {
             consumed += other.consumed * multiplicity;
             remaining += other.remaining * multiplicity;
             produced += other.produced * multiplicity;
-        }
-
-        Counts copy() {
-            Counts copy = new Counts();
-            copy.missing = missing;
-            copy.consumed = consumed;
-            copy.remaining = remaining;
-            copy.produced = produced;
-            return copy;
         }
     }
 
