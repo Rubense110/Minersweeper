@@ -89,15 +89,35 @@ class SeededPolynomialMutation(PolynomialMutation):
 class SeededSBXCrossover(SBXCrossover):
     __EPS = 1.0e-14
 
-    def __init__(self, probability: float, distribution_index: float, rng: random.Random):
+    def __init__(
+        self,
+        probability: float,
+        distribution_index: float,
+        rng: random.Random,
+        discarded_attributes: tuple[str, ...] = (),
+    ):
         super().__init__(probability=probability, distribution_index=distribution_index)
         self.rng = rng
+        self.discarded_attributes = frozenset(discarded_attributes)
 
     def execute(self, parents: List[Any]) -> List[Any]:
         if len(parents) != 2:
             raise ValueError("The number of parents is not two: {}".format(len(parents)))
 
-        offspring = copy.deepcopy(parents)
+        # Seed deepcopy with just the attributes that survive reevaluation.
+        # The shared memo preserves aliases, including repeated parent references.
+        memo = {}
+        if self.discarded_attributes:
+            for parent in parents:
+                attrs = parent.attributes
+                if id(attrs) not in memo:
+                    memo[id(attrs)] = {}
+                    memo[id(attrs)].update(
+                        (key, copy.deepcopy(value, memo))
+                        for key, value in attrs.items()
+                        if key not in self.discarded_attributes
+                    )
+        offspring = copy.deepcopy(parents, memo)
         if self.rng.random() <= self.probability:
             parent0_variables = getattr(parents[0], "_variables", parents[0].variables)
             parent1_variables = getattr(parents[1], "_variables", parents[1].variables)
@@ -329,6 +349,10 @@ class PipelineNSGAIIIOptimizer:
                 probability=crossover_probability,
                 distribution_index=crossover_distribution_index,
                 rng=self.rng,
+                discarded_attributes=(
+                    self.problem.reevaluated_attributes()
+                    if isinstance(self.problem, PipelineOptimizationProblem) else ()
+                ),
             ),
             selection=SeededBinaryTournamentSelection(self.rng),
             termination_criterion=StoppingByEvaluations(max_evaluations=max_evaluations),

@@ -183,6 +183,30 @@ class PipelineNSGAIIIOptimizerTest(test_support.OptimizerTestCase):
 
         self.assertNotEqual([0.5, 0.5], mutation_target.variables)
 
+    def test_reevaluation_does_not_copy_parent_evaluation_payload(self):
+        class EvaluationPayload:
+            def __deepcopy__(self, memo):
+                raise AssertionError("discarded evaluation payload was copied")
+
+        parent = FloatSolution([0.0], [1.0], 2, 0)
+        parent.variables = [0.3]
+        parent.attributes.update(metrics=EvaluationPayload(), retained={"values": [1]})
+        crossover = SeededSBXCrossover(
+            probability=1.0,
+            distribution_index=20.0,
+            rng=random.Random(7),
+            discarded_attributes=PipelineOptimizationProblem.reevaluated_attributes(),
+        )
+
+        first, second = crossover.execute([parent, parent])
+
+        self.assertIs(first, second)
+        self.assertEqual(parent.variables, first.variables)
+        self.assertIn("metrics", parent.attributes)
+        self.assertNotIn("metrics", first.attributes)
+        self.assertEqual(parent.attributes["retained"], first.attributes["retained"])
+        self.assertIsNot(parent.attributes["retained"], first.attributes["retained"])
+
     def test_seeded_optimizer_reproduces_final_population(self):
         def run_once():
             problem = self._build_problem(seed=42)

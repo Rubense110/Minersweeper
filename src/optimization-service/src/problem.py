@@ -357,11 +357,15 @@ class PipelineOptimizationProblem(FloatProblem):
             self.evaluator.raise_if_cancel_requested()
 
     @classmethod
+    def reevaluated_attributes(cls) -> tuple[str, ...]:
+        return cls._EVALUATION_ATTRIBUTE_KEYS
+
+    @classmethod
     def _clear_evaluation_state(cls, solution: FloatSolution) -> None:
         attributes = getattr(solution, "attributes", None)
         if attributes is None:
             return
-        for key in cls._EVALUATION_ATTRIBUTE_KEYS:
+        for key in cls.reevaluated_attributes():
             attributes.pop(key, None)
 
     def _notify_evaluation(self, solution: FloatSolution, result: Dict[str, Any], *, cache_hit: bool) -> None:
