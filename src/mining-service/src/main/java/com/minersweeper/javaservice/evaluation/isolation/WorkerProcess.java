@@ -19,6 +19,7 @@ final class WorkerProcess {
     volatile long pid;
     volatile String generation;
     volatile boolean recovering;
+    volatile String lastLogKey;
     private BufferedWriter commands;
 
     WorkerProcess(WorkerPoolConfig config, Path root, Path logsRoot) {
@@ -28,6 +29,7 @@ final class WorkerProcess {
     synchronized void start(BooleanSupplier cancelled) throws Exception {
         if (process != null && process.isAlive()) return;
         if (process != null) stop();
+        lastLogKey = null;
         generation = UUID.randomUUID().toString();
         home = Files.createDirectories(root.resolve(generation));
         List<String> command = new ArrayList<String>(Arrays.asList("setsid", "--",
@@ -83,6 +85,7 @@ final class WorkerProcess {
     }
 
     synchronized void stop() throws Exception {
+        lastLogKey = null;
         if (process == null) return;
         long ownedPid = pid;
         long deadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.killMs);

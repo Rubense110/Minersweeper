@@ -26,6 +26,7 @@ public final class IsolatedWorkerFixture {
                     Arrays.asList(new ArtifactBulkResponse.MarkingEntry("pf",3)),
                     Arrays.asList(Arrays.asList(new ArtifactBulkResponse.MarkingEntry("pf",3)),Collections.emptyList()),
                     Arrays.asList(new ArtifactBulkResponse.TransitionEntry("t","route",true)));
+                r.result.discovery_metadata = Collections.singletonMap("worker_generation", home.getFileName().toString());
                 if ("hang-and-break-replacement".equals(c.request.log_path)) Files.write(home.getParent().resolve("fail-next-start"),new byte[]{1});
                 if (c.request.log_path.startsWith("hang")) {
                     new ProcessBuilder("sleep","300").start();

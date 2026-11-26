@@ -127,6 +127,23 @@ public class WorkerPoolEvaluatorTest {
             assertNotNull(pool.evaluate(request("next","ok")));
         }
     }
+    @Test(timeout = 30000) public void idleWorkerWithWarmLogIsPreferred() throws Exception {
+        Path root = temporary.newFolder().toPath();
+        ArtifactStore store = new ArtifactStore(root.resolve("stable").toString());
+        try (WorkerPoolEvaluator pool = new WorkerPoolEvaluator(store, root, root.resolve("workers"), config(2, 3000))) {
+            EvaluationResult first = pool.evaluate(request("first", "ok"));
+            PipelineRequest second = request("second", "ok");
+            second.experiment_id = "other";
+            EvaluationResult other = pool.evaluate(second);
+            PipelineRequest third = request("third", "ok");
+            third.experiment_id = second.experiment_id;
+            EvaluationResult repeated = pool.evaluate(third);
+
+            assertNotEquals(first.discovery_metadata, other.discovery_metadata);
+            assertEquals(other.discovery_metadata, repeated.discovery_metadata);
+        }
+    }
+
     @Test(timeout = 30000) public void cleanupRetiresExperimentButNotOtherExperiments() throws Exception {
         Path root=temporary.newFolder().toPath();
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,1000))) {

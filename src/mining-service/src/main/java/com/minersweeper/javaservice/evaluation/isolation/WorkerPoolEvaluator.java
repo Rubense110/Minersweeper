@@ -85,10 +85,11 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         WorkerProcess worker = null;
         boolean reusable = true;
         try {
+            String logKey = key(request.experiment_id, request.log_path);
             long deadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.queueMs);
             while (worker == null) {
                 checkAvailable(); checkCancelled(task);
-                worker = idle.poll(20, TimeUnit.MILLISECONDS);
+                worker = pollIdle(logKey);
                 if (worker == null && System.nanoTime()>=deadline) throw new Unavailable("Isolated evaluator admission timed out", null);
             }
             try {
@@ -96,6 +97,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                 cleanCaches(worker, task);
                 checkCancelled(task);
                 WorkerProtocol.Command command = new WorkerProtocol.Command(); command.request = request;
+                worker.lastLogKey = null;
                 Path file = worker.send(command);
                 long executionDeadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.evaluationMs);
                 WorkerProtocol.Reply reply = null;
@@ -133,6 +135,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                     checkCancelled(task);
                     artifacts.publishFrom(worker.home.resolve("artifacts"), reply.result.experiment_id, reply.result.evaluation_id);
                 }
+                worker.lastLogKey = logKey;
                 return reply.result;
             } catch (ExperimentCancelledException error) {
                 try { worker.stop(); }
@@ -150,6 +153,16 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
             if (worker != null && reusable && unavailable == null && !closed) idle.offer(worker);
             admission.release();
         }
+    }
+
+    private WorkerProcess pollIdle(String logKey) throws InterruptedException {
+        // Favor a warm worker only when it is available now. Busy workers never delay admission.
+        if (config.workers > 1) {
+            for (WorkerProcess worker : idle) {
+                if (logKey.equals(worker.lastLogKey) && idle.remove(worker)) return worker;
+            }
+        }
+        return idle.poll(20, TimeUnit.MILLISECONDS);
     }
 
     private void replace(WorkerProcess worker, Task task) throws Unavailable {
