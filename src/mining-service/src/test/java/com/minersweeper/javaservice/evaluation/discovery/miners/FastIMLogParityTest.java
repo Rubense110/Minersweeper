@@ -1,0 +1,121 @@
+package com.minersweeper.javaservice.evaluation.discovery.miners;
+
+import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
+import java.util.ArrayList;
+import java.util.Random;
+import org.deckfour.xes.classification.XEventClassifier;
+import org.deckfour.xes.classification.XEventNameClassifier;
+import org.deckfour.xes.extension.std.XConceptExtension;
+import org.deckfour.xes.extension.std.XLifecycleExtension;
+import org.deckfour.xes.factory.XFactory;
+import org.deckfour.xes.factory.XFactoryRegistry;
+import org.deckfour.xes.model.XEvent;
+import org.deckfour.xes.model.XLog;
+import org.deckfour.xes.model.XTrace;
+import org.junit.Assert;
+import org.junit.Test;
+import org.processmining.acceptingpetrinet.models.AcceptingPetriNet;
+import org.processmining.framework.packages.PackageManager.Canceller;
+import org.processmining.plugins.InductiveMiner.mining.logs.LifeCycleClassifier;
+import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier;
+import org.processmining.plugins.inductiveminer2.logs.IMLog;
+import org.processmining.plugins.inductiveminer2.logs.IMLogImpl;
+import org.processmining.plugins.inductiveminer2.logs.IMLogImplPartialTraces;
+import org.processmining.plugins.inductiveminer2.mining.MiningParametersAbstract;
+import org.processmining.plugins.inductiveminer2.plugins.InductiveMinerPlugin;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIM;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIMInfrequent;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIMInfrequentLifeCycle;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIMInfrequentPartialTraces;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIMInfrequentPartialTracesAli;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIMLifeCycle;
+import org.processmining.plugins.inductiveminer2.variants.MiningParametersIMPartialTraces;
+
+public class FastIMLogParityTest {
+    private static final Canceller NEVER_CANCELLED = new Canceller() {
+        @Override public boolean isCancelled() { return false; }
+    };
+
+    private static XLog randomLog(long seed, int traces, int alphabet, boolean partialFlags, boolean startComplete) {
+        Random rng = new Random(seed);
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XConceptExtension xc = XConceptExtension.instance();
+        XLifecycleExtension xl = XLifecycleExtension.instance();
+        XLog log = factory.createLog();
+        log.getClassifiers().add(new XEventNameClassifier());
+        for (int t = 0; t < traces; t++) {
+            XTrace trace = factory.createTrace();
+            xc.assignName(trace, "c" + t);
+            if (partialFlags) {
+                trace.getAttributes().put("startReliable", factory.createAttributeBoolean("startReliable", rng.nextBoolean(), null));
+                trace.getAttributes().put("endReliable", factory.createAttributeBoolean("endReliable", rng.nextBoolean(), null));
+            }
+            int len = 1 + rng.nextInt(12);
+            for (int e = 0; e < len; e++) {
+                String act = "A" + rng.nextInt(alphabet);
+                if (startComplete && rng.nextInt(3) == 0) {
+                    XEvent st = factory.createEvent();
+                    xc.assignName(st, act);
+                    xl.assignTransition(st, "start");
+                    trace.add(st);
+                }
+                XEvent co = factory.createEvent();
+                xc.assignName(co, act);
+                xl.assignTransition(co, "complete");
+                trace.add(co);
+            }
+            log.add(trace);
+        }
+        return log;
+    }
+
+    private static String semanticHash(AcceptingPetriNet apn) {
+        return new CanonicalNetOrder(
+            apn.getNet(), apn.getInitialMarking(), new ArrayList<>(apn.getFinalMarkings())
+        ).semanticHash();
+    }
+
+    @Test
+    public void allSevenInductiveMinerVariantsMatchReferenceIMLogExactly() throws Exception {
+        XEventClassifier classifier = new XEventNameClassifier();
+        XLifeCycleClassifier lc = new LifeCycleClassifier();
+
+        MiningParametersAbstract[] variants = new MiningParametersAbstract[] {
+            new MiningParametersIM(),
+            new MiningParametersIMInfrequent(),
+            new MiningParametersIMLifeCycle(),
+            new MiningParametersIMInfrequentLifeCycle(),
+            new MiningParametersIMPartialTraces(),
+            new MiningParametersIMInfrequentPartialTraces(),
+            new MiningParametersIMInfrequentPartialTracesAli(),
+        };
+        boolean[] isPartial = {false, false, false, false, true, true, true};
+
+        for (int s = 0; s < 5; s++) {
+            XLog log = randomLog(777000L + s, 80, 5 + (s % 4), (s % 2) == 1, (s % 2) == 0);
+            for (int v = 0; v < variants.length; v++) {
+                MiningParametersAbstract params = variants[v];
+                params.setClassifier(classifier);
+                params.setNoiseThreshold(0.2f);
+                params.setDebug(false);
+                params.setUseMultithreading(false);
+
+                IMLog refLog = isPartial[v]
+                    ? new IMLogImplPartialTraces(log, classifier, lc)
+                    : new IMLogImpl(log, classifier, lc);
+                IMLog fastLog = isPartial[v]
+                    ? new FastIMLogPartialTraces(log, classifier, lc)
+                    : new FastIMLog(log, classifier, lc);
+
+                AcceptingPetriNet expected = InductiveMinerPlugin.minePetriNet(refLog, params, NEVER_CANCELLED);
+                AcceptingPetriNet actual = InductiveMinerPlugin.minePetriNet(fastLog, params, NEVER_CANCELLED);
+
+                Assert.assertEquals(
+                    "Mismatch for variant=" + params.getClass().getSimpleName() + " seed=" + s,
+                    semanticHash(expected),
+                    semanticHash(actual)
+                );
+            }
+        }
+    }
+}

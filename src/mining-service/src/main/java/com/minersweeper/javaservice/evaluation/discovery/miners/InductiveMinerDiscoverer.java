@@ -18,8 +18,6 @@ import org.processmining.framework.plugin.PluginContext;
 import org.processmining.plugins.InductiveMiner.mining.logs.LifeCycleClassifier;
 import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier;
 import org.processmining.plugins.inductiveminer2.logs.IMLog;
-import org.processmining.plugins.inductiveminer2.logs.IMLogImpl;
-import org.processmining.plugins.inductiveminer2.logs.IMLogImplPartialTraces;
 import org.processmining.plugins.inductiveminer2.mining.MiningParameters;
 import org.processmining.plugins.inductiveminer2.mining.MiningParametersAbstract;
 import org.processmining.plugins.inductiveminer2.plugins.InductiveMinerPlugin;
@@ -64,8 +62,8 @@ public final class InductiveMinerDiscoverer implements MinerDiscoverer {
         XLifeCycleClassifier lifeCycleClassifier = new LifeCycleClassifier();
         boolean usePartialTraces = TextUtils.safe(request.pipeline.miner.variant).toLowerCase().contains("partial traces");
         IMLog imLog = usePartialTraces
-            ? new IMLogImplPartialTraces(log, classifier, lifeCycleClassifier)
-            : new IMLogImpl(log, classifier, lifeCycleClassifier);
+            ? new FastIMLogPartialTraces(log, classifier, lifeCycleClassifier)
+            : new FastIMLog(log, classifier, lifeCycleClassifier);
 
         final ExperimentExecutionRegistry.CancellationCheck cancellation = executionRegistry == null
             ? null : executionRegistry.cancellationCheck(request.experiment_id, request.request_id);
