@@ -14,7 +14,6 @@ import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClasses;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.classification.XEventNameClassifier;
-import org.deckfour.xes.info.XLogInfo;
 import org.deckfour.xes.info.impl.XLogInfoImpl;
 import org.deckfour.xes.model.XLog;
 import org.processmining.filterd.parameters.ParameterOneFromSet;
@@ -147,9 +146,11 @@ public final class PreprocessingPipeline {
             return (XLog) inputLog.clone();
         }
 
-        XLogInfo logInfo = XLogInfoImpl.create(inputLog, XLogInfoImpl.STANDARD_CLASSIFIER);
-        XEventClasses eventClasses = logInfo.getEventClasses();
-        if (eventClasses == null || eventClasses.getClasses().isEmpty()) {
+        // Projection uses only the standard event classes and their frequencies.
+        XEventClasses eventClasses = new XEventClasses(XLogInfoImpl.STANDARD_CLASSIFIER);
+        eventClasses.register(inputLog);
+        eventClasses.harmonizeIndices();
+        if (eventClasses.getClasses().isEmpty()) {
             return (XLog) inputLog.clone();
         }
 
