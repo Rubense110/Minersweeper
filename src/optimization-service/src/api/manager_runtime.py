@@ -5,7 +5,9 @@ import hashlib
 import platform
 import threading
 import traceback
+from bisect import bisect_right
 from importlib.metadata import version
+from operator import itemgetter
 from typing import Any, Dict
 
 from execution_control import JobCancelled, EvaluationTerminationUnconfirmed, ReproducibilityError, EvaluationInfrastructureError
@@ -20,8 +22,13 @@ from .provenance import configured_revision, file_sha256, optimizer_source_sha25
 from .serialization import _count_failed_solutions, _non_dominated_evaluation_ids, _pipeline_for_log, _serialize_solution
 
 
-def _interval_evaluation_stats(events: list[Dict[str, Any]], start: int, end: int) -> Dict[str, int]:
-    interval = [event for event in events if start < event["evaluations_done"] <= end]
+def _interval_evaluation_stats(
+    sorted_events: list[Dict[str, Any]], start: int, end: int
+) -> Dict[str, int]:
+    evaluation_number = itemgetter("evaluations_done")
+    first = bisect_right(sorted_events, start, key=evaluation_number)
+    last = bisect_right(sorted_events, end, lo=first, key=evaluation_number)
+    interval = sorted_events[first:last]
     return {
         "attempts_since_previous": len(interval),
         "cache_hits_since_previous": sum(event["cache_hit"] for event in interval),
@@ -184,8 +191,6 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
                 "evaluation_policy_version": event.get("evaluation_policy_version"),
                 "model_semantic_sha256": event.get("model_semantic_sha256"),
                 "evaluation_environment": event.get("evaluation_environment"),
-                "discovery_metadata": event.get("discovery_metadata"),
-                "familiarity": event.get("familiarity"),
             })
         update_progress(manager, job_id, evaluations_done)
         try:

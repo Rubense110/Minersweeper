@@ -72,10 +72,10 @@ class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
 
     def test_counts_attempts_not_only_population_survivors(self):
         events = [
-            {"evaluations_done": 3, "cache_hit": False, "has_error": True, "pipeline_key": "C"},
             {"evaluations_done": 1, "cache_hit": False, "has_error": False, "pipeline_key": "A"},
             {"evaluations_done": 2, "cache_hit": True, "has_error": False, "pipeline_key": "A"},
-            {"evaluations_done": 4, "cache_hit": False, "has_error": False, "pipeline_key": "D"},
+            {"evaluations_done": 3, "cache_hit": False, "has_error": True, "pipeline_key": "C"},
+            {"evaluations_done": 6, "cache_hit": False, "has_error": False, "pipeline_key": "D"},
         ]
 
         self.assertEqual({
@@ -89,7 +89,8 @@ class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
             "cache_hits_since_previous": 0,
             "errors_since_previous": 1,
             "unique_pipelines_since_previous": 2,
-        }, _interval_evaluation_stats(events, 2, 4))
+        }, _interval_evaluation_stats(events, 2, 6))
+        self.assertEqual(0, _interval_evaluation_stats(events, 3, 5)["attempts_since_previous"])
 
     def test_previous_evaluation_policy_is_preserved_but_not_announced_as_controlled(self):
         result = self._run({
