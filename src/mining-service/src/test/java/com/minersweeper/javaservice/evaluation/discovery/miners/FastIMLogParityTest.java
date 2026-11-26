@@ -2,6 +2,7 @@ package com.minersweeper.javaservice.evaluation.discovery.miners;
 
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.classification.XEventNameClassifier;
@@ -18,7 +19,10 @@ import org.processmining.acceptingpetrinet.models.AcceptingPetriNet;
 import org.processmining.framework.packages.PackageManager.Canceller;
 import org.processmining.plugins.InductiveMiner.mining.logs.LifeCycleClassifier;
 import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier;
+import org.processmining.plugins.inductiveminer2.loginfo.IMLog2IMLogInfoPartialTraces;
+import org.processmining.plugins.inductiveminer2.loginfo.IMLogInfo;
 import org.processmining.plugins.inductiveminer2.logs.IMLog;
+import org.processmining.plugins.inductiveminer2.logs.IMTrace;
 import org.processmining.plugins.inductiveminer2.logs.IMLogImpl;
 import org.processmining.plugins.inductiveminer2.logs.IMLogImplPartialTraces;
 import org.processmining.plugins.inductiveminer2.mining.MiningParametersAbstract;
@@ -88,6 +92,61 @@ public class FastIMLogParityTest {
         }, true).createLogInfo(log);
 
         Assert.assertTrue(called[0]);
+    }
+
+    @Test
+    public void emptyPartialTracesFollowUpstreamReliabilityRules() {
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XEventClassifier classifier = new XEventNameClassifier();
+        XLifeCycleClassifier lifecycle = new LifeCycleClassifier();
+        IMLog2IMLogInfoPartialTraces reference = new IMLog2IMLogInfoPartialTraces();
+        for (boolean start : new boolean[]{false, true}) {
+            for (boolean end : new boolean[]{false, true}) {
+                XLog source = factory.createLog();
+                XTrace trace = factory.createTrace();
+                trace.getAttributes().put("startReliable", factory.createAttributeBoolean("startReliable", start, null));
+                trace.getAttributes().put("endReliable", factory.createAttributeBoolean("endReliable", end, null));
+                source.add(trace);
+                IMLogInfo expected = reference.createLogInfo(new IMLogImplPartialTraces(source, classifier, lifecycle));
+                IMLogInfo actual = FastIMLogInfo.withFallback(reference, true)
+                    .createLogInfo(new FastIMLogPartialTraces(source, classifier, lifecycle));
+                Assert.assertEquals(expected.getNumberOfTraces(), actual.getNumberOfTraces());
+                Assert.assertEquals(expected.getNumberOfEvents(), actual.getNumberOfEvents());
+                Assert.assertEquals(expected.getDfg().getNumberOfEmptyTraces(), actual.getDfg().getNumberOfEmptyTraces());
+            }
+        }
+    }
+
+    @Test
+    public void splitRemoveEventCloneAndRemoveTraceMatchUpstream() {
+        XLog source = randomLog(22, 3, 3, false, false);
+        while (source.get(0).size() < 3) source.get(0).add(source.get(0).get(0));
+        XEventClassifier classifier = new XEventNameClassifier();
+        XLifeCycleClassifier lifecycle = new LifeCycleClassifier();
+        IMLog reference = new IMLogImpl(source, classifier, lifecycle);
+        IMLog candidate = new FastIMLog(source, classifier, lifecycle);
+        int referencePrefix = reference.splitTrace(0, 2);
+        int candidatePrefix = candidate.splitTrace(0, 2);
+        reference.removeEvent(referencePrefix, 1);
+        candidate.removeEvent(candidatePrefix, 1);
+        Assert.assertEquals(traces(reference), traces(candidate));
+
+        IMLog referenceCopy = reference.clone();
+        IMLog candidateCopy = candidate.clone();
+        referenceCopy.removeTrace(referencePrefix);
+        candidateCopy.removeTrace(candidatePrefix);
+        Assert.assertEquals(traces(referenceCopy), traces(candidateCopy));
+        Assert.assertEquals(traces(reference), traces(candidate));
+    }
+
+    private static List<List<Integer>> traces(IMLog log) {
+        List<List<Integer>> traces = new ArrayList<>();
+        for (IMTrace trace : log) {
+            List<Integer> activities = new ArrayList<>();
+            for (int i = 0; i < trace.size(); i++) activities.add(trace.getActivityIndex(i));
+            traces.add(activities);
+        }
+        return traces;
     }
 
     @Test

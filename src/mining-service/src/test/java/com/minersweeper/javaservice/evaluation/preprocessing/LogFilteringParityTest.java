@@ -115,4 +115,40 @@ public class LogFilteringParityTest {
             Assert.assertEquals("RepairLogFilter mutated source log", beforeXml, serialize(source));
         }
     }
+    @Test
+    public void repairMatchesDependencyForSingleEventsAndShortFallbacks() throws Exception {
+        MatrixFilterParameter params = new MatrixFilterParameter();
+        params.setSubsequenceLength(2);
+        XLog mixed = randomLog(13, 6, 4, 2, 4);
+        XLog oneEvent = randomLog(14, 1, 4, 1, 1);
+        mixed.add(oneEvent.get(0));
+        XLog shortSecond = randomLog(15, 2, 4, 2, 2);
+        shortSecond.set(1, oneEvent.get(0));
+        for (XLog source : new XLog[]{mixed, oneEvent, shortSecond}) {
+            Assert.assertEquals(outcome(() -> RepairLog.run(null, source, params)),
+                outcome(() -> RepairLogFilter.apply(source, params)));
+        }
+    }
+
+    @Test
+    public void emptyTraceMatchesDependencyOutcome() throws Exception {
+        XLog source = randomLog(16, 6, 4, 2, 4);
+        source.add(XFactoryRegistry.instance().currentDefault().createTrace());
+        MatrixFilterParameter params = new MatrixFilterParameter();
+        params.setSubsequenceLength(2);
+        Assert.assertEquals(outcome(() -> FilterBasedOnRelationMatrixK.apply(source, params)),
+            outcome(() -> MatrixFilter.apply(source, params)));
+        Assert.assertEquals(outcome(() -> RepairLog.run(null, source, params)),
+            outcome(() -> RepairLogFilter.apply(source, params)));
+    }
+
+    private static String outcome(java.util.concurrent.Callable<XLog> filter) throws Exception {
+        XLog result;
+        try {
+            result = filter.call();
+        } catch (RuntimeException failure) {
+            return failure.getClass().getName();
+        }
+        return serialize(result);
+    }
 }

@@ -1,6 +1,8 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.api.dto.PipelineRequest;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -157,7 +159,7 @@ public class PreprocessingReuseTest {
     }
     @Test public void budgetEvictsAndOversizedOutputsArePrivate() throws Exception {
         XLog source = tiny();
-        long bytes = PreprocessedLogCache.estimateBytes(source, Long.MAX_VALUE);
+        long bytes = PreprocessedLogCache.estimateBytes(source, Long.MAX_VALUE) + 64L + 20L * source.size();
         PreprocessedLogCache cache = new PreprocessedLogCache(bytes);
         Assert.assertEquals("miss", cache.get(source, "test", "a", () -> (XLog) source.clone()).cacheStatus());
         Assert.assertEquals("miss", cache.get(source, "test", "b", () -> (XLog) source.clone()).cacheStatus());
@@ -172,6 +174,71 @@ public class PreprocessingReuseTest {
         cache.evictExperiment("test");
         Assert.assertEquals(0, cache.retainedBytes());
     }
+    @Test public void traceIndexIsWeakBoundedAndPurgedWithItsSource() throws Exception {
+        PreprocessedLogCache cache = new PreprocessedLogCache(1024 * 1024);
+        Field indexesField = PreprocessedLogCache.class.getDeclaredField("traceIndexes");
+        indexesField.setAccessible(true);
+        List<?> indexes = (List<?>) indexesField.get(cache);
+        XLog first = tiny();
+        XLog second = tiny();
+        for (XLog source : Arrays.asList(first, second)) {
+            XLog selected = log();
+            selected.add(source.get(1));
+            Assert.assertEquals("miss", cache.get(source, "test", "filter", () -> selected).cacheStatus());
+            Assert.assertEquals(1, indexes.size());
+        }
+        Object index = indexes.get(0);
+        Field positions = index.getClass().getDeclaredField("positions");
+        positions.setAccessible(true);
+        Assert.assertTrue("the index must not keep source traces alive", positions.get(index) instanceof WeakReference);
+        Field source = index.getClass().getDeclaredField("source");
+        source.setAccessible(true);
+        Assert.assertSame(second, ((WeakReference<?>) source.get(index)).get());
+        ((WeakReference<?>) source.get(index)).clear();
+        Assert.assertEquals(2, cache.size());
+        Assert.assertTrue(indexes.isEmpty());
+    }
+
+    @Test public void bypassesIsolateMutableResults() throws Exception {
+        XLog source = tiny();
+        for (long budget : new long[]{0, 1}) {
+            PreprocessedLogCache cache = new PreprocessedLogCache(budget);
+            PreprocessingPipeline.Access result = cache.get(source, "test", "filter", () -> source);
+            Assert.assertEquals(budget == 0 ? "disabled" : "bypass_size", result.cacheStatus());
+            ((XAttributeLiteral) result.log().get(0).get(0).getAttributes().get("concept:name")).setValue("changed");
+            Assert.assertEquals("A", source.get(0).get(0).getAttributes().get("concept:name").toString());
+            Assert.assertSame(source, cache.get(source, "test", "filter", () -> source, false).log());
+        }
+    }
+
+    @Test public void projectionHandlesEmptyTracesAcrossThresholdsAndEviction() throws Exception {
+        XLog source = log(new String[]{}, new String[]{"A", "A", "A"}, new String[]{"B"});
+        PreprocessingPipeline pipeline = new PreprocessingPipeline(1024 * 1024);
+        Field field = PreprocessingPipeline.class.getDeclaredField("projectionClassesCache");
+        field.setAccessible(true);
+        List<?> cache = (List<?>) field.get(pipeline);
+        for (int threshold : new int[]{0, 50, 100}) {
+            PipelineRequest request = request("projection_filter", "keep_threshold_p", threshold);
+            if (threshold == 100) {
+                Assert.assertEquals(Arrays.asList("case1", "case2"), cases(pipeline.apply(null, source, request)));
+            } else if (threshold == 50) {
+                Assert.assertEquals(Collections.singletonList("case1"), cases(pipeline.apply(null, source, request)));
+            } else {
+                try {
+                    pipeline.apply(null, source, request);
+                    Assert.fail("expected empty log");
+                } catch (IllegalArgumentException empty) {
+                    Assert.assertTrue(empty.getMessage().contains("empty log"));
+                }
+            }
+            Assert.assertEquals(1, cache.size());
+        }
+        pipeline.evictExperiment("test");
+        Assert.assertTrue(cache.isEmpty());
+        Assert.assertEquals(Arrays.asList("case1", "case2"),
+            cases(pipeline.apply(null, source, request("projection_filter", "keep_threshold_p", 100))));
+    }
+
     @Test public void compactSelectionsFitWithoutRetainingEventPayload() throws Exception {
         XLog source = tiny();
         PreprocessedLogCache cache = new PreprocessedLogCache(2048);

@@ -37,7 +37,7 @@ final class PreprocessedLogCache {
     }
 
     PreprocessingPipeline.Access get(XLog source, String experiment, String parameters, Loader loader, boolean deepCopy) throws Exception {
-        if (maxBytes == 0L) return new PreprocessingPipeline.Access(loader.load(), "disabled");
+        if (maxBytes == 0L) return uncached(loader.load(), "disabled", deepCopy);
         for (;;) {
             ExecutionChecks.check();
             Entry entry = null;
@@ -61,7 +61,7 @@ final class PreprocessedLogCache {
                     }
                 }
             }
-            if (entry == null) return new PreprocessingPipeline.Access(loader.load(), "bypass_capacity");
+            if (entry == null) return uncached(loader.load(), "bypass_capacity", deepCopy);
             if (owner) {
                 try {
                     XLog output = loader.load();
@@ -71,7 +71,7 @@ final class PreprocessedLogCache {
                         // Never share the owner's mutable output with waiters when bypassing storage.
                         synchronized (entries) { entries.remove(entry); }
                         entry.future.complete(null);
-                        return new PreprocessingPipeline.Access(output, "bypass_size");
+                        return uncached(output, "bypass_size", deepCopy);
                     }
                     synchronized (entries) {
                         trim(bytes, 31);
@@ -93,7 +93,7 @@ final class PreprocessedLogCache {
                     try { snapshot = entry.future.get(100L, TimeUnit.MILLISECONDS); break; }
                     catch (TimeoutException pending) { /* Check cancellation while another request computes. */ }
                 }
-                if (snapshot == null) return new PreprocessingPipeline.Access(loader.load(), "bypass_size");
+                if (snapshot == null) return uncached(loader.load(), "bypass_size", deepCopy);
                 return new PreprocessingPipeline.Access(deepCopy ? snapshot.copy(source) : snapshot.shallowCopy(source), "hit");
             } catch (ExecutionException failure) {
                 Throwable cause = failure.getCause();
@@ -110,6 +110,10 @@ final class PreprocessedLogCache {
                 throw interrupted;
             }
         }
+    }
+
+    private static PreprocessingPipeline.Access uncached(XLog output, String status, boolean deepCopy) {
+        return new PreprocessingPipeline.Access(deepCopy ? copy(output) : output, status);
     }
 
     void evictExperiment(String experiment) {
@@ -132,9 +136,10 @@ final class PreprocessedLogCache {
             for (Iterator<TraceIndexEntry> it = traceIndexes.iterator(); it.hasNext();) {
                 TraceIndexEntry entry = it.next();
                 XLog cached = entry.source.get();
-                if (cached == null) { it.remove(); continue; }
+                IdentityHashMap<XTrace, Integer> positions = entry.positions.get();
+                if (cached == null || positions == null) { it.remove(); continue; }
                 if (cached == source && entry.traceCount == source.size() && Objects.equals(entry.experiment, experiment)) {
-                    return entry.positions;
+                    return positions;
                 }
             }
         }
@@ -145,14 +150,16 @@ final class PreprocessedLogCache {
             positions.put(source.get(i), Integer.valueOf(i));
         }
         synchronized (traceIndexes) {
-            traceIndexes.removeIf(entry -> entry.source.get() == null);
-            while (traceIndexes.size() >= 2) traceIndexes.remove(0);
+            traceIndexes.clear();
             traceIndexes.add(new TraceIndexEntry(source, experiment, positions));
         }
         return positions;
     }
 
     private void purge() {
+        synchronized (traceIndexes) {
+            traceIndexes.removeIf(entry -> entry.source.get() == null || entry.positions.get() == null);
+        }
         for (Iterator<Entry> it = entries.iterator(); it.hasNext();) {
             Entry entry = it.next();
             if (entry.source.get() == null) { usedBytes -= entry.bytes; it.remove(); }
@@ -267,9 +274,10 @@ final class PreprocessedLogCache {
                     if (customList == null) customList = new ArrayList<XTrace>();
                     customList.add(trace);
                     selected[i] = -customList.size();
-                    customBytes += estimateTraceBytes(trace, limit - Math.min(limit, metaBytes + customBytes));
-                    if (metaBytes + customBytes > limit) {
-                        return new Snapshot(output, null, null, metaBytes + customBytes);
+                    long overhead = baseBytes + 16L * customList.size();
+                    customBytes += estimateTraceBytes(trace, limit - overhead - customBytes);
+                    if (overhead + customBytes > limit) {
+                        return new Snapshot(output, null, null, overhead + customBytes);
                     }
                 }
             }
@@ -399,12 +407,13 @@ final class PreprocessedLogCache {
         final WeakReference<XLog> source;
         final int traceCount;
         final String experiment;
-        final IdentityHashMap<XTrace, Integer> positions;
+        // A cached index must not keep the source's trace/event graph alive.
+        final WeakReference<IdentityHashMap<XTrace, Integer>> positions;
         TraceIndexEntry(XLog source, String experiment, IdentityHashMap<XTrace, Integer> positions) {
             this.source = new WeakReference<XLog>(source);
             this.traceCount = source.size();
             this.experiment = experiment;
-            this.positions = positions;
+            this.positions = new WeakReference<>(positions);
         }
     }
 }
