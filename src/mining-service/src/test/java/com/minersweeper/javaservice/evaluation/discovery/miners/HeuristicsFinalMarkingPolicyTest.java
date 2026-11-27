@@ -52,6 +52,30 @@ public class HeuristicsFinalMarkingPolicyTest {
     }
 
     @Test
+    public void conformanceOptimizationsDoNotChangeTheBoundedPrefixFinalMarking() {
+        Petrinet net = PetrinetFactory.newPetrinet("bounded replay");
+        Place start = net.addPlace("start");
+        Place afterA = net.addPlace("afterA");
+        Transition a = net.addTransition("A");
+        Transition b = net.addTransition("B");
+        net.addArc(start, a);
+        net.addArc(a, afterA);
+        net.addArc(afterA, b);
+        net.addArc(b, start);
+
+        Marking initial = new Marking();
+        initial.add(start);
+        Marking reached = new Marking();
+        reached.add(afterA);
+        XLog log = log(new String[] {"A"});
+
+        HeuristicsFinalMarkingPolicy.Result bounded = new HeuristicsFinalMarkingPolicy(13L).choose(net, initial, log);
+        HeuristicsFinalMarkingPolicy.Result completed = new HeuristicsFinalMarkingPolicy(15L).choose(net, initial, log);
+        assertEquals(java.util.Collections.singletonList(initial), bounded.finalMarkings);
+        assertEquals(java.util.Collections.singletonList(reached), completed.finalMarkings);
+    }
+
+    @Test
     public void safetyTimeCutoffNeverReturnsAnAlternativeAcceptingMarking() {
         Petrinet net = PetrinetFactory.newPetrinet("time cutoff");
         Place start = net.addPlace("start");

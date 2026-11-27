@@ -24,43 +24,82 @@ public class TokenReplayPrecisionComputation {
         long start = TimingTrace.nowNs();
         LogReplayStatistics statistics = engine.statistics(log);
         long replayed = 0L, activatedCount = 0L, escapingCount = 0L, replayedEdges = 0L;
-        ArrayDeque<Frame> stack = new ArrayDeque<Frame>();
         Set<String> matchingLabels = new HashSet<String>();
-        stack.push(new Frame(0, engine.initialPrefixMarking(), statistics));
-        while (!stack.isEmpty()) {
-            ExecutionChecks.check();
-            Frame frame = stack.peek();
-            if (!frame.counted) {
-                frame.counted = true;
-                replayed += statistics.nodeCounts[frame.node];
-                Set<String> activated = normalize(engine.visibleActivitiesEventuallyEnabled(frame.marking));
-                if (!activated.isEmpty()) {
-                    int first = statistics.childStarts[frame.node];
-                    int end = statistics.childStarts[frame.node + 1];
-                    int matchingCount = 0;
-                    if (end == first + 1) {
-                        matchingCount = activated.contains(childActivity(statistics, first)) ? 1 : 0;
-                    } else if (end > first) {
-                        matchingLabels.clear();
-                        for (int edge = first; edge < end; edge++) {
-                            String activity = childActivity(statistics, edge);
-                            if (activated.contains(activity)) matchingLabels.add(activity);
+        if (engine.getClass() == TokenReplayEngine.class) {
+            ArrayDeque<IntFrame> stack = new ArrayDeque<IntFrame>();
+            stack.push(new IntFrame(0, engine.initialMarkingArray(), statistics));
+            while (!stack.isEmpty()) {
+                ExecutionChecks.check();
+                IntFrame frame = stack.peek();
+                if (!frame.counted) {
+                    frame.counted = true;
+                    replayed += statistics.nodeCounts[frame.node];
+                    Set<String> activated = normalize(engine.visibleActivitiesEventuallyEnabledInt(frame.marking));
+                    if (!activated.isEmpty()) {
+                        int first = statistics.childStarts[frame.node];
+                        int end = statistics.childStarts[frame.node + 1];
+                        int matchingCount = 0;
+                        if (end == first + 1) {
+                            matchingCount = activated.contains(childActivity(statistics, first)) ? 1 : 0;
+                        } else if (end > first) {
+                            matchingLabels.clear();
+                            for (int edge = first; edge < end; edge++) {
+                                String activity = childActivity(statistics, edge);
+                                if (activated.contains(activity)) matchingLabels.add(activity);
+                            }
+                            matchingCount = matchingLabels.size();
                         }
-                        matchingCount = matchingLabels.size();
+                        long count = statistics.nodeCounts[frame.node];
+                        activatedCount += count * activated.size();
+                        escapingCount += count * (activated.size() - matchingCount);
                     }
-                    long count = statistics.nodeCounts[frame.node];
-                    activatedCount += count * activated.size();
-                    escapingCount += count * (activated.size() - matchingCount);
                 }
+                if (frame.nextChild >= statistics.childStarts[frame.node + 1]) { stack.pop(); continue; }
+                int child = statistics.childNodes[frame.nextChild++];
+                TokenReplayEngine.IntTraceReplay step = engine.advancePrefixInt(
+                    frame.marking, statistics.activities.get(statistics.nodeActivities[child])
+                );
+                replayedEdges++;
+                if (step.fit) stack.push(new IntFrame(child, step.marking, statistics));
             }
-            if (frame.nextChild >= statistics.childStarts[frame.node + 1]) { stack.pop(); continue; }
-            int child = statistics.childNodes[frame.nextChild++];
-            TokenReplayEngine.TraceReplay step = engine.advancePrefix(
-                frame.marking, statistics.activities.get(statistics.nodeActivities[child])
-            );
-            replayedEdges++;
-            // An unfit prefix makes all descendants unfit under the existing policy.
-            if (step.fit()) stack.push(new Frame(child, step.marking(), statistics));
+        } else {
+            ArrayDeque<Frame> stack = new ArrayDeque<Frame>();
+            stack.push(new Frame(0, engine.initialPrefixMarking(), statistics));
+            while (!stack.isEmpty()) {
+                ExecutionChecks.check();
+                Frame frame = stack.peek();
+                if (!frame.counted) {
+                    frame.counted = true;
+                    replayed += statistics.nodeCounts[frame.node];
+                    Set<String> activated = normalize(engine.visibleActivitiesEventuallyEnabled(frame.marking));
+                    if (!activated.isEmpty()) {
+                        int first = statistics.childStarts[frame.node];
+                        int end = statistics.childStarts[frame.node + 1];
+                        int matchingCount = 0;
+                        if (end == first + 1) {
+                            matchingCount = activated.contains(childActivity(statistics, first)) ? 1 : 0;
+                        } else if (end > first) {
+                            matchingLabels.clear();
+                            for (int edge = first; edge < end; edge++) {
+                                String activity = childActivity(statistics, edge);
+                                if (activated.contains(activity)) matchingLabels.add(activity);
+                            }
+                            matchingCount = matchingLabels.size();
+                        }
+                        long count = statistics.nodeCounts[frame.node];
+                        activatedCount += count * activated.size();
+                        escapingCount += count * (activated.size() - matchingCount);
+                    }
+                }
+                if (frame.nextChild >= statistics.childStarts[frame.node + 1]) { stack.pop(); continue; }
+                int child = statistics.childNodes[frame.nextChild++];
+                TokenReplayEngine.TraceReplay step = engine.advancePrefix(
+                    frame.marking, statistics.activities.get(statistics.nodeActivities[child])
+                );
+                replayedEdges++;
+                // An unfit prefix makes all descendants unfit under the existing policy.
+                if (step.fit()) stack.push(new Frame(child, step.marking(), statistics));
+            }
         }
         result = new TokenReplayPrecisionResult(statistics.prefixCount, replayed, activatedCount, escapingCount);
         if (timing != null) {
@@ -92,6 +131,16 @@ public class TokenReplayPrecisionComputation {
         return activity.endsWith(COMPLETE_SUFFIX)
             ? activity.substring(0, activity.length() - COMPLETE_SUFFIX.length()) : activity;
     }
+    private static final class IntFrame {
+        final int node;
+        final int[] marking;
+        int nextChild;
+        boolean counted;
+        IntFrame(int node, int[] marking, LogReplayStatistics statistics) {
+            this.node = node; this.marking = marking; nextChild = statistics.childStarts[node];
+        }
+    }
+
     private static final class Frame {
         final int node;
         final Marking marking;

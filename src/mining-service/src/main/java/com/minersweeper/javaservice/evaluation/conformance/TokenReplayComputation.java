@@ -78,24 +78,35 @@ public class TokenReplayComputation {
         long tokenReplayStartNs = TimingTrace.nowNs();
 
         Map<List<String>, Integer> variants = engine.variantsByActivitySequence(log);
-        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
+        CompiledReplayNet compiled = engine.compiled;
+        int numTransitions = compiled.numTransitions;
+        int[] totalActivations = new int[numTransitions];
         TokenReplayEngine.Counts totals = new TokenReplayEngine.Counts();
         long fitTraces = 0L;
 
         for (Map.Entry<List<String>, Integer> variant : variants.entrySet()) {
             ExecutionChecks.check();
-            TokenReplayEngine.TraceReplay traceReplay = bestReplay(variant.getKey());
+            TokenReplayEngine.IntTraceReplay traceReplay = bestReplayInt(variant.getKey());
             int multiplicity = variant.getValue().intValue();
-            totals.add(traceReplay.counts(), multiplicity);
-            if (traceReplay.fit()) {
+            totals.add(traceReplay.counts, multiplicity);
+            if (traceReplay.fit) {
                 fitTraces += multiplicity;
             }
-            for (Map.Entry<Transition, Integer> activation : traceReplay.activations().entrySet()) {
-                TokenReplayEngine.addActivation(
-                    activations,
-                    activation.getKey(),
-                    activation.getValue().intValue() * multiplicity
-                );
+            int[] traceActs = traceReplay.activations;
+            if (traceActs != null) {
+                for (int t = 0; t < numTransitions; t++) {
+                    int count = traceActs[t];
+                    if (count > 0) {
+                        totalActivations[t] += count * multiplicity;
+                    }
+                }
+            }
+        }
+
+        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
+        for (int t = 0; t < numTransitions; t++) {
+            if (totalActivations[t] > 0) {
+                activations.put(compiled.transitionArray[t], Integer.valueOf(totalActivations[t]));
             }
         }
 
@@ -114,19 +125,21 @@ public class TokenReplayComputation {
         return result;
     }
 
-    private TokenReplayEngine.TraceReplay bestReplay(List<String> activities) {
-        TokenReplayEngine.TraceReplay best = null;
-        for (TokenReplayEngine candidateEngine : finalEngines) {
-            TokenReplayEngine.TraceReplay candidate = candidateEngine.replayFitnessTrace(activities);
-            if (best == null || replayPenalty(candidate) < replayPenalty(best)
-                || (replayPenalty(candidate) == replayPenalty(best) && candidate.fit() && !best.fit())) {
+    private TokenReplayEngine.IntTraceReplay bestReplayInt(List<String> activities) {
+        if (finalEngines.size() == 1) {
+            return finalEngines.get(0).replayFitnessTraceInt(activities);
+        }
+        TokenReplayEngine.IntTraceReplay best = null;
+        long bestPenalty = Long.MAX_VALUE;
+        for (int i = 0, n = finalEngines.size(); i < n; i++) {
+            TokenReplayEngine.IntTraceReplay candidate = finalEngines.get(i).replayFitnessTraceInt(activities);
+            long penalty = candidate.counts.missing + candidate.counts.remaining;
+            if (best == null || penalty < bestPenalty
+                || (penalty == bestPenalty && candidate.fit && !best.fit)) {
                 best = candidate;
+                bestPenalty = penalty;
             }
         }
         return best;
-    }
-
-    private long replayPenalty(TokenReplayEngine.TraceReplay replay) {
-        return replay.counts().missing + replay.counts().remaining;
     }
 }

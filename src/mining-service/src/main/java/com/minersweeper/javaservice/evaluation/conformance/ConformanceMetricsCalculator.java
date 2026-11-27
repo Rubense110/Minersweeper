@@ -50,6 +50,24 @@ public class ConformanceMetricsCalculator {
         String experimentId,
         String requestId
     ) throws Exception {
+        return compute(context, log, net, initial, finals, requestedMetrics, conformanceMode,
+            timing, executionRegistry, experimentId, requestId, null);
+    }
+
+    public Map<String, Double> compute(
+        PluginContext context,
+        XLog log,
+        Petrinet net,
+        Marking initial,
+        List<Marking> finals,
+        Iterable<String> requestedMetrics,
+        ConformanceMode conformanceMode,
+        TimingTrace timing,
+        ExperimentExecutionRegistry executionRegistry,
+        String experimentId,
+        String requestId,
+        com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder precomputedOrder
+    ) throws Exception {
         if (requestedMetrics == null) {
             throw new IllegalArgumentException("requested metrics cannot be null");
         }
@@ -64,7 +82,8 @@ public class ConformanceMetricsCalculator {
             initial,
             finals,
             conformanceMode,
-            timing
+            timing,
+            precomputedOrder
         );
 
         Map<String, Double> metrics = new LinkedHashMap<String, Double>();

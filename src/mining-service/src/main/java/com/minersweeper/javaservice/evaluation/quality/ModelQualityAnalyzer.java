@@ -52,6 +52,7 @@ public final class ModelQualityAnalyzer {
         public final boolean inconclusive;
         public final int exploredStates;
         public String modelSemanticHash;
+        public CanonicalNetOrder canonicalOrder;
 
         Result(List<String> defects, boolean multipleComponents, boolean inconclusive, int exploredStates) {
             this.defects = Collections.unmodifiableList(new ArrayList<String>(defects));
@@ -85,11 +86,15 @@ public final class ModelQualityAnalyzer {
             if (net == null || initial == null || finals == null) throw new IllegalArgumentException("Net and markings required");
             order = new CanonicalNetOrder(net, initial, finals);
             Result result = analyzeBounded(net, initial, finals, budget, order);
+            result.canonicalOrder = order;
             result.modelSemanticHash = order.semanticHash();
             return result;
         } catch (Inconclusive | ArithmeticException limit) {
             Result result = new Result(Collections.<String>emptyList(), budget.multipleComponents, true, budget.states);
-            if (order != null) result.modelSemanticHash = order.semanticHash();
+            if (order != null) {
+                result.canonicalOrder = order;
+                result.modelSemanticHash = order.semanticHash();
+            }
             return result;
         }
     }

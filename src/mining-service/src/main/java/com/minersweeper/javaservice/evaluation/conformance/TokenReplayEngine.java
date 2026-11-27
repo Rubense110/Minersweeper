@@ -1,13 +1,12 @@
 package com.minersweeper.javaservice.evaluation.conformance;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
-import java.util.Arrays;
-import java.util.Iterator;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,10 +18,6 @@ import org.deckfour.xes.model.XEvent;
 import org.deckfour.xes.model.XLog;
 import org.deckfour.xes.model.XTrace;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
-import org.processmining.models.graphbased.directed.petrinet.PetrinetEdge;
-import org.processmining.models.graphbased.directed.petrinet.PetrinetNode;
-import org.processmining.models.graphbased.directed.petrinet.elements.Arc;
-import org.processmining.models.graphbased.directed.petrinet.elements.Place;
 import org.processmining.models.graphbased.directed.petrinet.elements.Transition;
 import org.processmining.models.semantics.petrinet.Marking;
 import org.processmining.plugins.connectionfactories.logpetrinet.TransEvClassMapping;
@@ -30,22 +25,40 @@ import org.processmining.plugins.connectionfactories.logpetrinet.TransEvClassMap
 public class TokenReplayEngine {
     private static final int MAX_HIDDEN_RECURSION_DEPTH = 2;
     private static final int MAX_FINAL_MARKING_ITERATIONS = 5;
+    private static final long MAX_CACHE_BYTES = 4L * 1024L * 1024L;
+    private static final int[] EMPTY_INTS = new int[0];
+
+    private static final Comparator<HiddenPath> HIDDEN_PATH_COMPARATOR = new Comparator<HiddenPath>() {
+        @Override
+        public int compare(HiddenPath left, HiddenPath right) {
+            int sizeComparison = left.transitions.length - right.transitions.length;
+            return sizeComparison != 0 ? sizeComparison : left.key.compareTo(right.key);
+        }
+    };
 
     private final Petrinet net;
     private final Marking initialMarking;
     private final Marking finalMarking;
     private final XEventClassifier classifier;
     private final TransEvClassMapping mapping;
+    final CompiledReplayNet compiled;
 
-    private Map<String, List<Transition>> visibleTransitionsByActivity;
-    private Map<Transition, String> activityByVisibleTransition;
-    private final CompiledReplayNet compiled;
-    private final Map<Place, Map<Place, HiddenPathNode>> hiddenTrees =
-        new LinkedHashMap<Place, Map<Place, HiddenPathNode>>(16, 0.75f, true);
+    private final int[] initialVec;
+    private final long initialTokenCount;
+    private final int[] finalVec;
+    private final int[] finalPlaces;
+    private final long finalTokenCount;
+
+    private Map<String, int[]> visibleTransitionIdsByActivity;
+    private String[] activityByVisibleTransitionId;
+
+    private final Map<Integer, HiddenPath[]> hiddenTrees =
+        new LinkedHashMap<Integer, HiddenPath[]>(16, 0.75f, true);
     private long hiddenTreeBytes;
+
+    private final Map<IntMarkingKey, Set<String>> enabledActivityCache =
+        new LinkedHashMap<IntMarkingKey, Set<String>>(16, 0.75f, true);
     private long enabledCacheBytes;
-    private static final long MAX_CACHE_BYTES = 4L * 1024L * 1024L;
-    private Map<MarkingKey, Set<String>> enabledActivityCache;
 
     public TokenReplayEngine(
         Petrinet net,
@@ -54,18 +67,39 @@ public class TokenReplayEngine {
         XEventClassifier classifier,
         TransEvClassMapping mapping
     ) {
-        this(net, initialMarking, finalMarking, classifier, mapping, new CompiledReplayNet(net, initialMarking, Collections.singletonList(finalMarking)));
+        this(net, initialMarking, finalMarking, classifier, mapping,
+            new CompiledReplayNet(net, initialMarking, Collections.singletonList(finalMarking)));
     }
 
-    public TokenReplayEngine(Petrinet net, Marking initialMarking, Marking finalMarking,
-        XEventClassifier classifier, TransEvClassMapping mapping, CompiledReplayNet compiled) {
+    public TokenReplayEngine(
+        Petrinet net,
+        Marking initialMarking,
+        Marking finalMarking,
+        XEventClassifier classifier,
+        TransEvClassMapping mapping,
+        CompiledReplayNet compiled
+    ) {
         this.compiled = compiled;
         this.net = net;
         this.initialMarking = initialMarking == null ? new Marking() : initialMarking;
         this.finalMarking = finalMarking == null ? new Marking() : finalMarking;
         this.classifier = classifier;
         this.mapping = mapping;
-        this.enabledActivityCache = new LinkedHashMap<MarkingKey, Set<String>>(16, 0.75f, true);
+
+        this.initialVec = compiled.toMarkingArray(this.initialMarking);
+        this.initialTokenCount = sumTokens(this.initialVec);
+        this.finalVec = compiled.toMarkingArray(this.finalMarking);
+        this.finalTokenCount = sumTokens(this.finalVec);
+
+        int fCount = 0;
+        for (int p = 0; p < compiled.numPlaces; p++) {
+            if (this.finalVec[p] > 0) fCount++;
+        }
+        this.finalPlaces = new int[fCount];
+        int fIdx = 0;
+        for (int p = 0; p < compiled.numPlaces; p++) {
+            if (this.finalVec[p] > 0) this.finalPlaces[fIdx++] = p;
+        }
     }
 
     public LogReplayStatistics statistics(XLog log) {
@@ -76,14 +110,41 @@ public class TokenReplayEngine {
         return statistics(log).variants();
     }
 
-    public Marking initialPrefixMarking() { return copyMarking(initialMarking); }
+    public Marking initialPrefixMarking() {
+        return compiled.toMarking(initialVec);
+    }
+
+    int[] initialMarkingArray() {
+        return initialVec.clone();
+    }
 
     public TraceReplay advancePrefix(Marking parent, String activity) {
-        return replayActivitiesFrom(Collections.singletonList(activity), ReplayOptions.precisionPrefix(), parent);
+        IntTraceReplay replay = advancePrefixInt(compiled.toMarkingArray(parent), activity);
+        return toTraceReplay(replay);
+    }
+
+    IntTraceReplay advancePrefixInt(int[] parent, String activity) {
+        ExecutionChecks.check();
+        int[] marking = parent.clone();
+        Counts counts = new Counts();
+        int[] candidates = transitionsForActivity(activity);
+        if (candidates.length == 0) {
+            counts.missing += 1L;
+            return new IntTraceReplay(marking, counts, null, false);
+        }
+        int transition = chooseTransition(candidates, marking);
+        if (!isEnabled(transition, marking)) {
+            applyHiddenTransitionsInPlace(transition, marking, counts, null);
+        }
+        if (!isEnabled(transition, marking)) {
+            return new IntTraceReplay(marking, counts, null, false);
+        }
+        fire(transition, marking, counts, null);
+        return new IntTraceReplay(marking, counts, null, true);
     }
 
     public List<String> activitiesOf(XTrace trace) {
-        List<String> activities = new ArrayList<String>();
+        List<String> activities = new ArrayList<String>(trace.size());
         for (XEvent event : trace) {
             ExecutionChecks.check();
             String activity = classifier.getClassIdentity(event);
@@ -95,61 +156,79 @@ public class TokenReplayEngine {
     }
 
     public TraceReplay replayFitnessTrace(List<String> activities) {
-        ReplayOptions options = ReplayOptions.fitness();
-        TraceReplay traceReplay = replayActivities(activities, options);
+        return toTraceReplay(replayFitnessTraceInt(activities));
+    }
 
-        Marking marking = traceReplay.marking;
+    IntTraceReplay replayFitnessTraceInt(List<String> activities) {
+        IntTraceReplay traceReplay = replayActivitiesInt(activities, true, false, true);
+        int[] marking = traceReplay.marking;
         Counts counts = traceReplay.counts;
-        Map<Transition, Integer> activations = traceReplay.activations;
+        int[] activations = traceReplay.activations;
         reachFinalMarkingThroughHidden(marking, counts, activations);
 
-        long finalMissing = missingFinalTokens(marking);
-        counts.missing += finalMissing;
-        counts.consumed += tokenCount(finalMarking);
-        long remaining = remainingTokens(marking);
-        counts.remaining += remaining;
+        counts.missing += missingFinalTokens(marking);
+        counts.consumed += finalTokenCount;
+        counts.remaining += remainingTokens(marking);
 
         boolean fit = traceReplay.fit && counts.missing == 0L && counts.remaining == 0L;
-        return new TraceReplay(marking, counts, activations, fit);
+        return new IntTraceReplay(marking, counts, activations, fit);
     }
 
     public TraceReplay replayPrefix(List<String> activities) {
-        return replayActivities(activities, ReplayOptions.precisionPrefix());
+        return toTraceReplay(replayActivitiesInt(activities, false, true, false));
     }
 
     public Set<String> visibleActivitiesEventuallyEnabled(Marking sourceMarking) {
-        MarkingKey key = new MarkingKey(sourceMarking, compiled);
-        Set<String> cached = enabledActivityCache.get(key);
+        return visibleActivitiesEventuallyEnabledInt(compiled.toMarkingArray(sourceMarking));
+    }
+
+    Set<String> visibleActivitiesEventuallyEnabledInt(int[] sourceMarking) {
+        IntMarkingKey lookupKey = new IntMarkingKey(sourceMarking, false);
+        Set<String> cached = enabledActivityCache.get(lookupKey);
         if (cached != null) {
             return cached;
         }
 
+        ensureVisibleTransitionIndex();
         Set<String> activities = new LinkedHashSet<String>();
-        for (Transition transition : compiled.transitions) {
+        int numTransitions = compiled.numTransitions;
+        boolean[] visited = null;
+        int[] scratchMarking = null;
+        for (int t = 0; t < numTransitions; t++) {
             ExecutionChecks.check();
-            if (transition.isInvisible()) {
+            if (compiled.invisible[t]) {
                 continue;
             }
-            if (isEnabled(transition, sourceMarking)) {
-                activities.add(activityOfVisibleTransition(transition));
+            if (isEnabled(t, sourceMarking)) {
+                activities.add(activityByVisibleTransitionId[t]);
                 continue;
             }
-            HiddenReplay hiddenReplay = applyHiddenTransitions(transition, sourceMarking);
-            if (isEnabled(transition, hiddenReplay.marking)) {
-                activities.add(activityOfVisibleTransition(transition));
+            if (!hasAnyHiddenPathToMissingPlace(t, sourceMarking)) {
+                continue;
+            }
+            if (visited == null) {
+                visited = new boolean[numTransitions];
+                scratchMarking = new int[compiled.numPlaces];
+            } else {
+                Arrays.fill(visited, false);
+            }
+            System.arraycopy(sourceMarking, 0, scratchMarking, 0, compiled.numPlaces);
+            applyHiddenTransitionsRecursive(t, scratchMarking, null, null, visited, 0);
+            if (isEnabled(t, scratchMarking)) {
+                activities.add(activityByVisibleTransitionId[t]);
             }
         }
         Set<String> immutable = Collections.unmodifiableSet(activities);
-        long bytes = key.estimatedBytes() + 96L + 48L * immutable.size();
+        long bytes = lookupKey.estimatedBytes() + 96L + 48L * immutable.size();
         if (bytes <= MAX_CACHE_BYTES) {
             while (!enabledActivityCache.isEmpty() && enabledCacheBytes + bytes > MAX_CACHE_BYTES) {
                 ExecutionChecks.check();
-                Iterator<Map.Entry<MarkingKey, Set<String>>> it = enabledActivityCache.entrySet().iterator();
-                Map.Entry<MarkingKey, Set<String>> oldest = it.next();
+                Iterator<Map.Entry<IntMarkingKey, Set<String>>> it = enabledActivityCache.entrySet().iterator();
+                Map.Entry<IntMarkingKey, Set<String>> oldest = it.next();
                 enabledCacheBytes -= oldest.getKey().estimatedBytes() + 96L + 48L * oldest.getValue().size();
                 it.remove();
             }
-            enabledActivityCache.put(key, immutable);
+            enabledActivityCache.put(new IntMarkingKey(sourceMarking, true), immutable);
             enabledCacheBytes += bytes;
         }
         return immutable;
@@ -159,44 +238,43 @@ public class TokenReplayEngine {
         return net;
     }
 
-    private TraceReplay replayActivities(List<String> activities, ReplayOptions options) {
-        return replayActivitiesFrom(activities, options, initialMarking);
-    }
-
-    private TraceReplay replayActivitiesFrom(List<String> activities, ReplayOptions options, Marking start) {
+    private IntTraceReplay replayActivitiesInt(
+        List<String> activities,
+        boolean countInitialTokens,
+        boolean stopImmediatelyUnfit,
+        boolean trackActivations
+    ) {
         ExecutionChecks.check();
-        Marking marking = copyMarking(start);
+        int[] marking = initialVec.clone();
         Counts counts = new Counts();
-        if (options.countInitialTokens) {
-            counts.produced += tokenCount(initialMarking);
+        if (countInitialTokens) {
+            counts.produced += initialTokenCount;
         }
-        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
+        int[] activations = trackActivations ? new int[compiled.numTransitions] : null;
         boolean fit = true;
 
-        for (String activity : activities) {
+        for (int i = 0, n = activities.size(); i < n; i++) {
             ExecutionChecks.check();
-            List<Transition> candidates = transitionsForActivity(activity);
-            if (candidates.isEmpty()) {
+            String activity = activities.get(i);
+            int[] candidates = transitionsForActivity(activity);
+            if (candidates.length == 0) {
                 counts.missing += 1L;
                 fit = false;
-                if (options.stopImmediatelyUnfit) {
-                    return new TraceReplay(marking, counts, activations, false);
+                if (stopImmediatelyUnfit) {
+                    return new IntTraceReplay(marking, counts, activations, false);
                 }
                 continue;
             }
 
-            Transition transition = chooseTransition(candidates, marking);
-            if (!isEnabled(transition, marking) && options.walkThroughHiddenTransitions) {
-                HiddenReplay hiddenReplay = applyHiddenTransitions(transition, marking);
-                marking = hiddenReplay.marking;
-                counts.add(hiddenReplay.counts, 1);
-                mergeActivations(activations, hiddenReplay.activations, 1);
+            int transition = chooseTransition(candidates, marking);
+            if (!isEnabled(transition, marking)) {
+                applyHiddenTransitionsInPlace(transition, marking, counts, activations);
             }
 
             if (!isEnabled(transition, marking)) {
                 fit = false;
-                if (options.stopImmediatelyUnfit) {
-                    return new TraceReplay(marking, counts, activations, false);
+                if (stopImmediatelyUnfit) {
+                    return new IntTraceReplay(marking, counts, activations, false);
                 }
                 counts.missing += addMissingTokens(transition, marking);
             }
@@ -204,20 +282,25 @@ public class TokenReplayEngine {
             fire(transition, marking, counts, activations);
         }
 
-        return new TraceReplay(marking, counts, activations, fit);
+        return new IntTraceReplay(marking, counts, activations, fit);
     }
 
-    private Transition chooseTransition(List<Transition> candidates, Marking marking) {
-        for (Transition candidate : candidates) {
+    private int chooseTransition(int[] candidates, int[] marking) {
+        if (candidates.length == 1) {
             ExecutionChecks.check();
-            if (isEnabled(candidate, marking)) {
-                return candidate;
+            return candidates[0];
+        }
+        for (int i = 0; i < candidates.length; i++) {
+            ExecutionChecks.check();
+            if (isEnabled(candidates[i], marking)) {
+                return candidates[i];
             }
         }
-        Transition best = candidates.get(0);
+        int best = candidates[0];
         int bestDistance = Integer.MAX_VALUE;
-        for (Transition candidate : candidates) {
+        for (int i = 0; i < candidates.length; i++) {
             ExecutionChecks.check();
+            int candidate = candidates[i];
             int distance = hiddenDistanceToEnable(candidate, marking);
             if (distance < bestDistance) {
                 best = candidate;
@@ -227,74 +310,74 @@ public class TokenReplayEngine {
         return best;
     }
 
-    private HiddenReplay applyHiddenTransitions(Transition target, Marking sourceMarking) {
-        return applyHiddenTransitions(target, sourceMarking, new LinkedHashSet<Transition>(), 0);
+    private void applyHiddenTransitionsInPlace(
+        int target,
+        int[] marking,
+        Counts counts,
+        int[] activations
+    ) {
+        if (!hasAnyHiddenPathToMissingPlace(target, marking)) {
+            return;
+        }
+        boolean[] visited = new boolean[compiled.numTransitions];
+        applyHiddenTransitionsRecursive(target, marking, counts, activations, visited, 0);
     }
 
-    private HiddenReplay applyHiddenTransitions(
-        Transition target,
-        Marking sourceMarking,
-        Set<Transition> visitedTransitions,
+    private void applyHiddenTransitionsRecursive(
+        int target,
+        int[] marking,
+        Counts counts,
+        int[] activations,
+        boolean[] visited,
         int recursionDepth
     ) {
-        Marking marking = copyMarking(sourceMarking);
-        Counts counts = new Counts();
-        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
-        if (recursionDepth >= MAX_HIDDEN_RECURSION_DEPTH || visitedTransitions.contains(target)) {
-            return new HiddenReplay(marking, counts, activations);
+        if (recursionDepth >= MAX_HIDDEN_RECURSION_DEPTH || visited[target]) {
+            return;
         }
-        visitedTransitions.add(target);
+        visited[target] = true;
 
         boolean changed;
         do {
             changed = false;
-            List<List<Transition>> paths = hiddenPathsToMissingPlaces(target, marking);
-            for (List<Transition> path : paths) {
+            List<HiddenPath> paths = hiddenPathsToMissingPlaces(target, marking);
+            for (int pIdx = 0, pLen = paths.size(); pIdx < pLen; pIdx++) {
                 ExecutionChecks.check();
-                for (Transition hidden : path) {
+                int[] path = paths.get(pIdx).transitions;
+                for (int hIdx = 0; hIdx < path.length; hIdx++) {
                     ExecutionChecks.check();
-                    if (hidden == target || visitedTransitions.contains(hidden)) {
+                    int hidden = path[hIdx];
+                    if (hidden == target || visited[hidden]) {
                         continue;
                     }
                     if (!isEnabled(hidden, marking)) {
-                        HiddenReplay nested = applyHiddenTransitions(
-                            hidden,
-                            marking,
-                            visitedTransitions,
-                            recursionDepth + 1
+                        applyHiddenTransitionsRecursive(
+                            hidden, marking, counts, activations, visited, recursionDepth + 1
                         );
-                        marking = nested.marking;
-                        counts.add(nested.counts, 1);
-                        mergeActivations(activations, nested.activations, 1);
                     }
                     if (isEnabled(hidden, marking)) {
                         fire(hidden, marking, counts, activations);
-                        visitedTransitions.add(hidden);
+                        visited[hidden] = true;
                         changed = true;
                     }
                     if (isEnabled(target, marking)) {
-                        return new HiddenReplay(marking, counts, activations);
+                        return;
                     }
                 }
             }
         } while (changed && !isEnabled(target, marking));
-
-        return new HiddenReplay(marking, counts, activations);
     }
 
-    private void reachFinalMarkingThroughHidden(
-        Marking marking,
-        Counts counts,
-        Map<Transition, Integer> activations
-    ) {
+    private void reachFinalMarkingThroughHidden(int[] marking, Counts counts, int[] activations) {
         for (int iteration = 0; iteration < MAX_FINAL_MARKING_ITERATIONS && !hasFinalTokens(marking); iteration++) {
             ExecutionChecks.check();
             boolean changed = false;
-            List<List<Transition>> paths = hiddenPathsToFinalMarking(marking);
-            for (List<Transition> path : paths) {
+            List<HiddenPath> paths = hiddenPathsToFinalMarking(marking);
+            for (int pIdx = 0, pLen = paths.size(); pIdx < pLen; pIdx++) {
                 ExecutionChecks.check();
-                for (Transition hidden : path) {
+                int[] path = paths.get(pIdx).transitions;
+                for (int hIdx = 0; hIdx < path.length; hIdx++) {
                     ExecutionChecks.check();
+                    int hidden = path[hIdx];
                     if (isEnabled(hidden, marking)) {
                         fire(hidden, marking, counts, activations);
                         changed = true;
@@ -312,186 +395,234 @@ public class TokenReplayEngine {
         }
     }
 
-    private List<List<Transition>> hiddenPathsToMissingPlaces(Transition target, Marking marking) {
-        List<List<Transition>> paths = new ArrayList<List<Transition>>();
-        Collection<Place> markedPlaces = marking.baseSet();
-        List<Place> missingPlaces = missingInputPlaces(target, marking);
-
-        for (Place from : sortedPlaces(markedPlaces)) {
-            ExecutionChecks.check();
-            Map<Place, HiddenPathNode> fromPaths = hiddenPathsFrom(from);
-            for (Place to : sortedPlaces(missingPlaces)) {
-                ExecutionChecks.check();
-                List<Transition> path = materializePath(fromPaths.get(to));
-                if (path != null && !path.isEmpty()) {
-                    paths.add(path);
+    private boolean hasAnyHiddenPathToMissingPlace(int target, int[] marking) {
+        int[] inP = compiled.inPlaces[target];
+        int[] inW = compiled.inWeights[target];
+        int numPlaces = compiled.numPlaces;
+        for (int from = 0; from < numPlaces; from++) {
+            if (marking[from] <= 0) continue;
+            if (compiled.hiddenSuccessorIds[from].length == 0) continue;
+            HiddenPath[] fromPaths = hiddenPathsFrom(from);
+            for (int i = 0; i < inP.length; i++) {
+                int to = inP[i];
+                if (marking[to] < inW[i] && fromPaths[to] != null) {
+                    return true;
                 }
             }
         }
-        Collections.sort(paths, new TransitionPathComparator());
-        return paths;
+        return false;
     }
 
-    private List<List<Transition>> hiddenPathsToFinalMarking(Marking marking) {
-        List<List<Transition>> paths = new ArrayList<List<Transition>>();
-        for (Place from : sortedPlaces(marking.baseSet())) {
+    private List<HiddenPath> hiddenPathsToMissingPlaces(int target, int[] marking) {
+        int[] inP = compiled.inPlaces[target];
+        int[] inW = compiled.inWeights[target];
+        List<HiddenPath> paths = new ArrayList<HiddenPath>();
+        int numPlaces = compiled.numPlaces;
+        for (int from = 0; from < numPlaces; from++) {
+            if (marking[from] <= 0) continue;
             ExecutionChecks.check();
-            Map<Place, HiddenPathNode> fromPaths = hiddenPathsFrom(from);
-            for (Place to : sortedPlaces(finalMarking.baseSet())) {
-                ExecutionChecks.check();
-                List<Transition> path = materializePath(fromPaths.get(to));
-                if (path != null && !path.isEmpty()) {
-                    paths.add(path);
+            if (compiled.hiddenSuccessorIds[from].length == 0) continue;
+            HiddenPath[] fromPaths = hiddenPathsFrom(from);
+            for (int i = 0; i < inP.length; i++) {
+                int to = inP[i];
+                if (marking[to] < inW[i]) {
+                    ExecutionChecks.check();
+                    HiddenPath hp = fromPaths[to];
+                    if (hp != null) {
+                        paths.add(hp);
+                    }
                 }
             }
         }
-        Collections.sort(paths, new TransitionPathComparator());
+        if (paths.size() > 1) {
+            Collections.sort(paths, HIDDEN_PATH_COMPARATOR);
+        }
         return paths;
     }
 
-    private int hiddenDistanceToEnable(Transition transition, Marking marking) {
+    private List<HiddenPath> hiddenPathsToFinalMarking(int[] marking) {
+        List<HiddenPath> paths = new ArrayList<HiddenPath>();
+        int numPlaces = compiled.numPlaces;
+        for (int from = 0; from < numPlaces; from++) {
+            if (marking[from] <= 0) continue;
+            ExecutionChecks.check();
+            if (compiled.hiddenSuccessorIds[from].length == 0) continue;
+            HiddenPath[] fromPaths = hiddenPathsFrom(from);
+            for (int i = 0; i < finalPlaces.length; i++) {
+                ExecutionChecks.check();
+                HiddenPath hp = fromPaths[finalPlaces[i]];
+                if (hp != null) {
+                    paths.add(hp);
+                }
+            }
+        }
+        if (paths.size() > 1) {
+            Collections.sort(paths, HIDDEN_PATH_COMPARATOR);
+        }
+        return paths;
+    }
+
+    private int hiddenDistanceToEnable(int transition, int[] marking) {
         if (isEnabled(transition, marking)) {
             return 0;
         }
+        int[] inP = compiled.inPlaces[transition];
+        int[] inW = compiled.inWeights[transition];
         int best = Integer.MAX_VALUE;
-        for (List<Transition> path : hiddenPathsToMissingPlaces(transition, marking)) {
-            ExecutionChecks.check();
-            best = Math.min(best, path.size());
+        int numPlaces = compiled.numPlaces;
+        for (int from = 0; from < numPlaces; from++) {
+            if (marking[from] <= 0) continue;
+            if (compiled.hiddenSuccessorIds[from].length == 0) continue;
+            HiddenPath[] fromPaths = hiddenPathsFrom(from);
+            for (int i = 0; i < inP.length; i++) {
+                int to = inP[i];
+                if (marking[to] < inW[i]) {
+                    HiddenPath hp = fromPaths[to];
+                    if (hp != null && hp.transitions.length < best) {
+                        best = hp.transitions.length;
+                    }
+                }
+            }
         }
         return best;
     }
 
-    private Map<Place, HiddenPathNode> hiddenPathsFrom(Place source) {
-        Map<Place, HiddenPathNode> cached = hiddenTrees.get(source);
-        if (cached != null) return cached;
-        Map<Place, HiddenPathNode> paths = new LinkedHashMap<Place, HiddenPathNode>();
-        ArrayDeque<HiddenPathNode> queue = new ArrayDeque<HiddenPathNode>();
-        Set<Place> visited = new HashSet<Place>();
-        queue.add(new HiddenPathNode(source, null, null));
-        visited.add(source);
-        while (!queue.isEmpty()) {
+    private HiddenPath[] hiddenPathsFrom(int source) {
+        Integer sourceKey = Integer.valueOf(source);
+        HiddenPath[] cached = hiddenTrees.get(sourceKey);
+        if (cached != null) {
+            return cached;
+        }
+        int numPlaces = compiled.numPlaces;
+        HiddenPath[] paths = new HiddenPath[numPlaces];
+        boolean[] visited = new boolean[numPlaces];
+        int[] queue = new int[numPlaces];
+        int qHead = 0;
+        int qTail = 0;
+        visited[source] = true;
+        queue[qTail++] = source;
+        int reachedCount = 0;
+
+        while (qHead < qTail) {
             ExecutionChecks.check();
-            HiddenPathNode state = queue.removeFirst();
-            for (Transition hidden : compiled.hiddenSuccessors.get(state.place)) {
+            int place = queue[qHead++];
+            HiddenPath parentPath = paths[place];
+            int[] hiddenSuccs = compiled.hiddenSuccessorIds[place];
+            for (int h = 0; h < hiddenSuccs.length; h++) {
                 ExecutionChecks.check();
-                for (Place target : compiled.targets.get(hidden)) {
+                int hidden = hiddenSuccs[h];
+                int[] targets = compiled.targetPlaceIds[hidden];
+                HiddenPath stepPath = null;
+                for (int t = 0; t < targets.length; t++) {
                     ExecutionChecks.check();
-                    if (!visited.add(target)) continue;
-                    HiddenPathNode next = new HiddenPathNode(target, state, hidden);
-                    paths.put(target, next);
-                    queue.addLast(next);
+                    int target = targets[t];
+                    if (visited[target]) continue;
+                    visited[target] = true;
+                    if (stepPath == null) {
+                        stepPath = extendPath(parentPath, hidden);
+                    }
+                    paths[target] = stepPath;
+                    reachedCount++;
+                    queue[qTail++] = target;
                 }
             }
         }
-        long bytes = 128L + 112L * paths.size();
+
+        long bytes = 128L + 8L * numPlaces + 112L * reachedCount;
         if (bytes <= MAX_CACHE_BYTES) {
             while (!hiddenTrees.isEmpty() && hiddenTreeBytes + bytes > MAX_CACHE_BYTES) {
                 ExecutionChecks.check();
-                Iterator<Map<Place, HiddenPathNode>> it = hiddenTrees.values().iterator();
-                hiddenTreeBytes -= 128L + 112L * it.next().size(); it.remove();
+                Iterator<HiddenPath[]> it = hiddenTrees.values().iterator();
+                HiddenPath[] evicted = it.next();
+                hiddenTreeBytes -= estimateTreeBytes(evicted);
+                it.remove();
             }
-            hiddenTrees.put(source, paths); hiddenTreeBytes += bytes;
+            hiddenTrees.put(sourceKey, paths);
+            hiddenTreeBytes += bytes;
         }
         return paths;
     }
 
-    private List<Transition> materializePath(HiddenPathNode node) {
-        if (node == null) return null;
-        List<Transition> path = new ArrayList<Transition>(node.depth);
-        for (HiddenPathNode current = node; current.transition != null; current = current.parent) {
-            ExecutionChecks.check(); path.add(current.transition);
+    private static long estimateTreeBytes(HiddenPath[] tree) {
+        int reached = 0;
+        for (int i = 0; i < tree.length; i++) {
+            if (tree[i] != null) reached++;
         }
-        Collections.reverse(path);
-        return path;
+        return 128L + 8L * tree.length + 112L * reached;
     }
 
-    private boolean isEnabled(Transition transition, Marking marking) {
-        for (Arc arc : inputArcs(transition)) {
+    private HiddenPath extendPath(HiddenPath parent, int transitionId) {
+        String rankStr = compiled.transitionRankStrings[transitionId];
+        if (parent == null) {
+            return new HiddenPath(new int[] { transitionId }, rankStr);
+        }
+        int len = parent.transitions.length;
+        int[] next = Arrays.copyOf(parent.transitions, len + 1);
+        next[len] = transitionId;
+        return new HiddenPath(next, parent.key + "|" + rankStr);
+    }
+
+    private boolean isEnabled(int transition, int[] marking) {
+        int[] ps = compiled.inPlaces[transition];
+        int[] ws = compiled.inWeights[transition];
+        for (int i = 0; i < ps.length; i++) {
             ExecutionChecks.check();
-            Place place = (Place) arc.getSource();
-            if (marking.occurrences(place).intValue() < arc.getWeight()) {
+            if (marking[ps[i]] < ws[i]) {
                 return false;
             }
         }
         return true;
     }
 
-    private long addMissingTokens(Transition transition, Marking marking) {
+    private long addMissingTokens(int transition, int[] marking) {
         long missing = 0L;
-        for (Arc arc : inputArcs(transition)) {
+        int[] ps = compiled.inPlaces[transition];
+        int[] ws = compiled.inWeights[transition];
+        for (int i = 0; i < ps.length; i++) {
             ExecutionChecks.check();
-            Place place = (Place) arc.getSource();
-            int available = marking.occurrences(place).intValue();
-            int needed = arc.getWeight();
+            int p = ps[i];
+            int available = marking[p];
+            int needed = ws[i];
             if (available < needed) {
                 int delta = needed - available;
-                marking.add(place, Integer.valueOf(delta));
+                marking[p] = available + delta;
                 missing += delta;
             }
         }
         return missing;
     }
 
-    private void fire(
-        Transition transition,
-        Marking marking,
-        Counts counts,
-        Map<Transition, Integer> activations
-    ) {
-        long consumed = consumedTokens(transition);
-        long produced = producedTokens(transition);
-        for (Arc arc : inputArcs(transition)) {
+    private void fire(int transition, int[] marking, Counts counts, int[] activations) {
+        int[] inP = compiled.inPlaces[transition];
+        int[] inW = compiled.inWeights[transition];
+        for (int i = 0; i < inP.length; i++) {
             ExecutionChecks.check();
-            marking.add((Place) arc.getSource(), Integer.valueOf(-arc.getWeight()));
+            int p = inP[i];
+            int next = marking[p] - inW[i];
+            marking[p] = next > 0 ? next : 0;
         }
-        for (Arc arc : outputArcs(transition)) {
+        int[] outP = compiled.outPlaces[transition];
+        int[] outW = compiled.outWeights[transition];
+        for (int i = 0; i < outP.length; i++) {
             ExecutionChecks.check();
-            marking.add((Place) arc.getTarget(), Integer.valueOf(arc.getWeight()));
+            marking[outP[i]] += outW[i];
         }
-        counts.consumed += consumed;
-        counts.produced += produced;
-        addActivation(activations, transition, 1);
+        if (counts != null) {
+            counts.consumed += compiled.consumedTokens[transition];
+            counts.produced += compiled.producedTokens[transition];
+        }
+        if (activations != null) {
+            activations[transition]++;
+        }
     }
 
-    private long consumedTokens(Transition transition) {
-        long consumed = 0L;
-        for (Arc arc : inputArcs(transition)) {
-            ExecutionChecks.check();
-            consumed += arc.getWeight();
-        }
-        return consumed;
-    }
-
-    private long producedTokens(Transition transition) {
-        long produced = 0L;
-        for (Arc arc : outputArcs(transition)) {
-            ExecutionChecks.check();
-            produced += arc.getWeight();
-        }
-        return produced;
-    }
-
-    private List<Arc> inputArcs(Transition transition) { return compiled.inputs.get(transition); }
-    private List<Arc> outputArcs(Transition transition) { return compiled.outputs.get(transition); }
-
-    private List<Place> missingInputPlaces(Transition transition, Marking marking) {
-        List<Place> places = new ArrayList<Place>();
-        for (Arc arc : inputArcs(transition)) {
-            ExecutionChecks.check();
-            Place place = (Place) arc.getSource();
-            if (marking.occurrences(place).intValue() < arc.getWeight()) {
-                places.add(place);
-            }
-        }
-        return places;
-    }
-
-    private long missingFinalTokens(Marking marking) {
+    private long missingFinalTokens(int[] marking) {
         long missing = 0L;
-        for (Place place : finalMarking.baseSet()) {
+        for (int i = 0; i < finalPlaces.length; i++) {
             ExecutionChecks.check();
-            int current = marking.occurrences(place).intValue();
-            int expected = finalMarking.occurrences(place).intValue();
+            int p = finalPlaces[i];
+            int current = marking[p];
+            int expected = finalVec[p];
             if (current < expected) {
                 missing += expected - current;
             }
@@ -499,71 +630,83 @@ public class TokenReplayEngine {
         return missing;
     }
 
-    private long remainingTokens(Marking marking) {
+    private long remainingTokens(int[] marking) {
         long remaining = 0L;
-        for (Place place : marking.baseSet()) {
-            ExecutionChecks.check();
-            int current = marking.occurrences(place).intValue();
-            int expected = finalMarking.occurrences(place).intValue();
-            if (current > expected) {
-                remaining += current - expected;
+        int numPlaces = compiled.numPlaces;
+        for (int p = 0; p < numPlaces; p++) {
+            int current = marking[p];
+            if (current > 0) {
+                ExecutionChecks.check();
+                int expected = finalVec[p];
+                if (current > expected) {
+                    remaining += current - expected;
+                }
             }
         }
         return remaining;
     }
 
-    private boolean hasFinalTokens(Marking marking) {
-        for (Place place : finalMarking.baseSet()) {
+    private boolean hasFinalTokens(int[] marking) {
+        for (int i = 0; i < finalPlaces.length; i++) {
             ExecutionChecks.check();
-            if (marking.occurrences(place).intValue() < finalMarking.occurrences(place).intValue()) {
+            int p = finalPlaces[i];
+            if (marking[p] < finalVec[p]) {
                 return false;
             }
         }
         return true;
     }
 
-    private long tokenCount(Marking marking) {
-        if (marking == null) {
-            return 0L;
+    private static long sumTokens(int[] vec) {
+        long total = 0L;
+        for (int i = 0; i < vec.length; i++) {
+            total += vec[i];
         }
-        long count = 0L;
-        for (Place place : marking.baseSet()) {
-            ExecutionChecks.check();
-            count += marking.occurrences(place).intValue();
-        }
-        return count;
+        return total;
     }
 
-    private List<Transition> transitionsForActivity(String activity) {
-        List<Transition> transitions = visibleTransitionsByActivity().get(activity);
-        return transitions == null ? Collections.<Transition>emptyList() : transitions;
+    private int[] transitionsForActivity(String activity) {
+        ensureVisibleTransitionIndex();
+        int[] ids = visibleTransitionIdsByActivity.get(activity);
+        return ids == null ? EMPTY_INTS : ids;
     }
 
-    private Map<String, List<Transition>> visibleTransitionsByActivity() {
-        if (visibleTransitionsByActivity != null) {
-            return visibleTransitionsByActivity;
+    private void ensureVisibleTransitionIndex() {
+        if (visibleTransitionIdsByActivity != null) {
+            return;
         }
-        visibleTransitionsByActivity = new LinkedHashMap<String, List<Transition>>();
-        activityByVisibleTransition = new LinkedHashMap<Transition, String>();
-        for (Transition transition : compiled.transitions) {
+        Map<String, List<Integer>> byAct = new HashMap<String, List<Integer>>();
+        activityByVisibleTransitionId = new String[compiled.numTransitions];
+        for (int t = 0; t < compiled.numTransitions; t++) {
             ExecutionChecks.check();
-            if (transition.isInvisible()) {
+            if (compiled.invisible[t]) {
                 continue;
             }
-            String activity = resolveActivity(transition);
-            addTransitionForActivity(activity, transition);
-            activityByVisibleTransition.put(transition, activity);
+            String activity = resolveActivity(compiled.transitionArray[t]);
+            activityByVisibleTransitionId[t] = activity;
+            addTransitionIndex(byAct, activity, t);
             if (activity.endsWith("+complete")) {
-                addTransitionForActivity(activity.substring(0, activity.length() - "+complete".length()), transition);
+                addTransitionIndex(byAct, activity.substring(0, activity.length() - "+complete".length()), t);
             }
         }
-        return visibleTransitionsByActivity;
+        visibleTransitionIdsByActivity = new HashMap<String, int[]>(byAct.size() * 2 + 1);
+        for (Map.Entry<String, List<Integer>> entry : byAct.entrySet()) {
+            List<Integer> list = entry.getValue();
+            int[] arr = new int[list.size()];
+            for (int i = 0; i < arr.length; i++) {
+                arr[i] = list.get(i).intValue();
+            }
+            visibleTransitionIdsByActivity.put(entry.getKey(), arr);
+        }
     }
 
-    private String activityOfVisibleTransition(Transition transition) {
-        visibleTransitionsByActivity();
-        String activity = activityByVisibleTransition.get(transition);
-        return activity == null ? resolveActivity(transition) : activity;
+    private static void addTransitionIndex(Map<String, List<Integer>> map, String activity, int t) {
+        List<Integer> list = map.get(activity);
+        if (list == null) {
+            list = new ArrayList<Integer>(2);
+            map.put(activity, list);
+        }
+        list.add(Integer.valueOf(t));
     }
 
     private String resolveActivity(Transition transition) {
@@ -575,44 +718,17 @@ public class TokenReplayEngine {
         return activity;
     }
 
-    private void addTransitionForActivity(String activity, Transition transition) {
-        List<Transition> transitions = visibleTransitionsByActivity.get(activity);
-        if (transitions == null) {
-            transitions = new ArrayList<Transition>();
-            visibleTransitionsByActivity.put(activity, transitions);
+    private TraceReplay toTraceReplay(IntTraceReplay replay) {
+        Map<Transition, Integer> actMap = new LinkedHashMap<Transition, Integer>();
+        if (replay.activations != null) {
+            for (int t = 0; t < replay.activations.length; t++) {
+                int count = replay.activations[t];
+                if (count > 0) {
+                    actMap.put(compiled.transitionArray[t], Integer.valueOf(count));
+                }
+            }
         }
-        transitions.add(transition);
-    }
-
-    private Marking copyMarking(Marking source) {
-        Marking copy = new Marking();
-        if (source != null) {
-            copy.addAll(source);
-        }
-        return copy;
-    }
-
-    private List<Place> sortedPlaces(Collection<Place> places) {
-        List<Place> sorted = new ArrayList<Place>(places);
-        Collections.sort(sorted, compiled.order.comparator());
-        return sorted;
-    }
-
-    private List<Transition> sortedTransitions(Collection<Transition> transitions) {
-        List<Transition> sorted = new ArrayList<Transition>(transitions);
-        Collections.sort(sorted, compiled.order.comparator());
-        return sorted;
-    }
-
-    private void mergeActivations(
-        Map<Transition, Integer> target,
-        Map<Transition, Integer> source,
-        int multiplicity
-    ) {
-        for (Map.Entry<Transition, Integer> entry : source.entrySet()) {
-            ExecutionChecks.check();
-            addActivation(target, entry.getKey(), entry.getValue().intValue() * multiplicity);
-        }
+        return new TraceReplay(compiled.toMarking(replay.marking), replay.counts, actMap, replay.fit);
     }
 
     public static void addActivation(Map<Transition, Integer> activations, Transition transition, int amount) {
@@ -631,6 +747,20 @@ public class TokenReplayEngine {
             consumed += other.consumed * multiplicity;
             remaining += other.remaining * multiplicity;
             produced += other.produced * multiplicity;
+        }
+    }
+
+    static final class IntTraceReplay {
+        final int[] marking;
+        final Counts counts;
+        final int[] activations;
+        final boolean fit;
+
+        IntTraceReplay(int[] marking, Counts counts, int[] activations, boolean fit) {
+            this.marking = marking;
+            this.counts = counts;
+            this.activations = activations;
+            this.fit = fit;
         }
     }
 
@@ -664,92 +794,37 @@ public class TokenReplayEngine {
         }
     }
 
-    private static class HiddenReplay {
-        final Marking marking;
-        final Counts counts;
-        final Map<Transition, Integer> activations;
+    private static final class HiddenPath {
+        final int[] transitions;
+        final String key;
 
-        HiddenReplay(Marking marking, Counts counts, Map<Transition, Integer> activations) {
-            this.marking = marking;
-            this.counts = counts;
-            this.activations = activations;
+        HiddenPath(int[] transitions, String key) {
+            this.transitions = transitions;
+            this.key = key;
         }
     }
 
-    private static class HiddenPathNode {
-        final Place place;
-        final HiddenPathNode parent;
-        final Transition transition;
-        final int depth;
-        HiddenPathNode(Place place, HiddenPathNode parent, Transition transition) {
-            this.place = place; this.parent = parent; this.transition = transition;
-            depth = parent == null ? 0 : parent.depth + 1;
-        }
-    }
-
-    private static class ReplayOptions {
-        final boolean countInitialTokens;
-        final boolean walkThroughHiddenTransitions;
-        final boolean stopImmediatelyUnfit;
-
-        ReplayOptions(
-            boolean countInitialTokens,
-            boolean walkThroughHiddenTransitions,
-            boolean stopImmediatelyUnfit
-        ) {
-            this.countInitialTokens = countInitialTokens;
-            this.walkThroughHiddenTransitions = walkThroughHiddenTransitions;
-            this.stopImmediatelyUnfit = stopImmediatelyUnfit;
-        }
-
-        static ReplayOptions fitness() {
-            return new ReplayOptions(true, true, false);
-        }
-
-        static ReplayOptions precisionPrefix() {
-            return new ReplayOptions(false, true, true);
-        }
-    }
-
-    private static class MarkingKey {
-        private final long[] tokens;
+    private static final class IntMarkingKey {
+        private final int[] tokens;
         private final int hash;
-        MarkingKey(Marking marking, CompiledReplayNet compiled) {
-            tokens = new long[marking.baseSet().size()];
-            int index = 0;
-            for (Place place : marking.baseSet()) {
-                ExecutionChecks.check();
-                tokens[index++] = (((long) compiled.placeIndexes.get(place).intValue()) << 32)
-                    | (marking.occurrences(place).intValue() & 0xffffffffL);
-            }
-            Arrays.sort(tokens); hash = Arrays.hashCode(tokens);
-        }
-        long estimatedBytes() { return 48L + 8L * tokens.length; }
-        @Override public boolean equals(Object other) {
-            return other instanceof MarkingKey && Arrays.equals(tokens, ((MarkingKey) other).tokens);
-        }
-        @Override public int hashCode() { return hash; }
-    }
 
-    private class TransitionPathComparator implements java.util.Comparator<List<Transition>> {
-        public int compare(List<Transition> left, List<Transition> right) {
-            int sizeComparison = left.size() - right.size();
-            if (sizeComparison != 0) {
-                return sizeComparison;
-            }
-            return pathKey(left).compareTo(pathKey(right));
+        IntMarkingKey(int[] tokens, boolean copy) {
+            this.tokens = copy ? tokens.clone() : tokens;
+            this.hash = Arrays.hashCode(this.tokens);
         }
 
-        private String pathKey(List<Transition> path) {
-            StringBuilder builder = new StringBuilder();
-            for (Transition transition : path) {
-                ExecutionChecks.check();
-                if (builder.length() > 0) {
-                    builder.append('|');
-                }
-                builder.append(compiled.order.index(transition));
-            }
-            return builder.toString();
+        long estimatedBytes() {
+            return 48L + 4L * tokens.length;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof IntMarkingKey && Arrays.equals(tokens, ((IntMarkingKey) other).tokens);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
         }
     }
 }

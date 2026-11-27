@@ -1,5 +1,7 @@
 package com.minersweeper.javaservice.evaluation.discovery.miners;
 
+import com.minersweeper.javaservice.evaluation.conformance.BoundedPrefixReplay;
+import com.minersweeper.javaservice.evaluation.conformance.LogReplayStatistics;
 import com.minersweeper.javaservice.evaluation.conformance.TokenReplayEngine;
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
@@ -138,7 +140,8 @@ final class HeuristicsFinalMarkingPolicy {
     private Marking bestReachablePrefix(Petrinet net, Marking initial, XLog log) {
         if (log == null || log.isEmpty()) return copy(initial);
         XEventNameClassifier classifier = new XEventNameClassifier();
-        XEventClasses classes = com.minersweeper.javaservice.evaluation.conformance.LogReplayStatistics.forLog(log, classifier).eventClasses();
+        LogReplayStatistics statistics = LogReplayStatistics.forLog(log, classifier);
+        XEventClasses classes = statistics.eventClasses();
         XEventClass dummy = new XEventClass("DUMMY", classes.size() + 1);
         TransEvClassMapping mapping = new TransEvClassMapping(classifier, dummy);
         for (Transition transition : net.getTransitions()) {
@@ -147,16 +150,16 @@ final class HeuristicsFinalMarkingPolicy {
             if (eventClass == null) eventClass = classes.getByIdentity(transition.getLabel() + "+complete");
             mapping.put(transition, eventClass == null ? dummy : eventClass);
         }
-        TokenReplayEngine engine = new TokenReplayEngine(net, initial, initial, classifier, mapping);
+        BoundedPrefixReplay engine = new BoundedPrefixReplay(net, initial, mapping);
         CanonicalNetOrder order = new CanonicalNetOrder(net, initial, Collections.<Marking>emptyList());
         // Prepare cached log statistics before counting replay work: cache hits
         // and concurrent first users must not consume different logical budgets.
-        Map<List<String>, Integer> variants = engine.variantsByActivitySequence(log);
+        Map<List<String>, Integer> variants = statistics.variants();
         try (ExecutionChecks.Work work = ExecutionChecks.withinWork(maxPrefixWork)) {
             Map<String, Candidate> candidates = new LinkedHashMap<String, Candidate>();
             for (Map.Entry<List<String>, Integer> variant : variants.entrySet()) {
                 ExecutionChecks.check();
-                TokenReplayEngine.TraceReplay replay = engine.replayPrefix(variant.getKey());
+                TokenReplayEngine.TraceReplay replay = engine.replay(variant.getKey());
                 Marking marking = replay.marking();
                 String key = order.markingKey(marking);
                 Candidate candidate = candidates.get(key);

@@ -40,6 +40,7 @@ public class ConformanceComputation {
     private final List<Marking> finalMarkings;
     private final ConformanceMode conformanceMode;
     private final TimingTrace timing;
+    private final com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder precomputedOrder;
 
     private XEventClassifier classifier;
     private XEventClasses eventClasses;
@@ -64,7 +65,7 @@ public class ConformanceComputation {
         TimingTrace timing
     ) {
         this(context, log, net, initialMarking, Collections.singletonList(finalMarking),
-            conformanceMode, timing);
+            conformanceMode, timing, null);
     }
 
     public static ConformanceComputation withFinalMarkings(
@@ -77,7 +78,21 @@ public class ConformanceComputation {
         TimingTrace timing
     ) {
         return new ConformanceComputation(context, log, net, initialMarking, finalMarkings,
-            conformanceMode, timing);
+            conformanceMode, timing, null);
+    }
+
+    public static ConformanceComputation withFinalMarkings(
+        PluginContext context,
+        XLog log,
+        Petrinet net,
+        Marking initialMarking,
+        List<Marking> finalMarkings,
+        ConformanceMode conformanceMode,
+        TimingTrace timing,
+        com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder precomputedOrder
+    ) {
+        return new ConformanceComputation(context, log, net, initialMarking, finalMarkings,
+            conformanceMode, timing, precomputedOrder);
     }
 
     private ConformanceComputation(
@@ -87,7 +102,8 @@ public class ConformanceComputation {
         Marking initialMarking,
         List<Marking> finalMarkings,
         ConformanceMode conformanceMode,
-        TimingTrace timing
+        TimingTrace timing,
+        com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder precomputedOrder
     ) {
         if (finalMarkings == null || finalMarkings.isEmpty()) {
             throw new IllegalArgumentException("at least one final marking is required");
@@ -100,6 +116,7 @@ public class ConformanceComputation {
         this.finalMarking = this.finalMarkings.get(0);
         this.conformanceMode = conformanceMode == null ? ConformanceMode.REPLAY_TOKEN : conformanceMode;
         this.timing = timing;
+        this.precomputedOrder = precomputedOrder;
     }
 
     public Petrinet getNet() {
@@ -234,7 +251,11 @@ public class ConformanceComputation {
     }
 
     private CompiledReplayNet getCompiledReplayNet() {
-        if (compiledReplayNet == null) compiledReplayNet = new CompiledReplayNet(net, initialMarking, finalMarkings);
+        if (compiledReplayNet == null) {
+            compiledReplayNet = precomputedOrder != null
+                ? new CompiledReplayNet(net, precomputedOrder)
+                : new CompiledReplayNet(net, initialMarking, finalMarkings);
+        }
         return compiledReplayNet;
     }
 

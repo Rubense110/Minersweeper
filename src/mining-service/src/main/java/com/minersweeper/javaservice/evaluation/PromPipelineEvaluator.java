@@ -142,7 +142,8 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
                 timing,
                 executionRegistry,
                 experimentId,
-                requestId
+                requestId,
+                quality.canonicalOrder
             ) : Collections.<String, Double>emptyMap();
             timing.putField("metrics_status", isFeasible ? "computed" : "skipped_infeasible");
             timing.markFromStart("metrics_ms", metricsStartNs);
