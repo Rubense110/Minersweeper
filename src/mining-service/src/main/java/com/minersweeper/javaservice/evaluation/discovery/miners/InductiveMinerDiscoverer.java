@@ -96,7 +96,11 @@ public final class InductiveMinerDiscoverer implements MinerDiscoverer {
             };
         }
         if (variant.contains("imflc")) {
-            return new MiningParametersIMInfrequentLifeCycle();
+            return new MiningParametersIMInfrequentLifeCycle() {
+                @Override public IMLog2IMLogInfo getLog2LogInfo() {
+                    return FastIMLogInfo.withLifecycleFallback(super.getLog2LogInfo());
+                }
+            };
         }
         if (variant.contains("impt")) {
             return new MiningParametersIMPartialTraces() {
@@ -106,7 +110,11 @@ public final class InductiveMinerDiscoverer implements MinerDiscoverer {
             };
         }
         if (variant.contains("imlc")) {
-            return new MiningParametersIMLifeCycle();
+            return new MiningParametersIMLifeCycle() {
+                @Override public IMLog2IMLogInfo getLog2LogInfo() {
+                    return FastIMLogInfo.withLifecycleFallback(super.getLog2LogInfo());
+                }
+            };
         }
         if (variant.contains("imf")) {
             return new MiningParametersIMInfrequent() {

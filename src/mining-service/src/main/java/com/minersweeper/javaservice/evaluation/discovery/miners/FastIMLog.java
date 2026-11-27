@@ -47,12 +47,16 @@ final class FastIMLog implements IMLog {
     @Override public String[] getActivities() { return core.getActivities(); }
     @Override public int addActivity(String activityName) { return core.addActivity(activityName); }
     @Override public FastIMLog clone() { return new FastIMLog(core.copy()); }
-    @Override public void removeTrace(int traceIndex) { core.removeTrace(traceIndex); }
-    @Override public void removeEvent(int traceIndex, int eventIndex) { core.removeEvent(traceIndex, eventIndex); }
-    @Override public int splitTrace(int traceIndex, int eventIndex) { return core.splitTrace(traceIndex, eventIndex); }
+    @Override public void removeTrace(int traceIndex) {
+        int slot = core.slotForTrace(traceIndex);
+        if (slot != Core.REMOVED_TRACE) core.removeTrace(slot);
+    }
+    @Override public void removeEvent(int traceIndex, int eventIndex) { core.removeEvent(core.slotForTrace(traceIndex), eventIndex); }
+    @Override public int splitTrace(int traceIndex, int eventIndex) { return core.traceId(core.splitTrace(core.slotForTrace(traceIndex), eventIndex)); }
     @Override public String toString() { return core.formatLog(); }
 
     static final class Core {
+        private static final int REMOVED_TRACE = Integer.MIN_VALUE;
         private static final long[] EMPTY_TRACE = new long[0];
 
         private TObjectIntMap<String> activity2index;
@@ -67,6 +71,8 @@ final class FastIMLog implements IMLog {
         private boolean[] baseStartRel;
         private boolean[] baseEndRel;
         private final int baseCount;
+        private int[] baseIds;
+        private final int baseIdLimit;
 
         // Prepended traces (from splitTrace): stable IDs -(p + 1) for p = 0 .. prepCount - 1
         private long[][] prepTraces;
@@ -76,6 +82,8 @@ final class FastIMLog implements IMLog {
         private boolean[] prepStartRel;
         private boolean[] prepEndRel;
         private int prepCount;
+        private int[] prepIds;
+        private int nextPrepId;
 
         private int activeCount;
         private final boolean trackReliability;
@@ -84,6 +92,7 @@ final class FastIMLog implements IMLog {
             this.trackReliability = trackReliability;
             int n = xLog.size();
             this.baseCount = n;
+            this.baseIdLimit = n;
             this.activeCount = n;
             this.baseTraces = new long[n][];
             this.baseOffsets = new int[n];
@@ -139,35 +148,106 @@ final class FastIMLog implements IMLog {
             this.index2activity = src.index2activity;
             src.activitiesShared = true;
             this.activitiesShared = true;
-
-            this.baseCount = src.baseCount;
             this.activeCount = src.activeCount;
-            this.baseTraces = src.baseTraces.clone();
-            this.baseOffsets = src.baseOffsets.clone();
-            this.baseLens = src.baseLens.clone();
-            // Mark both parent and clone as sharing all underlying long[] rows (copy-on-write).
-            src.baseOwned = new boolean[src.baseCount];
-            this.baseOwned = new boolean[src.baseCount];
-            if (src.trackReliability) {
-                this.baseStartRel = src.baseStartRel.clone();
-                this.baseEndRel = src.baseEndRel.clone();
-            }
+            this.baseIdLimit = src.baseIdLimit;
+            this.nextPrepId = src.nextPrepId;
 
-            this.prepCount = src.prepCount;
-            if (src.prepCount > 0) {
-                this.prepTraces = Arrays.copyOf(src.prepTraces, src.prepCount);
-                this.prepOffsets = Arrays.copyOf(src.prepOffsets, src.prepCount);
-                this.prepLens = Arrays.copyOf(src.prepLens, src.prepCount);
-                src.prepOwned = new boolean[src.prepTraces.length];
-                this.prepOwned = new boolean[src.prepCount];
-                if (src.trackReliability) {
-                    this.prepStartRel = Arrays.copyOf(src.prepStartRel, src.prepCount);
-                    this.prepEndRel = Arrays.copyOf(src.prepEndRel, src.prepCount);
+            // Partial-trace setters can restore a tombstoned row by index.
+            // Activity-only logs expose only the IDs of live rows.
+            boolean compact = !trackReliability && 2L * src.activeCount < (long) src.baseCount + src.prepCount;
+            this.baseCount = compact ? countLive(src.baseTraces, src.baseCount) : src.baseCount;
+            this.prepCount = compact ? activeCount - baseCount : src.prepCount;
+            src.baseOwned = new boolean[src.baseCount];
+            this.baseOwned = new boolean[baseCount];
+            if (src.prepCount > 0) src.prepOwned = new boolean[src.prepTraces.length];
+            if (compact) {
+                copyLiveRows(src);
+            } else {
+                this.baseTraces = src.baseTraces.clone();
+                this.baseOffsets = src.baseOffsets.clone();
+                this.baseLens = src.baseLens.clone();
+                this.baseIds = src.baseIds;
+                if (trackReliability) {
+                    this.baseStartRel = src.baseStartRel.clone();
+                    this.baseEndRel = src.baseEndRel.clone();
+                }
+                if (src.prepCount > 0 || src.prepIds != null) {
+                    this.prepTraces = Arrays.copyOf(src.prepTraces, prepCount);
+                    this.prepOffsets = Arrays.copyOf(src.prepOffsets, prepCount);
+                    this.prepLens = Arrays.copyOf(src.prepLens, prepCount);
+                    this.prepOwned = new boolean[prepCount];
+                    if (src.prepIds != null) this.prepIds = Arrays.copyOf(src.prepIds, prepCount);
+                    if (trackReliability) {
+                        this.prepStartRel = Arrays.copyOf(src.prepStartRel, prepCount);
+                        this.prepEndRel = Arrays.copyOf(src.prepEndRel, prepCount);
+                    }
                 }
             }
         }
 
-        void visitTraces(FastIMLogInfo summary) {
+        private static int countLive(long[][] rows, int count) {
+            int live = 0;
+            for (int i = 0; i < count; i++) {
+                ExecutionChecks.check();
+                if (rows[i] != null) live++;
+            }
+            return live;
+        }
+
+        private void copyLiveRows(Core src) {
+            baseTraces = new long[baseCount][];
+            baseOffsets = new int[baseCount];
+            baseLens = new int[baseCount];
+            baseIds = new int[baseCount];
+            int out = 0;
+            for (int i = 0; i < src.baseCount; i++) {
+                ExecutionChecks.check();
+                if (src.baseTraces[i] == null) continue;
+                baseTraces[out] = src.baseTraces[i];
+                baseOffsets[out] = src.baseOffsets[i];
+                baseLens[out] = src.baseLens[i];
+                baseIds[out++] = src.traceId(i);
+            }
+            prepTraces = new long[prepCount][];
+            prepOffsets = new int[prepCount];
+            prepLens = new int[prepCount];
+            prepOwned = new boolean[prepCount];
+            prepIds = new int[prepCount];
+            out = 0;
+            for (int i = 0; i < src.prepCount; i++) {
+                ExecutionChecks.check();
+                if (src.prepTraces[i] == null) continue;
+                prepTraces[out] = src.prepTraces[i];
+                prepOffsets[out] = src.prepOffsets[i];
+                prepLens[out] = src.prepLens[i];
+                prepIds[out++] = ~src.traceId(~i);
+            }
+        }
+
+        private int traceId(int slot) {
+            if (slot >= 0) return baseIds == null || slot >= baseCount ? slot : baseIds[slot];
+            return prepIds == null || slot == REMOVED_TRACE ? slot : ~prepIds[~slot];
+        }
+
+        private int slotForTrace(int traceId) {
+            if (traceId >= 0 && baseIds != null) {
+                if (traceId >= baseIdLimit) throw new ArrayIndexOutOfBoundsException(traceId);
+                int slot = Arrays.binarySearch(baseIds, traceId);
+                return slot >= 0 ? slot : REMOVED_TRACE;
+            }
+            if (traceId < 0 && prepIds != null) {
+                if (~traceId >= nextPrepId) throw new ArrayIndexOutOfBoundsException(traceId);
+                int slot = Arrays.binarySearch(prepIds, 0, prepCount, ~traceId);
+                return slot >= 0 ? ~slot : REMOVED_TRACE;
+            }
+            return traceId;
+        }
+
+        interface TraceVisitor {
+            void addTrace(long[] row, int offset, int length, boolean startReliable, boolean endReliable);
+        }
+
+        void visitTraces(TraceVisitor summary) {
             for (int i = prepCount - 1; i >= 0; i--) {
                 if (prepTraces[i] != null) {
                     summary.addTrace(prepTraces[i], prepOffsets[i], prepLens[i],
@@ -335,6 +415,8 @@ final class FastIMLog implements IMLog {
 
             ensurePrepCapacity(prepCount + 1);
             int pIdx = prepCount++;
+            if (prepIds != null) prepIds[pIdx] = nextPrepId;
+            nextPrepId++;
             prepTraces[pIdx] = data;
             prepOffsets[pIdx] = off;
             prepLens[pIdx] = eventIndex;
@@ -410,6 +492,7 @@ final class FastIMLog implements IMLog {
             prepOffsets = Arrays.copyOf(prepOffsets, newCap);
             prepLens = Arrays.copyOf(prepLens, newCap);
             prepOwned = Arrays.copyOf(prepOwned, newCap);
+            if (prepIds != null) prepIds = Arrays.copyOf(prepIds, newCap);
             if (trackReliability) {
                 prepStartRel = Arrays.copyOf(prepStartRel, newCap);
                 prepEndRel = Arrays.copyOf(prepEndRel, newCap);
@@ -449,7 +532,7 @@ final class FastIMLog implements IMLog {
             IMTraceIterator it = iterator();
             while (it.hasNext() && shown < 10) {
                 it.nextFast();
-                formatTrace(sb, it.getTraceIndex());
+                formatTrace(sb, slotForTrace(it.getTraceIndex()));
                 sb.append('\n');
                 shown++;
             }
@@ -534,7 +617,7 @@ final class FastIMLog implements IMLog {
 
             @Override
             public int getTraceIndex() {
-                return curTraceId;
+                return traceId(curTraceId);
             }
 
             @Override
@@ -597,7 +680,7 @@ final class FastIMLog implements IMLog {
             public int itEventSplit() {
                 int newTraceId = splitTrace(curTraceId, nowEvent);
                 nowEvent = 0;
-                return newTraceId;
+                return traceId(newTraceId);
             }
 
             @Override
@@ -673,7 +756,7 @@ final class FastIMLog implements IMLog {
                     public int split() {
                         int newTraceId = splitTrace(traceId, now);
                         now = 0;
-                        return newTraceId;
+                        return traceId(newTraceId);
                     }
                 };
             }
@@ -685,7 +768,7 @@ final class FastIMLog implements IMLog {
 
             @Override
             public int getTraceIndex() {
-                return traceId;
+                return traceId(traceId);
             }
 
             @Override
