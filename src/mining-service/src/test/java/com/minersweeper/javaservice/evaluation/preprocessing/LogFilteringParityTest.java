@@ -131,6 +131,38 @@ public class LogFilteringParityTest {
     }
 
     @Test
+    public void repairPreservesTemplatesForTailExpansionAndChainedEdits() throws Exception {
+        String[] sequences = {
+            "ACA", "CCB", "CB", "AABAC", "BC", "CBBCAB", "ACCB", "CCB", "CCCABB", "CBCB",
+            "ACABA", "CAB", "CB", "ACAACC", "ACA", "CBB", "ACB", "CBC", "CCBB", "BC"
+        };
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XConceptExtension concept = XConceptExtension.instance();
+        XLog source = factory.createLog();
+        for (String sequence : sequences) {
+            XTrace trace = factory.createTrace();
+            for (int i = 0; i < sequence.length(); i++) {
+                XEvent event = factory.createEvent();
+                concept.assignName(event, sequence.substring(i, i + 1));
+                event.getAttributes().put("extra", factory.createAttributeDiscrete("extra", i, null));
+                trace.add(event);
+            }
+            source.add(trace);
+        }
+        MatrixFilterParameter params = new MatrixFilterParameter();
+        params.setSubsequenceLength(2);
+        params.setProbabilityOfRemoval(0.22);
+        String before = serialize(source);
+
+        // This fixture expands the tail of AABAC and edits a newly created event in ACA.
+        XLog actual = RepairLogFilter.apply(source, params);
+        Assert.assertEquals(serialize(RepairLog.run(null, source, params)), serialize(actual));
+        Assert.assertEquals("C", concept.extractName(actual.get(0).get(0)));
+        Assert.assertEquals("0", actual.get(0).get(0).getAttributes().get("extra").toString());
+        Assert.assertEquals(before, serialize(source));
+    }
+
+    @Test
     public void emptyTraceMatchesDependencyOutcome() throws Exception {
         XLog source = randomLog(16, 6, 4, 2, 4);
         source.add(XFactoryRegistry.instance().currentDefault().createTrace());

@@ -41,9 +41,9 @@ public final class BoundedPrefixReplay {
     private Map<String, List<Transition>> visibleTransitionsByActivity;
 
     public BoundedPrefixReplay(Petrinet net, Marking initialMarking, TransEvClassMapping mapping) {
-        this.initialMarking = initialMarking;
+        this.initialMarking = initialMarking == null ? new Marking() : initialMarking;
         this.mapping = mapping;
-        this.compiled = new CompiledReplayNet(net, initialMarking, Collections.singletonList(initialMarking));
+        this.compiled = new CompiledReplayNet(net, this.initialMarking, Collections.singletonList(this.initialMarking));
     }
 
     public TraceReplay replay(List<String> activities) {

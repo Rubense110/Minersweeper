@@ -2,7 +2,6 @@ package com.minersweeper.javaservice.evaluation.discovery.miners;
 
 import com.minersweeper.javaservice.evaluation.ManagedCLIContext;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
-import java.util.Collections;
 import java.util.Random;
 import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.factory.XFactory;
@@ -149,14 +148,22 @@ public class FastHeuristicsMinerParityTest {
                     ? FlexibleHeuristicsMinerPlugin.run(ctx, log, settings)
                     : new HeuristicsMiner(ctx, log, settings).mine();
                 Object[] expectedConv = HeuristicsNetToPetriNetConverter.converter(ctx, expectedHn);
+                Petrinet expectedNet = (Petrinet) expectedConv[0];
+                Marking expectedInit = (Marking) expectedConv[1];
+                HeuristicsFinalMarkingPolicy.Result expectedFin =
+                    new HeuristicsFinalMarkingPolicy().choose(expectedNet, expectedInit, log);
                 String expectedHash = new CanonicalNetOrder(
-                    (Petrinet) expectedConv[0], (Marking) expectedConv[1], Collections.<Marking>emptyList()
+                    expectedNet, expectedInit, expectedFin.finalMarkings
                 ).semanticHash();
 
                 HeuristicsNet actualMined = FastHeuristicsMiner.run(ctx, log, settings, flexible);
                 Object[] actualConv = HeuristicsNetToPetriNetConverter.converter(ctx, actualMined);
+                Petrinet actualNet = (Petrinet) actualConv[0];
+                Marking actualInit = (Marking) actualConv[1];
+                HeuristicsFinalMarkingPolicy.Result actualFin =
+                    new HeuristicsFinalMarkingPolicy().choose(actualNet, actualInit, log);
                 String actualHash = new CanonicalNetOrder(
-                    (Petrinet) actualConv[0], (Marking) actualConv[1], Collections.<Marking>emptyList()
+                    actualNet, actualInit, actualFin.finalMarkings
                 ).semanticHash();
                 Assert.assertEquals(expectedHash, actualHash);
             }

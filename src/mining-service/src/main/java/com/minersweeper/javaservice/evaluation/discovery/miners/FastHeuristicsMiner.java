@@ -12,7 +12,6 @@ import java.util.Map;
 import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClasses;
 import org.deckfour.xes.classification.XEventClassifier;
-import org.deckfour.xes.factory.XFactoryRegistry;
 import org.deckfour.xes.info.XAttributeInfo;
 import org.deckfour.xes.info.XLogInfo;
 import org.deckfour.xes.info.XTimeBounds;
@@ -38,7 +37,8 @@ import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.settings.H
  * Variant-grouped implementation of ProM's HeuristicsMiner and FlexibleHeuristicsMiner.
  *
  * Eliminates:
- * 1) Full XLogInfoFactory.createLogInfo() attribute/timestamp/resource scanning;
+ * 1) Full attribute, timestamp and resource scanning by building fullLogInfo
+ *    from the event classes, trace count and event count;
  * 2) Per-trace O(L^2) ArrayList.contains scans in makeBasicRelations (computes identical
  *    HeuristicsMetrics weighted by variant multiplicity in O(sum(L_variant)));
  * 3) Redundant ContinuousSemantics replay (whose outputs are immediately reset by
@@ -56,30 +56,18 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
         final XEventClasses eventClasses;
         final int[][] variantSequences; // harmonized XEventClass indices
         final int[] variantCounts;
-        final XLog uniqueVariantLog;
-        final int totalTraces;
-        final int totalEvents;
         final MinimalXLogInfo fullLogInfo;
-        final MinimalXLogInfo uniqueLogInfo;
 
         private VariantLogView(
             XEventClasses eventClasses,
             int[][] variantSequences,
             int[] variantCounts,
-            XLog uniqueVariantLog,
-            int totalTraces,
-            int totalEvents,
-            MinimalXLogInfo fullLogInfo,
-            MinimalXLogInfo uniqueLogInfo
+            MinimalXLogInfo fullLogInfo
         ) {
             this.eventClasses = eventClasses;
             this.variantSequences = variantSequences;
             this.variantCounts = variantCounts;
-            this.uniqueVariantLog = uniqueVariantLog;
-            this.totalTraces = totalTraces;
-            this.totalEvents = totalEvents;
             this.fullLogInfo = fullLogInfo;
-            this.uniqueLogInfo = uniqueLogInfo;
         }
 
         static VariantLogView build(XLog log, XEventClassifier classifier) {
@@ -89,11 +77,9 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
             Map<IntSeq, Integer> variantMap = new HashMap<IntSeq, Integer>();
             List<int[]> rawVariants = new ArrayList<int[]>();
             List<Integer> counts = new ArrayList<Integer>();
-            XLog uniqueLog = XFactoryRegistry.instance().currentDefault().createLog();
 
             int totalTraces = log.size();
             int totalEvents = 0;
-            int uniqueEvents = 0;
 
             for (int t = 0; t < totalTraces; t++) {
                 if ((t & 255) == 0) ExecutionChecks.check();
@@ -120,8 +106,6 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
                     variantMap.put(key, Integer.valueOf(rawVariants.size()));
                     rawVariants.add(seq);
                     counts.add(Integer.valueOf(1));
-                    uniqueLog.add(trace);
-                    uniqueEvents += len;
                 } else {
                     int idx = vid.intValue();
                     counts.set(idx, Integer.valueOf(counts.get(idx).intValue() + 1));
@@ -151,16 +135,11 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
             }
 
             MinimalXLogInfo fullLogInfo = new MinimalXLogInfo(log, classifier, eventClasses, totalTraces, totalEvents);
-            MinimalXLogInfo uniqueLogInfo = new MinimalXLogInfo(uniqueLog, classifier, eventClasses, numVariants, uniqueEvents);
             return new VariantLogView(
                 eventClasses,
                 variantSequences,
                 variantCounts,
-                uniqueLog,
-                totalTraces,
-                totalEvents,
-                fullLogInfo,
-                uniqueLogInfo
+                fullLogInfo
             );
         }
 
