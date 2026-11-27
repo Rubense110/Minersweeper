@@ -86,6 +86,27 @@ class PipelineSearchSpaceTest(unittest.TestCase):
                 optional = {"slack_variable_filter_threshold", "sequence_encoding_cutoff_level"}
                 self.assertEqual(included, optional.intersection(params))
 
+    def test_variant_level_exclusion_removes_alpha_plus_plus_only(self):
+        space = PipelineSearchSpace(excluded_miners=("ilp", "hybrid_ilp", "alpha:plus_plus"))
+        self.assertIn("alpha", space.miner_keys)
+        alpha_variant = space.variables[space.index_by_key["miner::alpha::variant"]]
+        self.assertEqual(["classic", "plus", "robust"], alpha_variant.choices)
+        self.assertEqual(["classic", "plus", "robust"], [v.key for v in space.variants_by_miner["alpha"]])
+        seen_labels = set()
+        for raw_idx in (0.0, 0.49, 0.5, 1.0, 1.5, 2.0, 3.0):
+            values = [var.min_val for var in space.variables]
+            values[space.index_by_key["miner::selected"]] = space.miner_keys.index("alpha")
+            values[space.index_by_key["miner::alpha::variant"]] = raw_idx
+            decoded = space.decode(values)
+            seen_labels.add(decoded["miner"]["variant"])
+        self.assertEqual({"Alpha", "Alpha+", "AlphaR"}, seen_labels)
+        self.assertNotIn("Alpha++", seen_labels)
+
+    def test_excluding_all_variants_of_family_excludes_family(self):
+        space = PipelineSearchSpace(excluded_miners=("ilp", "hybrid_ilp", "split::sm"))
+        self.assertNotIn("split", space.miner_keys)
+        self.assertNotIn("miner::split::variant", space.index_by_key)
+
 
 if __name__ == "__main__":
     unittest.main()

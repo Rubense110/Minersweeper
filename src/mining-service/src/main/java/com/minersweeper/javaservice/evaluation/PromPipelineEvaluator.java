@@ -269,8 +269,11 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
 
     private DiscoveryArtifact discoverModel(PluginContext context, XLog log, PipelineRequest request) throws Exception {
         String minerKey = TextUtils.safe(request.pipeline.miner.key).toLowerCase();
-        if (isExcludedByRequest(request, minerKey)) {
-            throw new IllegalArgumentException("miner excluded by request: " + minerKey);
+        String variantLabel = TextUtils.safe(request.pipeline.miner.variant);
+        if (isExcludedByRequest(request, minerKey, variantLabel)) {
+            throw new IllegalArgumentException(
+                "miner excluded by request: " + minerKey + (variantLabel.isEmpty() ? "" : ":" + variantLabel)
+            );
         }
         MinerDiscoverer discoverer = minersByKey.get(minerKey);
         if (discoverer == null) {
@@ -295,16 +298,61 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
         discoverers.put(discoverer.key(), discoverer);
     }
 
-    private boolean isExcludedByRequest(PipelineRequest request, String minerKey) {
-        if (request == null || request.excluded_miners == null || request.excluded_miners.isEmpty()) {
+    private boolean isExcludedByRequest(PipelineRequest request, String minerKey, String variantLabel) {
+        return isExcluded(request == null ? null : request.excluded_miners, minerKey, variantLabel);
+    }
+
+    static boolean isExcluded(List<String> excludedMiners, String minerKey, String variantLabel) {
+        if (excludedMiners == null || excludedMiners.isEmpty()) {
             return false;
         }
-        for (String excluded : request.excluded_miners) {
-            if (minerKey.equals(TextUtils.safe(excluded).toLowerCase())) {
+        String normalizedKey = TextUtils.safe(minerKey).toLowerCase();
+        String normalizedVariant = TextUtils.safe(variantLabel).toLowerCase();
+        String canonicalVariant = canonicalVariantKey(normalizedKey, normalizedVariant);
+        for (String raw : excludedMiners) {
+            String token = TextUtils.safe(raw).toLowerCase();
+            if (token.isEmpty()) {
+                continue;
+            }
+            int sep = token.indexOf(':');
+            if (sep < 0) {
+                if (normalizedKey.equals(token)) {
+                    return true;
+                }
+                continue;
+            }
+            String excludedFamily = token.substring(0, sep).trim();
+            String excludedVariant = token.substring(sep + (token.startsWith("::", sep) ? 2 : 1)).trim();
+            if (!normalizedKey.equals(excludedFamily) || excludedVariant.isEmpty()) {
+                continue;
+            }
+            if (
+                excludedVariant.equals(normalizedVariant)
+                || (!canonicalVariant.isEmpty() && excludedVariant.equals(canonicalVariant))
+            ) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static String canonicalVariantKey(String minerKey, String normalizedVariant) {
+        if (!"alpha".equals(minerKey) || normalizedVariant.isEmpty()) {
+            return "";
+        }
+        if (normalizedVariant.contains("++") || "plus_plus".equals(normalizedVariant)) {
+            return "plus_plus";
+        }
+        if (normalizedVariant.contains("alpha+") || "plus".equals(normalizedVariant)) {
+            return "plus";
+        }
+        if (normalizedVariant.contains("alphar") || normalizedVariant.contains("robust")) {
+            return "robust";
+        }
+        if ("alpha".equals(normalizedVariant) || "classic".equals(normalizedVariant)) {
+            return "classic";
+        }
+        return "";
     }
 
     private static String joinMetrics(PipelineRequest request) {

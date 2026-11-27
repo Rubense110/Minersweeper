@@ -29,12 +29,43 @@ class PipelineSearchSpace:
         log_path: Optional[str] = None,
         excluded_preprocessings: Optional[Sequence[str]] = None,
     ):
-        excluded = set(excluded_miners or [])
+        excluded_families = set()
+        excluded_variants: Dict[str, set[str]] = {}
+        for raw in (excluded_miners or ()):
+            token = str(raw or "").strip()
+            if not token:
+                continue
+            if "::" in token:
+                family, variant_token = token.split("::", 1)
+            elif ":" in token:
+                family, variant_token = token.split(":", 1)
+            else:
+                excluded_families.add(token.lower())
+                continue
+            family = family.strip().lower()
+            variant_token = variant_token.strip().lower()
+            if family and variant_token:
+                excluded_variants.setdefault(family, set()).add(variant_token)
+
         excluded_pre = set(excluded_preprocessings or [])
         self.log_path = log_path
 
         self.preprocessing_keys = [key for key in PREPROCESSING_CATALOG.keys() if key not in excluded_pre]
-        self.miner_keys = [key for key in MINER_CATALOG.keys() if key not in excluded]
+        self.miner_keys: List[str] = []
+        self.variants_by_miner: Dict[str, List[Any]] = {}
+        for key, spec in MINER_CATALOG.items():
+            family_key = key.lower()
+            if family_key in excluded_families:
+                continue
+            blocked = excluded_variants.get(family_key, set())
+            variants = [
+                variant for variant in spec.variants
+                if variant.key.lower() not in blocked and variant.label.lower() not in blocked
+            ]
+            if not variants:
+                continue
+            self.miner_keys.append(key)
+            self.variants_by_miner[key] = variants
         if not self.miner_keys:
             raise ValueError("Miner catalog is empty after exclusions")
 
@@ -93,9 +124,10 @@ class PipelineSearchSpace:
 
             for key in keys:
                 spec = catalog[key]
+                stage_variants = self.variants_by_miner[key] if stage == "miner" else spec.variants
                 # Miners keep a variant gene even with a single variant.
-                if stage == "miner" or len(spec.variants) > 1:
-                    variant_choices = [variant.key for variant in spec.variants]
+                if stage == "miner" or len(stage_variants) > 1:
+                    variant_choices = [variant.key for variant in stage_variants]
                     self._add_variable(
                         key=f"{stage}::{key}::variant",
                         ptype="enum",
@@ -199,14 +231,15 @@ class PipelineSearchSpace:
             choices=self.miner_keys,
         )
         miner_spec = MINER_CATALOG[selected_key]
+        active_variants = self.variants_by_miner[selected_key]
 
         variant_key = self._decode_value(
             raw=self._get_raw(values, f"miner::{selected_key}::variant"),
             ptype="enum",
             bounds=None,
-            choices=[variant.key for variant in miner_spec.variants],
+            choices=[variant.key for variant in active_variants],
         )
-        variant = next(item for item in miner_spec.variants if item.key == variant_key)
+        variant = next(item for item in active_variants if item.key == variant_key)
 
         active_param_names = variant.parameters if variant.parameters else list(miner_spec.parameters.keys())
         params: Dict[str, Any] = {}

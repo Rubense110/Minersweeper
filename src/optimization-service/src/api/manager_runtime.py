@@ -311,7 +311,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         }),
         "excluded_miners": list(config.get("excluded_miners") or []),
         "enabled_variants": {
-            key: [variant.key for variant in MINER_CATALOG[key].variants]
+            key: [variant.key for variant in miner.search_space.variants_by_miner[key]]
             for key in miner.search_space.miner_keys
         },
     })
