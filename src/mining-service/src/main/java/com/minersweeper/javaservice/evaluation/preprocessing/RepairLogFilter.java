@@ -2,6 +2,7 @@ package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import gnu.trove.iterator.TIntIntIterator;
+import gnu.trove.list.array.TIntArrayList;
 import gnu.trove.map.hash.TIntIntHashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -198,10 +199,10 @@ final class RepairLogFilter {
             ExecutionChecks.check();
             VariantPlan plan = plans[indexed.traceVariants[t]];
             XTrace sourceTrace = inputLog.get(t);
-            if (plan.edits == null || plan.edits.isEmpty()) {
+            if (plan == null) {
                 outputLog.add(sourceTrace);
             } else {
-                outputLog.add(applyEdits(sourceTrace, plan.edits, factory, attrKey, indexed.activities, conceptExt));
+                outputLog.add(applyEdits(sourceTrace, plan, factory, attrKey, indexed.activities, conceptExt));
             }
         }
         return outputLog;
@@ -285,7 +286,7 @@ final class RepairLogFilter {
                         if (seq.length == 0) {
                             // Preserve exact ArrayIndexOutOfBoundsException(-1) on tempTrace.get(tempTrace.size()-1)
                             // when applied to a trace of this variant.
-                            return new VariantPlan(edits);
+                            return VariantPlan.compile(initialSeq.length, edits);
                         }
                         int[] next = new int[seq.length + diff];
                         System.arraycopy(seq, 0, next, 0, i);
@@ -304,79 +305,46 @@ final class RepairLogFilter {
                 }
             }
         }
-        return new VariantPlan(edits);
+        return VariantPlan.compile(initialSeq.length, edits);
     }
 
     private static XTrace applyEdits(
         XTrace sourceTrace,
-        List<EditOp> edits,
+        VariantPlan plan,
         XFactory factory,
         String attrKey,
         String[] activities,
         XConceptExtension conceptExt
     ) {
         XTrace tempTrace = factory.createTrace((XAttributeMap) sourceTrace.getAttributes().clone());
-        for (int idx = 0, n = sourceTrace.size(); idx < n; idx++) {
-            tempTrace.add(sourceTrace.get(idx));
+        XEvent[] created = new XEvent[plan.replacements.length];
+        for (int i = 0; i < created.length; i++) {
+            ExecutionChecks.check();
+            XEvent template = eventAt(plan.templates[i], sourceTrace, created);
+            created[i] = cloneWithActivity(template, factory, attrKey, activities[plan.replacements[i]], conceptExt);
         }
-
-        for (int e = 0, m = edits.size(); e < m; e++) {
-            EditOp op = edits.get(e);
-            int i = op.pos;
-            int anomalLen = op.anomalLen;
-            int[] similarSub = op.replacement;
-            int curLen = tempTrace.size();
-
-            if (similarSub == null) {
-                int newLen = curLen - anomalLen;
-                for (int j = i; j < newLen; j++) {
-                    tempTrace.set(j, tempTrace.get(j + anomalLen));
-                }
-                for (int j = 1; j <= anomalLen; j++) {
-                    tempTrace.remove(curLen - j);
-                }
-            } else if (similarSub.length == anomalLen) {
-                for (int k = 0; k < similarSub.length; k++) {
-                    XEvent replaced = cloneWithActivity(
-                        tempTrace.get(i + k), factory, attrKey, activities[similarSub[k]], conceptExt
-                    );
-                    tempTrace.set(i + k, replaced);
-                }
-            } else if (similarSub.length > anomalLen) {
-                int diff = similarSub.length - anomalLen;
-                int newLen = curLen + diff;
-                for (int j2 = 0; j2 < diff; j2++) {
-                    tempTrace.add(tempTrace.get(tempTrace.size() - 1));
-                }
-                for (int j = newLen - 1; j >= i + similarSub.length; j--) {
-                    tempTrace.set(j, tempTrace.get(j - diff));
-                }
-                XEvent templateEvent = tempTrace.get(i);
-                for (int j = 0; j < similarSub.length; j++) {
-                    XEvent replaced = cloneWithActivity(
-                        templateEvent, factory, attrKey, activities[similarSub[j]], conceptExt
-                    );
-                    tempTrace.set(i + j, replaced);
-                }
+        for (int i = 0; i < plan.output.length; i++) {
+            ExecutionChecks.check();
+            int reference = plan.output[i];
+            if (reference < 0) {
+                tempTrace.add(created[~reference]);
             } else {
-                int diff = anomalLen - similarSub.length;
-                int newLen = curLen - diff;
-                for (int j = i + similarSub.length; j < newLen; j++) {
-                    tempTrace.set(j, tempTrace.get(j + diff));
-                }
-                XEvent templateEvent = tempTrace.get(i);
-                for (int j = 0; j < similarSub.length; j++) {
-                    XEvent replaced = cloneWithActivity(
-                        templateEvent, factory, attrKey, activities[similarSub[j]], conceptExt
-                    );
-                    tempTrace.set(i + j, replaced);
-                }
-                for (int j = 1; j <= diff; j++) {
-                    tempTrace.remove(curLen - j);
+                int end = plan.output[++i];
+                for (int j = reference; j < end; j++) {
+                    ExecutionChecks.check();
+                    tempTrace.add(sourceTrace.get(j));
                 }
             }
         }
+        if (plan.insertionIntoEmptyTrace) {
+            // The original operator reads the last event as the insertion template.
+            tempTrace.get(-1);
+        }
         return tempTrace;
+    }
+
+    private static XEvent eventAt(int reference, XTrace source, XEvent[] created) {
+        return reference >= 0 ? source.get(reference) : created[~reference];
     }
 
     private static XEvent cloneWithActivity(
@@ -406,10 +374,73 @@ final class RepairLogFilter {
     }
 
     private static final class VariantPlan {
-        final List<EditOp> edits;
+        final int[] output;
+        final int[] templates;
+        final int[] replacements;
+        final boolean insertionIntoEmptyTrace;
 
-        VariantPlan(List<EditOp> edits) {
-            this.edits = edits;
+        private VariantPlan(TIntArrayList output, TIntArrayList templates, TIntArrayList replacements,
+                            boolean insertionIntoEmptyTrace) {
+            // Keep untouched stretches as a start/end pair. Sparse repairs
+            // should not retain a second full sequence for every variant.
+            TIntArrayList spans = new TIntArrayList();
+            for (int i = 0; i < output.size();) {
+                ExecutionChecks.check();
+                int ref = output.get(i++);
+                spans.add(ref);
+                if (ref < 0) continue;
+                int end = ref + 1;
+                while (i < output.size() && output.get(i) == end) {
+                    ExecutionChecks.check();
+                    i++;
+                    end++;
+                }
+                spans.add(end);
+            }
+            this.output = spans.toArray();
+            this.templates = templates.toArray();
+            this.replacements = replacements.toArray();
+            this.insertionIntoEmptyTrace = insertionIntoEmptyTrace;
+        }
+
+        // Compile positional edits once per variant. A slot names an original event
+        // (its index) or a previously created event (the complement of its index).
+        static VariantPlan compile(int initialSize, List<EditOp> edits) {
+            if (edits == null || edits.isEmpty()) return null;
+            TIntArrayList output = new TIntArrayList(initialSize);
+            TIntArrayList templates = new TIntArrayList();
+            TIntArrayList replacements = new TIntArrayList();
+            for (int i = 0; i < initialSize; i++) output.add(i);
+            for (EditOp edit : edits) {
+                ExecutionChecks.check();
+                if (edit.replacement == null) {
+                    if (edit.anomalLen > 0) output.remove(edit.pos, edit.anomalLen);
+                    continue;
+                }
+                if (edit.replacement.length > edit.anomalLen && output.isEmpty()) {
+                    return new VariantPlan(output, templates, replacements, true);
+                }
+                if (edit.replacement.length == edit.anomalLen) {
+                    for (int i = 0; i < edit.replacement.length; i++) {
+                        int ref = ~templates.size();
+                        templates.add(output.get(edit.pos + i));
+                        replacements.add(edit.replacement[i]);
+                        output.set(edit.pos + i, ref);
+                    }
+                } else {
+                    // At end-of-trace, the expansion uses the previous last event.
+                    int template = output.get(Math.min(edit.pos, output.size() - 1));
+                    int[] refs = new int[edit.replacement.length];
+                    for (int i = 0; i < refs.length; i++) {
+                        refs[i] = ~templates.size();
+                        templates.add(template);
+                        replacements.add(edit.replacement[i]);
+                    }
+                    if (edit.anomalLen > 0) output.remove(edit.pos, edit.anomalLen);
+                    output.insert(edit.pos, refs);
+                }
+            }
+            return new VariantPlan(output, templates, replacements, false);
         }
     }
 }
