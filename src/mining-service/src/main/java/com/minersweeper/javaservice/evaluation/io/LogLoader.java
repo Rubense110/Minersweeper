@@ -11,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.deckfour.xes.in.XesXmlParser;
 import org.deckfour.xes.model.XLog;
 
 public class LogLoader {
@@ -41,8 +40,7 @@ public class LogLoader {
             throw new IllegalArgumentException("log not found: " + file.getAbsolutePath());
         }
 
-        XesXmlParser parser = new XesXmlParser();
-        List<XLog> logs = parser.parse(file);
+        List<XLog> logs = new FastXesXmlParser().parse(file);
         if (logs == null || logs.isEmpty()) {
             throw new IllegalStateException("XES parser returned empty log list");
         }
