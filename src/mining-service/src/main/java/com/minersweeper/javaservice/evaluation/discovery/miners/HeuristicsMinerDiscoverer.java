@@ -13,8 +13,6 @@ import org.processmining.models.heuristics.HeuristicsNet;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
 import org.processmining.models.semantics.petrinet.Marking;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.converter.HeuristicsNetToPetriNetConverter;
-import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.FlexibleHeuristicsMinerPlugin;
-import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.HeuristicsMiner;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.settings.HeuristicsMinerSettings;
 
 public final class HeuristicsMinerDiscoverer implements MinerDiscoverer {
@@ -46,14 +44,8 @@ public final class HeuristicsMinerDiscoverer implements MinerDiscoverer {
         settings.setUseLongDistanceDependency(ParameterReader.boolParam(request.pipeline.miner.parameters, "use_long_distance_dependency", false));
         settings.setCheckBestAgainstL2L(ParameterReader.boolParam(request.pipeline.miner.parameters, "check_best_against_l2l", true));
 
-        HeuristicsNet heuristicsNet;
         boolean flexible = TextUtils.safe(request.pipeline.miner.variant).toLowerCase().contains("flexible");
-        if (flexible) {
-            heuristicsNet = FlexibleHeuristicsMinerPlugin.run(context, log, settings);
-        } else {
-            HeuristicsMiner miner = new HeuristicsMiner(context, log, settings);
-            heuristicsNet = miner.mine();
-        }
+        HeuristicsNet heuristicsNet = FastHeuristicsMiner.run(context, log, settings, flexible);
 
         Object[] result = HeuristicsNetToPetriNetConverter.converter(context, heuristicsNet);
         Petrinet net = (Petrinet) result[0];
