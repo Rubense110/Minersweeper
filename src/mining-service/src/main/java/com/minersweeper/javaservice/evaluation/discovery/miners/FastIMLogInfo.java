@@ -80,16 +80,21 @@ final class FastIMLogInfo {
             }
             trace++;
             events += length;
+            int end = offset + length;
+            if (allComplete(row, offset, end)) {
+                addCompleteTrace(row, offset, end);
+                return;
+            }
             completions.clear();
             MultiIntSet directlyFollowsOpen = new MultiIntSet();
             MultiIntSet explicitOpen = new MultiIntSet();
             MultiIntSet endedSinceStart = new MultiIntSet();
             boolean activityCompleted = false;
             int lastClosedStart = offset;
-            for (int i = offset, end = offset + length; i < end; i++) {
+            for (int i = offset; i < end; i++) {
                 ExecutionChecks.check();
                 int activity = IMLogImpl.getActivityIndex(row[i]);
-                Transition lifecycle = IMLogImpl.getLifeCycleTransition(row[i]);
+                Transition lifecycle = FastIMLog.lifecycleTransition(row[i]);
                 boolean start = lifecycle == Transition.start;
                 boolean complete = lifecycle == Transition.complete;
                 boolean startsInstance = start || !directlyFollowsOpen.contains(activity);
@@ -132,6 +137,34 @@ final class FastIMLogInfo {
                 }
             }
             dfg.getEndActivities().addAll(endedSinceStart);
+        }
+
+        private static boolean allComplete(long[] row, int offset, int end) {
+            for (int i = offset; i < end; i++) {
+                if (i != offset && ((i - offset) & 1023) == 0) ExecutionChecks.check();
+                if (FastIMLog.lifecycleTransition(row[i]) != Transition.complete) return false;
+            }
+            return true;
+        }
+
+        private void addCompleteTrace(long[] row, int offset, int end) {
+            // Every event closes its own instance. Only the previous completion
+            // contributes a directly-follows edge, and no instance stays open.
+            int previous = -1;
+            instances += end - offset;
+            for (int i = offset; i < end; i++) {
+                ExecutionChecks.check();
+                int activity = IMLogImpl.getActivityIndex(row[i]);
+                dfg.touchActivity(activity);
+                if (previous >= 0) {
+                    ExecutionChecks.check();
+                    dfg.getDirectlyFollowsGraph().addEdge(previous, activity, 1);
+                }
+                dfg.addActivity(activity);
+                if (previous < 0) dfg.getStartActivities().add(activity, 1);
+                previous = activity;
+            }
+            dfg.getEndActivities().add(previous, 1);
         }
     }
 

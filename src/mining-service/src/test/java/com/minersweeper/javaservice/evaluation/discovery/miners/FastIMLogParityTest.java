@@ -180,7 +180,8 @@ public class FastIMLogParityTest {
                 for (int i = 0; i < length; i++) {
                     XEvent event = factory.createEvent();
                     XConceptExtension.instance().assignName(event, "A" + random.nextInt(7));
-                    XLifecycleExtension.instance().assignTransition(event, transitions[random.nextInt(transitions.length)]);
+                    String transition = (t & 1) == 0 ? "complete" : transitions[random.nextInt(transitions.length)];
+                    XLifecycleExtension.instance().assignTransition(event, transition);
                     trace.add(event);
                 }
                 source.add(trace);

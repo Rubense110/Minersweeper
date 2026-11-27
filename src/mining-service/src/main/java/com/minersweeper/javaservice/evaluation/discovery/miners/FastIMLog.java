@@ -28,6 +28,7 @@ import org.processmining.plugins.inductiveminer2.logs.IMTraceIterator;
  * matching IMLogImpl's exact trace and event order.
  */
 final class FastIMLog implements IMLog {
+    private static final Transition[] LIFECYCLE_TRANSITIONS = Transition.values();
     final Core core;
 
     FastIMLog(XLog xLog, XEventClassifier classifier, XLifeCycleClassifier lifeCycleClassifier) {
@@ -39,6 +40,11 @@ final class FastIMLog implements IMLog {
     }
 
     Core core() { return core; }
+
+    static Transition lifecycleTransition(long event) {
+        // IMLogImpl.getEvent packs the lifecycle ordinal in the low 32 bits.
+        return LIFECYCLE_TRANSITIONS[(int) event];
+    }
 
     @Override public int size() { return core.size(); }
     @Override public IMTraceIterator iterator() { return core.iterator(); }
@@ -552,7 +558,7 @@ final class FastIMLog implements IMLog {
                 long raw = getEventRaw(traceId, e);
                 int act = IMLogImpl.getActivityIndex(raw);
                 result.append(act).append(' ').append(getActivity(act)).append(' ');
-                result.append(IMLogImpl.getLifeCycleTransition(raw) == Transition.complete ? "co" : "st");
+                result.append(lifecycleTransition(raw) == Transition.complete ? "co" : "st");
                 if (e < len - 1) {
                     result.append(", ");
                 }
@@ -657,7 +663,7 @@ final class FastIMLog implements IMLog {
 
             @Override
             public Transition itEventGetLifeCycleTransition() {
-                return IMLogImpl.getLifeCycleTransition(getEventRaw(curTraceId, nowEvent));
+                return lifecycleTransition(getEventRaw(curTraceId, nowEvent));
             }
 
             @Override
@@ -692,7 +698,7 @@ final class FastIMLog implements IMLog {
             public void itEventSetActivityIndex(int activity) {
                 long raw = getEventRaw(curTraceId, nowEvent);
                 setEventRaw(curTraceId, nowEvent,
-                    IMLogImpl.getEvent(activity, IMLogImpl.getLifeCycleTransition(raw).ordinal()));
+                    IMLogImpl.getEvent(activity, lifecycleTransition(raw).ordinal()));
             }
 
             @Override
@@ -738,7 +744,7 @@ final class FastIMLog implements IMLog {
 
                     @Override
                     public Transition getLifeCycleTransition() {
-                        return IMLogImpl.getLifeCycleTransition(getEventRaw(traceId, now));
+                        return lifecycleTransition(getEventRaw(traceId, now));
                     }
 
                     @Override
