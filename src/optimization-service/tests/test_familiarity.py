@@ -228,9 +228,10 @@ class FamiliarityTest(unittest.TestCase):
         repeated_initial = original()
         repeated_initial['initial_marking'][0]['tokens'] = 2
         repeated_final = original(fixtures.source(1, finals=[[{'place_id':'p2','tokens':2}]]))
+        multi_place_final = original(fixtures.source(1, finals=[[{'place_id':'p1','tokens':1}, {'place_id':'p2','tokens':1}]]))
         multiple = original(fixtures.source(1, finals=[[{'place_id':'p2','tokens':1}], [{'place_id':'p1','tokens':1}]]))
         evaluator = YinYangBPMNEvaluator()
-        for artifact in [weighted, repeated_initial, repeated_final, multiple]:
+        for artifact in [weighted, repeated_initial, repeated_final, multi_place_final, multiple]:
             with self.subTest(markings=artifact['final_markings']), patch.object(evaluator, '_compute') as compute:
                 with self.assertRaises(ValueError):
                     evaluator.evaluate_artifact(artifact)

@@ -96,20 +96,45 @@ public class ModelQualityAnalyzerTest {
     }
 
     @Test
+    public void rejectsMultiPlaceConjunctiveFinalMarking() {
+        Petrinet net = PetrinetFactory.newPetrinet("multi-place-final");
+        Place start = net.addPlace("start");
+        Place p1 = net.addPlace("p1");
+        Place p2 = net.addPlace("p2");
+        Place end1 = net.addPlace("end1");
+        Place end2 = net.addPlace("end2");
+        Transition split = net.addTransition("tau");
+        split.setInvisible(true);
+        Transition a = net.addTransition("A");
+        Transition b = net.addTransition("B");
+        net.addArc(start, split);
+        net.addArc(split, p1);
+        net.addArc(split, p2);
+        net.addArc(p1, a);
+        net.addArc(a, end1);
+        net.addArc(p2, b);
+        net.addArc(b, end2);
+        ModelQualityAnalyzer.Result result = analyzer.analyze(
+            net, marked(start), Arrays.asList(marked(end1, end2))
+        );
+        assertEquals(Arrays.asList("MULTI_PLACE_FINAL_MARKING"), result.defects);
+        assertFalse(result.multipleComponents);
+        assertEquals(Arrays.asList("MULTI_PLACE_FINAL_MARKING"), result.violations());
+    }
+
+    @Test
     public void reportsIndependentButCompletableComponentsSeparately() {
         Petrinet net = PetrinetFactory.newPetrinet("parallel");
         Place aStart = net.addPlace("aStart");
         Place aEnd = net.addPlace("aEnd");
         Place bStart = net.addPlace("bStart");
-        Place bEnd = net.addPlace("bEnd");
         Transition a = net.addTransition("A");
         Transition b = net.addTransition("B");
         net.addArc(aStart, a);
         net.addArc(a, aEnd);
         net.addArc(bStart, b);
-        net.addArc(b, bEnd);
         ModelQualityAnalyzer.Result result = analyzer.analyze(
-            net, marked(aStart, bStart), Arrays.asList(marked(aEnd, bEnd))
+            net, marked(aStart, bStart), Arrays.asList(marked(aEnd))
         );
         assertTrue(result.defects.toString(), result.defects.isEmpty());
         assertTrue(result.multipleComponents);

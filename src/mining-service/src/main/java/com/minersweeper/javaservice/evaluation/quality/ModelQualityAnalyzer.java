@@ -118,7 +118,11 @@ public final class ModelQualityAnalyzer {
         int visibleCount = 0;
         for (Transition transition : transitions) { budget.check(); if (!transition.isInvisible()) visibleCount++; }
         if (visibleCount == 0) defects.add("NO_VISIBLE_TRANSITIONS");
-        if (finals.size() != 1) defects.add("MULTIPLE_FINAL_MARKINGS");
+        if (finals.size() != 1) {
+            defects.add("MULTIPLE_FINAL_MARKINGS");
+        } else if (finals.get(0) != null && finals.get(0).baseSet().size() > 1) {
+            defects.add("MULTI_PLACE_FINAL_MARKING");
+        }
         if (!defects.isEmpty()) return new Result(new ArrayList<String>(defects), multipleComponents, false, 0);
 
         int[] start = markingVector(initial, places, placeIndex, budget);

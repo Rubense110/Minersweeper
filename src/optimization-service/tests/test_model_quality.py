@@ -9,6 +9,7 @@ class ModelQualityContractTest(unittest.TestCase):
     def test_feasible_and_excluded_models(self):
         validate_v3_feasibility(2, True, [])
         validate_v3_feasibility(2, False, ['MULTIPLE_COMPONENTS'])
+        validate_v3_feasibility(2, False, ['MULTI_PLACE_FINAL_MARKING'])
         validate_v3_feasibility(2, False, ['QUALITY_CHECK_INCONCLUSIVE'])
         validate_v3_feasibility(0, False, ['NO_VISIBLE_TRANSITIONS'])
 

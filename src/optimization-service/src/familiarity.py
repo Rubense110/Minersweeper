@@ -173,8 +173,8 @@ class YinYangBPMNEvaluator:
             raise ValueError("Yin Yang BPMN cannot preserve weighted Petri arcs")
         if sum(e["tokens"] for e in prepared["initial_marking"]) != 1:
             raise ValueError("Yin Yang BPMN requires exactly one initial token")
-        if not prepared["final_marking"] or any(e["tokens"] != 1 for e in prepared["final_marking"]):
-            raise ValueError("Yin Yang BPMN cannot preserve empty or repeated-token final markings")
+        if sum(e["tokens"] for e in prepared["final_marking"]) != 1:
+            raise ValueError("Yin Yang BPMN requires exactly one final token in a single place")
         # Validate the actual bytes even on a cache hit: metadata alone is not
         # proof that the PNML parser preserved labels, edges and markings.
         net, initial, final = self._read_original(artifact, prepared)
