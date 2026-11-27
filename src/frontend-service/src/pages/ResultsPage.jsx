@@ -568,7 +568,7 @@ export default function ResultsPage() {
 
                     <h3>Solution details</h3>
                     <p><strong>Optimization eligibility:</strong> {selectedSolution.optimizationFeasible ? 'Eligible' : 'Excluded by model validity, evaluation error or user constraints'}</p>
-                    {(job?.request?.constraints || []).length > 0 && <ul className="metric-list">{job.request.constraints.map((constraint, index) => <li key={index}><strong>{formatConstraint(constraint, selectedSolution.metrics)}</strong> · {selectedSolution.constraintValues[index + 1] >= 0 ? 'satisfied' : 'not satisfied'}</li>)}</ul>}
+                    {(job?.request?.constraints || []).length > 0 && <ul className="metric-list">{job.request.constraints.map((constraint, index) => <li key={index}><strong>{formatConstraint(constraint, selectedSolution.metrics, selectedSolution.familiarity)}</strong> · {selectedSolution.constraintValues[index + 1] >= 0 ? 'satisfied' : 'not satisfied'}</li>)}</ul>}
                     <p><strong>{selectedSolution.label}</strong></p>
                     <p className="model-digest"><strong>Model digest (SHA-256):</strong>{' '}<code>{selectedSolution.modelDigest || 'No disponible para este modelo.'}</code></p>
                     <p>

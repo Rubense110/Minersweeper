@@ -32,3 +32,29 @@ test('groups reject empty, ambiguous, invalid and oversized trees', () => {
   assert.throws(() => parseConstraints(Array(257).fill({ metric: 'elc', operator: '<=', value: 137.5 })))
   assert.throws(() => parseConstraints([{ metric: 'elc', operator: '<=', value: true }]))
 })
+
+test('formatConstraint resolves explicit v2 bpmn_* metrics and legacy v1 familiarity fallback', () => {
+  const v2Rule = {
+    any: [
+      { metric: 'bpmn_elc', operator: '<=', value: 137.5 },
+      { all: [{ metric: 'bpmn_cfc_yinyang', operator: '>', value: 69 }, { metric: 'bpmn_flows', operator: '<=', value: 178 }] },
+    ],
+  }
+  const formattedV2 = formatConstraint(v2Rule, { elc: 300, bpmn_elc: 42.5, bpmn_cfc_yinyang: 8, bpmn_flows: 20 })
+  assert.match(formattedV2, /bpmn_elc <= 137\.5 \[actual: 42\.5\]/)
+  assert.match(formattedV2, /bpmn_flows <= 178 \[actual: 20\]/)
+
+  const legacyRule = {
+    any: [
+      { metric: 'elc', operator: '<=', value: 137.5 },
+      { all: [{ metric: 'cfc', operator: '>', value: 69 }, { metric: 'transitions', operator: '<=', value: 178 }] },
+    ],
+  }
+  const formattedLegacy = formatConstraint(
+    legacyRule,
+    { elc: 289.96, cfc: 20, transitions: 40 },
+    { mode: 'yinyang_bpmn', status: 'computed', metrics: { elc: 43.06, cfc: 10, t: 25 } },
+  )
+  assert.match(formattedLegacy, /elc <= 137\.5 \[actual: 43\.06\]/)
+  assert.match(formattedLegacy, /transitions <= 178 \[actual: 25\]/)
+})

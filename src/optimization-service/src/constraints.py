@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import math
 import json
-from typing import Any, Dict, Iterable, List, Sequence
+import math
+from typing import Any, Dict, Iterable, List, Sequence, Tuple
+
+from bpmn_normalization import BPMN_METRIC_KEYS
 
 
-SUPPORTED_METRICS = {
+PETRI_METRICS = frozenset({
     "fitness",
     "precision",
     "simplicity",
@@ -23,22 +25,51 @@ SUPPORTED_METRICS = {
     "ratio",
     "joins",
     "splits",
-}
+})
+
+BPMN_METRICS = BPMN_METRIC_KEYS
+
+SUPPORTED_OBJECTIVE_METRICS = PETRI_METRICS
+SUPPORTED_METRICS = PETRI_METRICS | BPMN_METRICS
 
 SUPPORTED_OPERATORS = {"<", "<=", ">", ">=", "=="}
 
 
-def normalize_metric_names(metrics: Iterable[Any]) -> List[str]:
+def is_bpmn_metric(metric_name: str) -> bool:
+    return str(metric_name or "").strip() in BPMN_METRICS
+
+
+def contains_bpmn_metrics(metrics: Iterable[Any]) -> bool:
+    return any(is_bpmn_metric(str(metric or "").strip()) for metric in (metrics or ()))
+
+
+def split_required_metrics(metrics: Iterable[Any]) -> Tuple[List[str], List[str]]:
+    petri: List[str] = []
+    bpmn: List[str] = []
+    for metric in metrics or ():
+        name = str(metric or "").strip()
+        if not name:
+            continue
+        if name in BPMN_METRICS:
+            if name not in bpmn:
+                bpmn.append(name)
+        elif name not in petri:
+            petri.append(name)
+    return petri, bpmn
+
+
+def normalize_metric_names(metrics: Iterable[Any], *, allow_bpmn: bool = False) -> List[str]:
     if not isinstance(metrics, (list, tuple)):
         raise ValueError("metrics must contain at least one metric")
 
+    allowed = SUPPORTED_METRICS if allow_bpmn else SUPPORTED_OBJECTIVE_METRICS
     normalized: List[str] = []
     seen = set()
     for metric in metrics:
         metric_name = str(metric or "").strip()
         if not metric_name:
             continue
-        if metric_name not in SUPPORTED_METRICS:
+        if metric_name not in allowed:
             raise ValueError(f"unsupported metric: {metric_name}")
         if metric_name in seen:
             continue

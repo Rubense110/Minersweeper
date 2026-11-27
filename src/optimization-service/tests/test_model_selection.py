@@ -128,6 +128,107 @@ class ModelSelectionTest(unittest.TestCase):
                             solutions=[failed], raw_weights={}, scope=scope,
                         )
 
+    def test_select_weighted_model_evaluates_v2_bpmn_constraints(self):
+        from familiarity import YINYANG_RULE
+
+        experiment = {
+            "experiment_id": "exp-v2",
+            "metrics": ["fitness", "precision"],
+            "constraints": [YINYANG_RULE, {"metric": "bpmn_nodes", "operator": "<=", "value": 31}],
+        }
+        good = {
+            "solution_id": 1,
+            "objectives": [-0.9, -0.8],
+            "is_feasible": True,
+            "metrics": {
+                "elc": 289.96, "cfc": 20, "transitions": 40,
+                "bpmn_elc": 43.06, "bpmn_cfc_yinyang": 10, "bpmn_flows": 25, "bpmn_nodes": 22,
+            },
+            "familiarity": {"mode": "yinyang_bpmn", "status": "computed", "classification": "GOOD"},
+        }
+        too_large = {
+            "solution_id": 2,
+            "objectives": [-1.0, -1.0],
+            "is_feasible": True,
+            "metrics": {
+                "elc": 10.0, "cfc": 5, "transitions": 12,
+                "bpmn_elc": 40.0, "bpmn_cfc_yinyang": 10, "bpmn_flows": 45, "bpmn_nodes": 35,
+            },
+            "familiarity": {"mode": "yinyang_bpmn", "status": "computed", "classification": "GOOD"},
+        }
+        payload = select_weighted_model(
+            experiment=experiment,
+            solutions=[good, too_large],
+            raw_weights={"fitness": 50, "precision": 50},
+            scope="pareto",
+        )
+        self.assertEqual(1, payload["candidate_count"])
+        self.assertEqual(1, payload["selected_solution_id"])
+
+    def test_select_weighted_model_evaluates_legacy_v1_yinyang_against_bpmn_metrics(self):
+        from familiarity import LEGACY_YINYANG_RULE
+
+        experiment = {
+            "experiment_id": "exp-legacy-v1",
+            "metrics": ["fitness", "precision"],
+            "constraints": [LEGACY_YINYANG_RULE, {"metric": "places", "operator": "<=", "value": 20}],
+        }
+        # Regression for issue #21: Petri elc=289.96 > 137.5, but BPMN elc=43.06 <= 137.5.
+        valid_bpmn = {
+            "solution_id": 10,
+            "objectives": [-0.88, -0.85],
+            "is_feasible": True,
+            "metrics": {"elc": 289.96, "cfc": 20.0, "transitions": 40.0, "places": 12.0},
+            "familiarity": {
+                "mode": "yinyang_bpmn",
+                "status": "computed",
+                "classification": "GOOD",
+                "metrics": {"elc": 43.06, "cfc": 10, "t": 25},
+            },
+        }
+        # Fails BPMN Yin Yang even though Petri elc=50 <= 137.5.
+        bad_bpmn = {
+            "solution_id": 11,
+            "objectives": [-0.99, -0.99],
+            "is_feasible": True,
+            "metrics": {"elc": 50.0, "cfc": 2.0, "transitions": 10.0, "places": 8.0},
+            "familiarity": {
+                "mode": "yinyang_bpmn",
+                "status": "computed",
+                "classification": "BAD",
+                "metrics": {"elc": 160.0, "cfc": 10, "t": 200},
+            },
+        }
+        # Passes BPMN Yin Yang, but fails the additional Petri constraint (places > 20).
+        fails_petri = {
+            "solution_id": 12,
+            "objectives": [-0.95, -0.95],
+            "is_feasible": True,
+            "metrics": {"elc": 100.0, "cfc": 2.0, "transitions": 10.0, "places": 25.0},
+            "familiarity": {
+                "mode": "yinyang_bpmn",
+                "status": "computed",
+                "classification": "GOOD",
+                "metrics": {"elc": 20.0, "cfc": 2, "t": 10},
+            },
+        }
+        # Failed familiarity status must be excluded even if Petri metrics look good.
+        failed_fam = {
+            "solution_id": 13,
+            "objectives": [-0.98, -0.98],
+            "is_feasible": True,
+            "metrics": {"elc": 10.0, "cfc": 1.0, "transitions": 5.0, "places": 4.0},
+            "familiarity": {"mode": "yinyang_bpmn", "status": "error", "classification": None},
+        }
+        payload = select_weighted_model(
+            experiment=experiment,
+            solutions=[valid_bpmn, bad_bpmn, fails_petri, failed_fam],
+            raw_weights={"fitness": 50, "precision": 50},
+            scope="pareto",
+        )
+        self.assertEqual(1, payload["candidate_count"])
+        self.assertEqual(10, payload["selected_solution_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

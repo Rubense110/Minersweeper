@@ -15,7 +15,7 @@ from jmetal.core.problem import FloatProblem
 from jmetal.core.solution import FloatSolution
 from model_quality import validate_v3_feasibility
 from constraints import collect_required_metrics, evaluate_constraints
-from familiarity import familiarity_constraints, normalize_familiarity_mode
+from familiarity import familiarity_constraints, needs_bpmn_evaluation, normalize_familiarity_mode
 
 from pipeline_space import PipelineSearchSpace
 from preprocessing_constraints import repair_pipeline_preprocessing
@@ -73,6 +73,7 @@ class PipelineOptimizationProblem(FloatProblem):
         self.familiarity_mode = normalize_familiarity_mode(familiarity_mode)
         self.user_constraints = familiarity_constraints(constraints, self.familiarity_mode)
         self.required_metrics = collect_required_metrics(required_metrics or metrics_list, self.user_constraints)
+        self.needs_bpmn = needs_bpmn_evaluation(self.familiarity_mode, self.required_metrics)
         self.search_space = search_space
         self.evaluator = evaluator
         self.execution_control = execution_control
@@ -229,14 +230,18 @@ class PipelineOptimizationProblem(FloatProblem):
             raise ValueError("evaluator returned an invalid metrics payload")
         metric_values = dict(metric_values)
         familiarity = evaluation_payload.get("familiarity")
-        constraint_metric_values = dict(metric_values)
-        if self.familiarity_mode == "yinyang_bpmn":
-            if not isinstance(familiarity, dict) or familiarity.get("status") != "computed":
-                evaluation_error = evaluation_error or "Missing or failed Yin Yang BPMN evaluation"
+        bpmn_evaluation = evaluation_payload.get("bpmn_evaluation") or familiarity
+        if self.needs_bpmn:
+            if not isinstance(bpmn_evaluation, dict) or bpmn_evaluation.get("status") != "computed":
+                label = "Yin Yang BPMN" if self.familiarity_mode == "yinyang_bpmn" else "BPMN"
+                evaluation_error = evaluation_error or f"Missing or failed {label} evaluation"
             else:
-                bpmn_metrics = familiarity["metrics"]
-                constraint_metric_values.update(elc=bpmn_metrics["elc"], cfc=bpmn_metrics["cfc"], transitions=bpmn_metrics["t"])
+                bpmn_metrics = bpmn_evaluation.get("metrics") or {}
                 metric_values.update({f"bpmn_{k}": v for k, v in bpmn_metrics.items()})
+                if "cfc" in bpmn_metrics and "cfc_yinyang" not in bpmn_metrics:
+                    metric_values["bpmn_cfc_yinyang"] = bpmn_metrics["cfc"]
+                if "t" in bpmn_metrics and "flows" not in bpmn_metrics:
+                    metric_values["bpmn_flows"] = bpmn_metrics["t"]
 
         objectives: List[float] = []
         objective_metrics: Dict[str, float] = {}
@@ -300,13 +305,13 @@ class PipelineOptimizationProblem(FloatProblem):
             # even if the returned net passed the model-quality checks.
             solution.constraints[0] = -1.0
             solution.attributes["evaluation_error"] = evaluation_error
-        if self.familiarity_mode == "yinyang_bpmn" and evaluation_error is not None:
+        if self.needs_bpmn and evaluation_error is not None:
             # Technical failure is excluded by constraint[0], not classified BAD.
             solution.constraints[1:] = [0.0] * len(self.user_constraints)
         else:
             solution.constraints[1:] = evaluate_constraints(
-                constraint_metric_values if evaluation_error is None and
-                (self.familiarity_mode == "yinyang_bpmn" or metrics_status != "skipped_infeasible") else {},
+                metric_values if evaluation_error is None and
+                (self.needs_bpmn or metrics_status != "skipped_infeasible") else {},
                 self.user_constraints,
             )
         if evaluation_id:

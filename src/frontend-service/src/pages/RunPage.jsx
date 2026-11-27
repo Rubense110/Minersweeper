@@ -22,6 +22,25 @@ const METRIC_OPTIONS = [
   { value: 'joins', label: 'joins' },
   { value: 'splits', label: 'splits' },
 ]
+const BPMN_CONSTRAINT_METRIC_OPTIONS = [
+  { value: 'bpmn_nodes', label: 'bpmn_nodes (BPMN total nodes)' },
+  { value: 'bpmn_tasks', label: 'bpmn_tasks (BPMN tasks)' },
+  { value: 'bpmn_flows', label: 'bpmn_flows (BPMN sequence flows)' },
+  { value: 'bpmn_gateways', label: 'bpmn_gateways (BPMN gateways)' },
+  { value: 'bpmn_mgd', label: 'bpmn_mgd (BPMN max gateway degree)' },
+  { value: 'bpmn_agd', label: 'bpmn_agd (BPMN avg gateway degree)' },
+  { value: 'bpmn_gm', label: 'bpmn_gm (BPMN gateway mismatch)' },
+  { value: 'bpmn_cnc', label: 'bpmn_cnc (BPMN connectivity ratio)' },
+  { value: 'bpmn_cfc_cardoso', label: 'bpmn_cfc_cardoso (BPMN Cardoso CFC)' },
+  { value: 'bpmn_cfc_yinyang', label: 'bpmn_cfc_yinyang (BPMN Yin Yang CFC)' },
+  { value: 'bpmn_elc', label: 'bpmn_elc (BPMN edge load centrality)' },
+  { value: 'bpmn_mixed_gateways', label: 'bpmn_mixed_gateways (BPMN mixed gateways)' },
+  { value: 'bpmn_split_join_violations', label: 'bpmn_split_join_violations (BPMN split/join violations)' },
+]
+const CONSTRAINT_METRIC_OPTIONS = [
+  ...METRIC_OPTIONS,
+  ...BPMN_CONSTRAINT_METRIC_OPTIONS,
+]
 const DEFAULT_SELECTED_METRICS = ['fitness', 'precision', 'simplicity', 'generalisation']
 const DEFAULT_POPULATION_SIZE = 36
 const DEFAULT_N_PARTITIONS = 4
@@ -289,7 +308,7 @@ export default function RunPage() {
             <legend>Constraints</legend>
             <p className="small muted">All top-level conditions must hold. Inside an OR group, any condition is enough; inside an AND group, all must hold. Constraint metrics are also evaluated.</p>
             {constraints.length === 0 && <p className="small muted">{familiarityMode === 'yinyang_bpmn' ? 'The fixed Yin Yang BPMN rule applies automatically. Additional constraints are optional.' : 'No user constraints. Model feasibility checks always apply.'}</p>}
-            <ConstraintEditor rows={constraints} onChange={setConstraints} metrics={METRIC_OPTIONS} />
+            <ConstraintEditor rows={constraints} onChange={setConstraints} metrics={CONSTRAINT_METRIC_OPTIONS} />
           </fieldset>
 
           <div className="row row-compact">

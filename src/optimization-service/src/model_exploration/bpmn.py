@@ -76,7 +76,7 @@ def _convert_model_graph(model, cancel=None):
     while True:
         _check(cancel)
         candidate = next((n for n in sorted(graph.get_nodes(), key=lambda n: n.get_id())
-                          if isinstance(n, BPMN.ExclusiveGateway) and len(n.get_in_arcs()) == len(n.get_out_arcs()) == 1
+                          if isinstance(n, BPMN.Gateway) and len(n.get_in_arcs()) == len(n.get_out_arcs()) == 1
                           and n.get_in_arcs()[0] is not n.get_out_arcs()[0]), None)
         if candidate is None:
             break
@@ -87,6 +87,35 @@ def _convert_model_graph(model, cancel=None):
         source, target = first.get_source(), second.get_target()
         graph.remove_flow(first); graph.remove_flow(second); graph.remove_node(candidate)
         flow(source, target, ['reduced', source.get_id(), target.get_id(), sorted([first.get_id(), second.get_id()])], ns, ars)
+
+    direction = BPMN.Gateway.Direction
+    for gw in sorted((n for n in graph.get_nodes() if isinstance(n, BPMN.Gateway)), key=lambda n: n.get_id()):
+        _check(cancel)
+        in_arcs, out_arcs = list(gw.get_in_arcs()), list(gw.get_out_arcs())
+        if len(in_arcs) > 1 and len(out_arcs) > 1:
+            split = type(gw)(id='b-' + digest(['split', gw.get_id()])[:24], gateway_direction=direction.DIVERGING)
+            graph.add_node(split)
+            provenance[split.get_id()] = {
+                'node_ids': list(provenance[gw.get_id()]['node_ids']),
+                'arc_ids': list(provenance[gw.get_id()]['arc_ids']),
+            }
+            for out_flow in out_arcs:
+                old_id = out_flow.get_id()
+                old_prov = flow_provenance[old_id]
+                target = out_flow.get_target()
+                graph.remove_flow(out_flow)
+                replacement = BPMN.SequenceFlow(split, target, id=old_id)
+                graph.add_flow(replacement)
+                flow_provenance[old_id] = old_prov
+            flow(gw, split, ['bridge', gw.get_id(), split.get_id()],
+                 nodes=provenance[gw.get_id()]['node_ids'], arcs=provenance[gw.get_id()]['arc_ids'])
+            gw.set_gateway_direction(direction.CONVERGING)
+        elif len(in_arcs) > 1 and len(out_arcs) == 1:
+            gw.set_gateway_direction(direction.CONVERGING)
+        elif len(in_arcs) == 1 and len(out_arcs) > 1:
+            gw.set_gateway_direction(direction.DIVERGING)
+        else:
+            gw.set_gateway_direction(direction.UNSPECIFIED)
 
     return graph, provenance, flow_provenance, start, end
 

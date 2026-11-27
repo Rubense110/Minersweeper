@@ -54,7 +54,7 @@ class OptimizationJobManager:
         observations = payload.get("observation_metrics", [])
         if not isinstance(observations, list):
             raise ValueError("observation_metrics must be a list")
-        observation_metrics = normalize_metric_names(observations) if observations else []
+        observation_metrics = normalize_metric_names(observations, allow_bpmn=True) if observations else []
         required_metrics = collect_required_metrics(metrics + observation_metrics, constraints)
         conformance_mode = payload.get("conformance_mode") or "replay-token"
         excluded_miners = payload.get("excluded_miners", ["ilp"])
@@ -320,17 +320,10 @@ class OptimizationJobManager:
 def _normalize_metric_names(raw_metrics: Any) -> List[str]:
     if not isinstance(raw_metrics, list):
         raise ValueError("metrics must be a list")
-    metrics: List[str] = []
-    seen = set()
-    for item in raw_metrics:
-        name = str(item).strip()
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        metrics.append(name)
-    if not metrics:
+    cleaned = [str(item).strip() for item in raw_metrics if str(item).strip()]
+    if not cleaned:
         raise ValueError("metrics must contain at least one metric")
-    return metrics
+    return normalize_metric_names(cleaned, allow_bpmn=False)
 
 
 def _normalize_seed(value: Any) -> int:

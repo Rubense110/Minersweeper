@@ -66,17 +66,38 @@ class BpmnConversionTest(unittest.TestCase):
         self.assertEqual(2, plus[0]['support'])
         self.assertEqual('activity_label', plus[0]['matching'])
 
-    def test_adapter_matches_pm4py_conversion_structure(self):
+    def test_adapter_matches_normalized_pm4py_conversion_structure(self):
+        from collections import Counter
         import networkx as nx
         import pm4py
         from pm4py.objects.bpmn.obj import BPMN
         from pm4py.objects.petri_net.obj import PetriNet, Marking
         from pm4py.objects.petri_net.utils.petri_utils import add_arc_from_to
+        from bpmn_normalization import normalize_converted_bpmn
         kinds = [(BPMN.Task, 'task'), (BPMN.StartEvent, 'start_event'), (BPMN.NormalEndEvent, 'end_event'),
                  (BPMN.ParallelGateway, 'parallel_gateway'), (BPMN.ExclusiveGateway, 'exclusive_gateway')]
         loop = source(4)
         loop['arcs'].append({'id': 'back', 'source': 't1', 'target': 'p0', 'weight': 1})
-        for model in models([source(1), source(2, invisible=True), parallel(3), reseal(loop)]):
+        mixed_and = parallel(5)
+        mixed_and['places'].extend([{'id': 'p6', 'label': ''}, {'id': 'p7', 'label': ''}, {'id': 'p8', 'label': ''}])
+        mixed_and['transitions'].extend([
+            {'id': 't2', 'label': 'C', 'invisible': False},
+            {'id': 't3', 'label': 'D', 'invisible': False},
+            {'id': 'join2', 'label': 'routing', 'invisible': True},
+        ])
+        mixed_and['arcs'] = [a for a in mixed_and['arcs'] if a['source'] != 'join']
+        # Keep a clean mixed AND: join takes (p3, p4) and emits (p6, p7), then C, D reconverge at join2 -> p9.
+        mixed_and['places'].append({'id': 'p9', 'label': ''})
+        mixed_and['arcs'].extend([
+            {'id': f'e{i}', 'source': s, 'target': t, 'weight': 1}
+            for i, (s, t) in enumerate([
+                ('join', 'p6'), ('join', 'p7'), ('p6', 't2'), ('p7', 't3'),
+                ('t2', 'p8'), ('t3', 'p5'), ('p8', 'join2'), ('p5', 'join2'), ('join2', 'p9'),
+            ])
+        ])
+        mixed_and['final_marking'] = [{'place_id': 'p9', 'tokens': 1}]
+        mixed_and['final_markings'] = [mixed_and['final_marking']]
+        for model in models([source(1), source(2, invisible=True), parallel(3), reseal(loop), reseal(mixed_and)]):
             net, objects = PetriNet(), {}
             for p in model['places']:
                 objects[p['id']] = PetriNet.Place(p['id']); net.places.add(objects[p['id']])
@@ -86,6 +107,7 @@ class BpmnConversionTest(unittest.TestCase):
                 add_arc_from_to(objects[a['source']], objects[a['target']], net, a['weight'])
             marking = lambda entries: Marking({objects[e['place_id']]: e['tokens'] for e in entries})
             native = pm4py.convert_to_bpmn(net, marking(model['initial_marking']), marking(model['final_marking']))
+            normalize_converted_bpmn(native)
             expected = nx.MultiDiGraph()
             for n in native.get_nodes():
                 kind = next(kind for cls, kind in kinds if isinstance(n, cls))
@@ -94,9 +116,17 @@ class BpmnConversionTest(unittest.TestCase):
             for f in native.get_flows(): expected.add_edge(f.get_source().get_id(), f.get_target().get_id())
             actual = nx.MultiDiGraph()
             converted = source_graph(convert_model(model))
-            for n in converted['nodes']: actual.add_node(n['id'], signature=(n['kind'], n['label'] if n['kind'] == 'task' else '', n.get('gateway_direction', '')))
+            in_deg = Counter(e['target'] for e in converted['edges'])
+            out_deg = Counter(e['source'] for e in converted['edges'])
+            for n in converted['nodes']:
+                if n['kind'] in ('exclusive_gateway', 'parallel_gateway'):
+                    self.assertFalse(in_deg[n['id']] > 1 and out_deg[n['id']] > 1)
+                actual.add_node(n['id'], signature=(n['kind'], n['label'] if n['kind'] == 'task' else '', n.get('gateway_direction', '')))
             for f in converted['edges']: actual.add_edge(f['source'], f['target'])
             self.assertTrue(nx.is_isomorphic(expected, actual, node_match=lambda a, b: a['signature'] == b['signature']))
+            items = converted['nodes'] + converted['edges']
+            self.assertEqual(set(model['_nodes']), {nid for item in items for nid in item['original_ids']['node_ids']})
+            self.assertEqual({a['id'] for a in model['arcs']}, {aid for item in items for aid in item['original_ids']['arc_ids']})
 
     def test_limitations_are_not_new_population_filters_and_cancel_is_cooperative(self):
         result = analyze(models([source(1, weight=2, finals=[[], [{'place_id': 'p2', 'tokens': 2}]])]), representation='bpmn')

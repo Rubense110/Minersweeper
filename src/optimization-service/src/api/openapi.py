@@ -4,7 +4,7 @@ from typing import Any, Dict
 
 from flask import Blueprint, Response, jsonify, request
 from optimization_defaults import DEFAULT_MAX_EVALUATIONS, DEFAULT_N_PARTITIONS, DEFAULT_POPULATION_SIZE
-from constraints import SUPPORTED_METRICS
+from constraints import PETRI_METRICS, SUPPORTED_METRICS
 
 
 bp = Blueprint("optimization_openapi", __name__)
@@ -68,14 +68,14 @@ def _components() -> Dict[str, Any]:
                 "required": ["log_path"],
                 "properties": {
                     "execution_name": {"type": "string", "example": "run_1"},
-                    "familiarity_mode": {"type": "string", "enum": ["petri", "yinyang_bpmn"], "default": "petri", "description": "yinyang_bpmn adds the fixed Yin Yang OR rule using original-PNML to BPMN metrics; technical failures are errors, never BAD."},
+                    "familiarity_mode": {"type": "string", "enum": ["petri", "yinyang_bpmn"], "default": "petri", "description": "yinyang_bpmn adds the fixed Yin Yang OR rule using normalized original-PNML to BPMN metrics (bpmn_elc, bpmn_cfc_yinyang, bpmn_flows); technical failures are errors, never BAD. Explicit bpmn_* constraints and observation_metrics also work in petri mode."},
                     "constraints": {"type": "array", "items": _schema_ref("Constraint"), "default": []},
-                    "observation_metrics": {"type": "array", "items": {"type": "string", "enum": sorted(SUPPORTED_METRICS)}, "default": [], "description": "Additional measured metrics; neither objectives nor user constraints."},
+                    "observation_metrics": {"type": "array", "items": {"type": "string", "enum": sorted(SUPPORTED_METRICS)}, "default": [], "description": "Additional measured Petri or BPMN metrics; neither objectives nor user constraints."},
                     "log_path": {"type": "string", "example": "BPI_Challenge_2013_open_problems.xes"},
                     "service_url": {"type": "string", "format": "uri", "example": "http://prom_service:7070"},
                     "metrics": {
                         "type": "array",
-                        "items": {"type": "string"},
+                        "items": {"type": "string", "enum": sorted(PETRI_METRICS)},
                         "example": ["fitness", "precision", "simplicity", "generalisation"],
                     },
                     "conformance_mode": {

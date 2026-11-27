@@ -6,11 +6,15 @@ import unittest
 import test_support  # Configure isolation before importing application modules.
 
 from constraints import (
+    BPMN_METRICS,
+    PETRI_METRICS,
+    SUPPORTED_METRICS,
     collect_required_metrics,
     evaluate_constraints,
     is_feasible_constraint_values,
     normalize_constraints,
     normalize_metric_names,
+    split_required_metrics,
     summarize_constraints,
 )
 
@@ -148,6 +152,24 @@ class CompoundConstraintsTest(unittest.TestCase):
     def test_scaling_preserves_subnormal_violation(self):
         leaf = {'metric': 'elc', 'operator': '<=', 'value': 0}
         self.assertLess(evaluate_constraints({'elc': math.ulp(0.)}, [{'any': [leaf]}])[0], 0)
+
+    def test_petri_and_bpmn_metric_namespaces_are_disjoint(self):
+        self.assertFalse(PETRI_METRICS & BPMN_METRICS)
+        self.assertEqual(PETRI_METRICS | BPMN_METRICS, SUPPORTED_METRICS)
+        with self.assertRaisesRegex(ValueError, "unsupported metric: bpmn_nodes"):
+            normalize_metric_names(["fitness", "bpmn_nodes"])
+        self.assertEqual(
+            ["fitness", "bpmn_nodes"],
+            normalize_metric_names(["fitness", "bpmn_nodes"], allow_bpmn=True),
+        )
+        rules = normalize_constraints([
+            {"metric": "places", "operator": "<=", "value": 20},
+            {"metric": "bpmn_nodes", "operator": "<=", "value": 31},
+        ])
+        required = collect_required_metrics(["fitness"], rules)
+        petri_only, bpmn_only = split_required_metrics(required)
+        self.assertEqual(["fitness", "places"], petri_only)
+        self.assertEqual(["bpmn_nodes"], bpmn_only)
 
 
 if __name__ == "__main__":

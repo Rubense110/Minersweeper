@@ -25,10 +25,42 @@ export function parseConstraints(rows) {
   return rows.map((row, index) => parse(row, `${index + 1}`, 1))
 }
 
-export function formatConstraint(node, metrics) {
-  for (const [key, join] of [['all', ' AND '], ['any', ' OR ']]) {
-    if (key in node) return `(${node[key].map(child => formatConstraint(child, metrics)).join(join)})`
+const LEGACY_YINYANG_MAP = { elc: 'bpmn_elc', cfc: 'bpmn_cfc_yinyang', transitions: 'bpmn_flows' }
+
+function isLegacyYinYangRule(node) {
+  if (!node || !Array.isArray(node.any) || node.any.length !== 2) return false
+  const [first, second] = node.any
+  return first?.metric === 'elc' && first?.operator === '<=' && Number(first?.value) === 137.5
+    && Array.isArray(second?.all) && second.all.length === 2
+    && second.all[0]?.metric === 'cfc' && second.all[1]?.metric === 'transitions'
+}
+
+export function formatConstraint(node, metrics, familiarity = null) {
+  const effectiveMetrics = metrics && familiarity?.mode === 'yinyang_bpmn' && isLegacyYinYangRule(node)
+    ? {
+        ...metrics,
+        elc: metrics.bpmn_elc ?? familiarity?.metrics?.elc ?? metrics.elc,
+        cfc: metrics.bpmn_cfc_yinyang ?? metrics.bpmn_cfc ?? familiarity?.metrics?.cfc ?? metrics.cfc,
+        transitions: metrics.bpmn_flows ?? metrics.bpmn_t ?? familiarity?.metrics?.t ?? metrics.transitions,
+      }
+    : metrics
+  const resolveActual = (metric) => {
+    if (!effectiveMetrics) return undefined
+    if (effectiveMetrics[metric] !== undefined) return effectiveMetrics[metric]
+    if (metric === 'bpmn_cfc_yinyang') return effectiveMetrics.bpmn_cfc ?? familiarity?.metrics?.cfc
+    if (metric === 'bpmn_flows') return effectiveMetrics.bpmn_t ?? familiarity?.metrics?.t
+    if (LEGACY_YINYANG_MAP[metric] && familiarity?.mode === 'yinyang_bpmn' && isLegacyYinYangRule(node)) {
+      return effectiveMetrics[LEGACY_YINYANG_MAP[metric]]
+    }
+    return undefined
   }
-  const actual = metrics ? ` [actual: ${metrics[node.metric] ?? 'not evaluated'}]` : ''
-  return `${node.metric} ${node.operator} ${node.value}${actual}`
+  const render = (current) => {
+    for (const [key, join] of [['all', ' AND '], ['any', ' OR ']]) {
+      if (key in current) return `(${current[key].map(render).join(join)})`
+    }
+    const value = resolveActual(current.metric)
+    const actual = effectiveMetrics ? ` [actual: ${value ?? 'not evaluated'}]` : ''
+    return `${current.metric} ${current.operator} ${current.value}${actual}`
+  }
+  return render(node)
 }

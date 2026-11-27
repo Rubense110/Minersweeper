@@ -13,7 +13,12 @@ from optimizer import PipelineNSGAIIIOptimizer
 from pipeline_space import PipelineSearchSpace
 from problem import PipelineOptimizationProblem
 from constraints import collect_required_metrics, normalize_metric_names
-from familiarity import FamiliarityPipelineEvaluator, familiarity_constraints, normalize_familiarity_mode
+from familiarity import (
+    FamiliarityPipelineEvaluator,
+    familiarity_constraints,
+    needs_bpmn_evaluation,
+    normalize_familiarity_mode,
+)
 
 
 class OptimizedProcessMiner:
@@ -42,11 +47,18 @@ class OptimizedProcessMiner:
     ):
         self.execution_name = execution_name
         self.log_path = log
-        self.metrics_list = metrics or ["fitness", "precision", "simplicity", "generalisation"]
+        self.metrics_list = (
+            normalize_metric_names(metrics, allow_bpmn=False)
+            if metrics
+            else ["fitness", "precision", "simplicity", "generalisation"]
+        )
         self.familiarity_mode = normalize_familiarity_mode(familiarity_mode)
         self.constraints = familiarity_constraints(constraints, self.familiarity_mode)
-        self.observation_metrics = normalize_metric_names(observation_metrics) if observation_metrics else []
+        self.observation_metrics = (
+            normalize_metric_names(observation_metrics, allow_bpmn=True) if observation_metrics else []
+        )
         self.required_metrics = collect_required_metrics(self.metrics_list + self.observation_metrics, self.constraints)
+        self.needs_bpmn = needs_bpmn_evaluation(self.familiarity_mode, self.required_metrics)
         self.service_url = service_url
         self.service_timeout_seconds = max(1, int(service_timeout_seconds))
         self.conformance_mode = (conformance_mode or "replay-token").strip() or "replay-token"
@@ -100,8 +112,15 @@ class OptimizedProcessMiner:
             metrics_list=self.metrics_list,
             required_metrics=self.required_metrics,
             search_space=self.search_space,
-            evaluator=(FamiliarityPipelineEvaluator(self.service_client) if self.familiarity_mode == "yinyang_bpmn"
-                       else self.service_client.evaluate_pipeline),
+            evaluator=(
+                FamiliarityPipelineEvaluator(
+                    self.service_client,
+                    familiarity_mode=self.familiarity_mode,
+                    compute_elc=(self.familiarity_mode == "yinyang_bpmn" or "bpmn_elc" in self.required_metrics),
+                )
+                if self.needs_bpmn
+                else self.service_client.evaluate_pipeline
+            ),
             familiarity_mode=self.familiarity_mode,
             maximize_metrics=[True] * len(self.metrics_list),
             on_evaluation=progress_callback,

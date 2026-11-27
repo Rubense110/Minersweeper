@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
-from familiarity import EVALUATOR_VERSION, YinYangBPMNEvaluator, compute_bpmn_metrics
+from familiarity import LEGACY_EVALUATOR_VERSION, YinYangBPMNEvaluator, compute_bpmn_metrics
 from petri import _ensure_pm4py_loaded
 
 
@@ -28,7 +28,7 @@ def main():
     models = json.loads((study / 'models.json').read_text())
     selected = sorted((h, r) for h, r in models.items() if r['final_copies'])
     assert len(selected) == 1014
-    evaluator = YinYangBPMNEvaluator()
+    evaluator = YinYangBPMNEvaluator(normalize=False)
     _ensure_pm4py_loaded()
     import pm4py
     rows = []
@@ -38,7 +38,7 @@ def main():
         assert hashlib.sha256(raw).hexdigest() == record['pnml_sha256']
         expected = json.loads((study / 'results' / f'{h}.json').read_text())
         net, initial, final = pm4py.read_pnml(str(path), auto_guess_final_marking=False)
-        numeric = compute_bpmn_metrics(net, initial, final)
+        numeric = compute_bpmn_metrics(net, initial, final, normalize=False)
         matches = (math.isclose(numeric['metrics']['elc'], expected['bpmn_elc'], rel_tol=0, abs_tol=1e-12)
                    and numeric['metrics']['cfc'] == expected['bpmn_cfc']
                    and numeric['metrics']['t'] == expected['bpmn_t']
@@ -61,7 +61,7 @@ def main():
             study_classification=numeric['classification'],
             production_status='error' if error else 'computed',
             production_classification=None if error else numeric['classification'],
-            technical_error=error, evaluator_version=EVALUATOR_VERSION))
+            technical_error=error, evaluator_version=LEGACY_EVALUATOR_VERSION))
         if i % 200 == 0:
             print(f'{i}/{len(selected)} numeric matches; compatibility checked', flush=True)
     assert sum(r['production_status'] == 'error' for r in rows) == 6
@@ -72,7 +72,7 @@ def main():
         writer.writerows(rows)
     print(json.dumps(dict(structures=len(rows), numeric_matches=len(rows),
         admitted=1008, technical_errors=6, error_copies=sum(r['copies'] for r in rows if r['technical_error']),
-        version=EVALUATOR_VERSION, output=str(output))), flush=True)
+        version=LEGACY_EVALUATOR_VERSION, output=str(output))), flush=True)
 
 
 if __name__ == '__main__':

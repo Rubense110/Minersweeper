@@ -9,7 +9,8 @@ import numpy as np
 from pymoo.decomposition.asf import ASF
 
 from pareto import is_eligible_payload
-from constraints import evaluate_constraints, is_feasible_constraint_values
+from constraints import evaluate_constraints, is_feasible_constraint_values, normalize_constraints
+from familiarity import LEGACY_YINYANG_RULE
 
 
 DEFAULT_SLIDER_WEIGHT = 50.0
@@ -83,6 +84,56 @@ def _asf_weights(metrics: List[str], normalized_weights: Dict[str, float]) -> np
     return 1.0 / positive
 
 
+def _solution_satisfies_constraints(solution: Dict[str, Any], experiment: Dict[str, Any]) -> bool:
+    raw_constraints = list(experiment.get("constraints") or [])
+    if not raw_constraints:
+        return True
+
+    metrics = dict(solution.get("metrics") or {})
+    familiarity = solution.get("familiarity")
+    fam_metrics = (
+        familiarity.get("metrics")
+        if isinstance(familiarity, dict) and familiarity.get("status") == "computed" and isinstance(familiarity.get("metrics"), dict)
+        else {}
+    )
+    for key, value in fam_metrics.items():
+        metrics.setdefault(f"bpmn_{key}", value)
+    if "bpmn_cfc" in metrics and "bpmn_cfc_yinyang" not in metrics:
+        metrics["bpmn_cfc_yinyang"] = metrics["bpmn_cfc"]
+    if "bpmn_cfc_yinyang" in metrics and "bpmn_cfc" not in metrics:
+        metrics["bpmn_cfc"] = metrics["bpmn_cfc_yinyang"]
+    if "bpmn_t" in metrics and "bpmn_flows" not in metrics:
+        metrics["bpmn_flows"] = metrics["bpmn_t"]
+    if "bpmn_flows" in metrics and "bpmn_t" not in metrics:
+        metrics["bpmn_t"] = metrics["bpmn_flows"]
+
+    has_bpmn_familiarity = (
+        (isinstance(familiarity, dict) and familiarity.get("mode") == "yinyang_bpmn")
+        or all(key in metrics for key in ("bpmn_elc", "bpmn_cfc", "bpmn_t"))
+    )
+    legacy_identity = normalize_constraints([LEGACY_YINYANG_RULE])[0]
+
+    for node in raw_constraints:
+        node_metrics = metrics
+        if has_bpmn_familiarity:
+            try:
+                normalized_node = normalize_constraints([node])[0]
+            except ValueError:
+                normalized_node = None
+            if normalized_node == legacy_identity:
+                if isinstance(familiarity, dict) and familiarity.get("status") != "computed":
+                    return False
+                node_metrics = {
+                    **metrics,
+                    "elc": metrics.get("bpmn_elc"),
+                    "cfc": metrics.get("bpmn_cfc_yinyang", metrics.get("bpmn_cfc")),
+                    "transitions": metrics.get("bpmn_flows", metrics.get("bpmn_t")),
+                }
+        if not is_feasible_constraint_values(evaluate_constraints(node_metrics, [node])):
+            return False
+    return True
+
+
 def select_weighted_model(
     experiment: Dict[str, Any],
     solutions: List[Dict[str, Any]],
@@ -97,7 +148,7 @@ def select_weighted_model(
     for solution in solutions:
         if not is_eligible_payload(solution):
             continue
-        if not is_feasible_constraint_values(evaluate_constraints(solution.get('metrics') or {}, experiment.get('constraints') or [])):
+        if not _solution_satisfies_constraints(solution, experiment):
             continue
         objective_vector = _coerce_objective_vector(list(solution.get("objectives") or []), metrics)
         if objective_vector is None:
