@@ -3,6 +3,7 @@ package com.minersweeper.javaservice.evaluation.discovery.miners;
 import com.minersweeper.javaservice.evaluation.ManagedCLIContext;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
 import java.util.Random;
+import org.deckfour.xes.classification.XEventClasses;
 import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.factory.XFactory;
 import org.deckfour.xes.factory.XFactoryRegistry;
@@ -15,6 +16,10 @@ import org.junit.Test;
 import org.processmining.framework.plugin.PluginContext;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
 import org.processmining.models.heuristics.HeuristicsNet;
+import org.processmining.models.heuristics.impl.ActivitiesMappingStructures;
+import org.processmining.models.heuristics.impl.HeuristicsNetImpl;
+import org.processmining.models.heuristics.impl.HNSet;
+import org.processmining.models.heuristics.impl.HNSubSet;
 import org.processmining.models.semantics.petrinet.Marking;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.converter.HeuristicsNetToPetriNetConverter;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.FlexibleHeuristicsMinerPlugin;
@@ -29,6 +34,37 @@ public class FastHeuristicsMinerParityTest {
         } catch (Throwable missing) {
             return false;
         }
+    }
+
+    @Test
+    public void rejectsClassicConversionAboveVertexLimitBeforeExpandingAlternatives() {
+        Assume.assumeTrue("Colt runtime jar required for HeuristicsNetImpl", hasColt());
+        XEventClasses classes = new XEventClasses(new XEventNameClassifier());
+        for (int i = 0; i < 16; i++) classes.register("activity-" + i);
+        classes.harmonizeIndices();
+        HeuristicsNet net = new HeuristicsNetImpl(new ActivitiesMappingStructures(classes));
+        for (int i = 0; i < 16; i++) {
+            net.setInputSet(i, new HNSet());
+            net.setOutputSet(i, new HNSet());
+        }
+        HNSet alternatives = new HNSet();
+        for (int i = 2; i <= 14; i++) alternatives.add(choiceOf(1, i));
+        net.setInputSet(0, alternatives);
+        HeuristicsMinerDiscoverer.checkClassicConversionSize(net); // 2^13 + 48 vertices
+        alternatives.add(choiceOf(1, 15));
+        try {
+            HeuristicsMinerDiscoverer.checkClassicConversionSize(net); // 2^14 + 48 vertices
+            Assert.fail("Expected preflight conversion size limit");
+        } catch (IllegalStateException limit) {
+            Assert.assertTrue(limit.getMessage().startsWith("HEURISTICS_CONVERSION_SIZE_LIMIT"));
+        }
+    }
+
+    private static HNSubSet choiceOf(int first, int second) {
+        HNSubSet choice = new HNSubSet();
+        choice.add(first);
+        choice.add(second);
+        return choice;
     }
 
     private static XLog randomLog(long seed, int traces, int alphabet, int maxLen, boolean withRepeatedVariants) {

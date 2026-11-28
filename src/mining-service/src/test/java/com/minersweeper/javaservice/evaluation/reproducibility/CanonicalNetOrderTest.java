@@ -15,6 +15,10 @@ import org.processmining.models.graphbased.directed.petrinet.impl.PetrinetFactor
 import org.processmining.models.semantics.petrinet.Marking;
 
 public class CanonicalNetOrderTest {
+    private static final int[][] SILENT_CHAINS = {{0, 2}, {2, 3}, {3, 4}, {4, 1}};
+    private static final int[][] PARALLEL_DIAMONDS = {{0, 2}, {2, 3}, {2, 5}, {3, 4}, {5, 4}, {4, 1}};
+    private static final int[][] DISCONNECTED_CHAINS = {{3, 2}, {2, 5}, {5, 4}};
+
     static final class Model {
         final Petrinet net=PetrinetFactory.newPetrinet("ignored");
         final Marking initial=new Marking(),fin=new Marking();
@@ -38,11 +42,13 @@ public class CanonicalNetOrderTest {
     }
     @Test public void duplicateLabelsReplayAndQualityAreStableUnderFreshIdsAndConstructionOrders() throws Exception {
         for(boolean hidden:new boolean[]{false,true}) {
-            String expected=null;Double fitness=null;Map<String,Double> expectedMetrics=null;
+            String expected = hidden ? "f62802997a1c1b0e83640651abaf7ef14a049495af1fdd88d88590256dfc96bd"
+                : "27dd87857e83061f60707bf293527d60ec345b4603ac48652ec2d53409d93cb3";
+            Double fitness=null;Map<String,Double> expectedMetrics=null;
             for(int seed=0;seed<40;seed++) {
                 Model m=choice(seed,hidden);
                 CanonicalNetOrder order=new CanonicalNetOrder(m.net,m.initial,Arrays.asList(m.fin));
-                if(expected==null)expected=order.semanticHash();assertEquals(expected,order.semanticHash());
+                assertEquals(expected,order.semanticHash());
                 ModelQualityAnalyzer.Result q=new ModelQualityAnalyzer().analyze(m.net,m.initial,Arrays.asList(m.fin));
                 assertTrue(q.violations().toString(),q.violations().isEmpty());assertEquals(expected,q.modelSemanticHash);
                 TokenReplayResult r=ConformanceComputation.withFinalMarkings(null,log("A","B"),m.net,m.initial,
@@ -109,6 +115,85 @@ public class CanonicalNetOrderTest {
         Petrinet n=PetrinetFactory.newPetrinet("twins");for(int i=0;i<40;i++)n.addPlace("");
         assertEquals(new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList(),1_000_000L).signature(),
                      new CanonicalNetOrder(n,new Marking(),Collections.<Marking>emptyList(),1_000_000L).signature());
+    }
+    @Test public void symmetricBranchesStayWithinBudgetUnderPermutations() {
+        for (int[][] edges : new int[][][] {SILENT_CHAINS, PARALLEL_DIAMONDS, DISCONNECTED_CHAINS}) {
+            String expected = null;
+            for (int seed = 0; seed < 16; seed++) {
+                CanonicalNetOrder order = repeatedBranches(20, edges, seed);
+                if (expected == null) expected = order.semanticHash();
+                assertEquals(expected, order.semanticHash());
+                assertTrue("work = " + order.work(), order.work() < 400_000L);
+            }
+        }
+    }
+
+    @Test public void refinementAndPruningPreserveLegacyHashes() {
+        assertEquals("ad542b917fe4b8855a46b1c99fc524a7cc04d88c7022049effc8aa83f4dfd63b",
+            weightedLists().semanticHash());
+        assertEquals("f084991580af5a1d959224edd00ba8624e181c05b733781bbf01deaa6d33ecf5",
+            repeatedBranches(3, SILENT_CHAINS, 0).semanticHash());
+        assertEquals("9f8cdc6be99f56459408549889a6ad69bb85cf00df427c905310ebdab9a82a94",
+            repeatedBranches(3, PARALLEL_DIAMONDS, 0).semanticHash());
+    }
+
+    private static CanonicalNetOrder weightedLists() {
+        Model model = new Model();
+        model.net.addPlace("");
+        Place one = model.net.addPlace("");
+        Place ten = model.net.addPlace("");
+        Place both = model.net.addPlace("");
+        Transition a = model.net.addTransition("A");
+        Transition alsoA = model.net.addTransition("A");
+        model.net.addArc(one, a, 1);
+        model.net.addArc(ten, a, 10);
+        model.net.addArc(both, a, 1);
+        model.net.addArc(both, alsoA, 10);
+        return new CanonicalNetOrder(model.net, model.initial, Arrays.asList(model.fin));
+    }
+
+    private static CanonicalNetOrder repeatedBranches(int copies, int[][] edges, int seed) {
+        Model model = new Model();
+        Random rng = new Random(seed);
+        int branchSize = Arrays.stream(edges).flatMapToInt(Arrays::stream).max().getAsInt() - 1;
+        PetrinetNode[] nodes = new PetrinetNode[2 + copies * branchSize];
+        List<Integer> creation = new ArrayList<>();
+        for (int i = 0; i < nodes.length; i++) creation.add(i);
+        Collections.shuffle(creation, rng);
+        for (int i : creation) {
+            if (i < 2 || (i - 2) % branchSize % 2 == 1) {
+                nodes[i] = model.net.addPlace("place-" + rng.nextInt());
+            } else {
+                Transition t = model.net.addTransition("silent-" + rng.nextInt());
+                t.setInvisible(true);
+                nodes[i] = t;
+            }
+        }
+        List<int[]> arcs = new ArrayList<>();
+        for (int branch = 0; branch < copies; branch++) {
+            for (int[] arc : edges) {
+                arcs.add(new int[] {arc[0] < 2 ? arc[0] : arc[0] + branch * branchSize,
+                                    arc[1] < 2 ? arc[1] : arc[1] + branch * branchSize});
+            }
+        }
+        Collections.shuffle(arcs, rng);
+        for (int[] arc : arcs) {
+            PetrinetNode from = nodes[arc[0]], to = nodes[arc[1]];
+            if (from instanceof Place) model.net.addArc((Place) from, (Transition) to, 2);
+            else model.net.addArc((Transition) from, (Place) to, 2);
+        }
+        model.initial.add((Place) nodes[0]);
+        model.fin.add((Place) nodes[1]);
+        List<Marking> finals = new ArrayList<>();
+        finals.add(model.fin);
+        for (int branch = 0; branch < copies; branch++) {
+            Marking alternative = new Marking();
+            if (edges[0][0] == 0) alternative.add((Place) nodes[1]);
+            alternative.add((Place) nodes[3 + branch * branchSize], 2);
+            finals.add(alternative);
+        }
+        Collections.shuffle(finals, rng);
+        return new CanonicalNetOrder(model.net, model.initial, finals);
     }
     @Test public void weightsAndAcceptanceArePartOfTheHash() {
         Model m=choice(1,false);String hash=new CanonicalNetOrder(m.net,m.initial,Arrays.asList(m.fin)).semanticHash();

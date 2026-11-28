@@ -383,7 +383,9 @@ public class SplitMiner {
       List<Flow> rewired = new ArrayList<>();
       for (Flow flow : originalIncoming.getOrDefault(gatify, Collections.<Flow>emptyList()))
         if (isLoop || fragmentSources.contains(flow.getSource().getLabel())) rewired.add(flow);
-      if (rewired.isEmpty()) continue;
+      // A unary gateway does not merge flows. Inserting one can leave the
+      // same RPST fragment eligible on every pass, growing a gateway chain.
+      if (rewired.size() < 2) continue;
       changed.add(gatify);
       Gateway join = bpmnDiagram.addGateway(Integer.toString(gateCounter++), type);
       bpmnDiagram.addFlow(join, nodes.get(gatify), "");
