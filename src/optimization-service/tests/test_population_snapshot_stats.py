@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import test_support  # Configure isolation before importing application modules.
 
-from api.manager_runtime import _interval_evaluation_stats, execute_job
+from api.manager_runtime import _interval_evaluation_stats, _scientific_result_sha256, execute_job
 from execution_control import ExecutionControl
 
 
@@ -69,6 +69,16 @@ class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
         self.assertEqual(2, parallel["optimizer_config"]["n_workers"])
         self.assertEqual("controlled", parallel["optimizer_config"]["reproducibility_status"])
         self.assertEqual(serial["optimizer_config"]["result_sha256"], parallel["optimizer_config"]["result_sha256"])
+
+    def test_bpmn_result_fingerprint_ignores_export_ids_and_preserves_scientific_fields(self):
+        result = {"objectives": [0.8], "model_semantic_sha256": "a" * 64}
+        original = {**result, "familiarity": {"elc": 1.5, "structure_cache_key": "export-a"}}
+        reexported = {**result, "familiarity": {"elc": 1.5, "structure_cache_key": "export-b"}}
+        changed = {**result, "familiarity": {"elc": 2.0, "structure_cache_key": "export-a"}}
+        fingerprint = _scientific_result_sha256([original], include_familiarity=True)
+        self.assertEqual(fingerprint, _scientific_result_sha256([reexported], include_familiarity=True))
+        self.assertNotEqual(fingerprint, _scientific_result_sha256([changed], include_familiarity=True))
+        self.assertEqual("export-a", original["familiarity"]["structure_cache_key"])
 
     def test_counts_attempts_not_only_population_survivors(self):
         events = [

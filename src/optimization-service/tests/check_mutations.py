@@ -26,6 +26,9 @@ CASES = [
     ("Confirmation for a different request", "java_service_client.py",
      '                and cancelled.get("request_id") == request_id\n', "",
      "test_performance_safety.PerformanceSafetyTest.test_cancellation_acknowledgement_for_other_request_is_not_confirmation"),
+    ("Include export IDs in the BPMN result fingerprint", "api/manager_runtime.py",
+     ' if key != "structure_cache_key"', "",
+     "test_population_snapshot_stats.PopulationSnapshotStatsTest.test_bpmn_result_fingerprint_ignores_export_ids_and_preserves_scientific_fields"),
 ]
 POSTGRES_CASES = [
     ("Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",

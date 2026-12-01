@@ -153,6 +153,24 @@ def run_job(manager: Any, job_id: str) -> None:
         LOGGER.exception("job failed job_id=%s", job_id)
 
 
+def _scientific_result_sha256(solutions, include_familiarity):
+    keys = ("variables", "pipeline", "objectives", "constraints", "is_feasible",
+            "constraint_violations", "model_semantic_sha256", "discovery_metadata")
+    state = []
+    for solution in solutions:
+        record = {key: solution.get(key) for key in keys}
+        if include_familiarity:
+            familiarity = solution.get("familiarity")
+            if isinstance(familiarity, dict):
+                # The cache key contains export IDs, which can differ for isomorphic nets.
+                familiarity = {key: value for key, value in familiarity.items() if key != "structure_cache_key"}
+            record["familiarity"] = familiarity
+        state.append(record)
+    return hashlib.sha256(
+        json.dumps(state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    ).hexdigest()
+
+
 def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
     from process_miner import OptimizedProcessMiner
 
@@ -316,15 +334,9 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         },
     })
 
-    # Hash scientific outcomes in logical population order, not UUID/timing order.
-    stable_keys = ("variables", "pipeline", "objectives", "constraints", "is_feasible",
-                   "constraint_violations", "model_semantic_sha256", "discovery_metadata")
-    if config.get("familiarity_mode") == "yinyang_bpmn":
-        stable_keys += ("familiarity",)
-    final_state = [{key: solution.get(key) for key in stable_keys} for solution in all_solutions]
-    effective_config["result_sha256"] = hashlib.sha256(
-        json.dumps(final_state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
+    include_familiarity = config.get("familiarity_mode") == "yinyang_bpmn"
+    effective_config["result_sha256"] = _scientific_result_sha256(all_solutions, include_familiarity)
+    effective_config["result_digest_policy"] = "scientific-v2" if include_familiarity else "scientific-v1"
     policies = sorted({e["evaluation_policy_version"] for e in evaluation_events if e.get("evaluation_policy_version")})
     effective_config["evaluation_policy_versions"] = policies
     environments = {json.dumps(event["evaluation_environment"], sort_keys=True, separators=(",", ":"))
