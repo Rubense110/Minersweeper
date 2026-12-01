@@ -206,7 +206,7 @@ class JobStore:
             return {str(key): JobStore._sanitize_json(item) for key, item in value.items()}
         return value
 
-    def _member_values(self, item: Dict[str, Any], model_id: int | None) -> Dict[str, Any]:
+    def _member_values(self, item: Dict[str, Any], model: ModelArtifact | None) -> Dict[str, Any]:
         return {
             "variables": self._sanitize_json(item.get("variables", [])),
             "objectives": self._sanitize_json(item.get("objectives", [])),
@@ -214,16 +214,16 @@ class JobStore:
             "pipeline": self._sanitize_json(item.get("pipeline", {})),
             "runtime_ms": self._to_int_or_none(item.get("runtime_ms")),
             "is_pareto": bool(item.get("is_pareto")) and is_eligible_payload(item),
-            "places": [] if model_id is not None else self._sanitize_json(item.get("places", [])),
-            "transitions": [] if model_id is not None else self._sanitize_json(item.get("transitions", [])),
-            "arcs": [] if model_id is not None else self._sanitize_json(item.get("arcs", [])),
+            "places": [] if model is not None else self._sanitize_json(item.get("places", [])),
+            "transitions": [] if model is not None else self._sanitize_json(item.get("transitions", [])),
+            "arcs": [] if model is not None else self._sanitize_json(item.get("arcs", [])),
             "visible_transition_count": self._to_int_or_none(item.get("visible_transition_count")),
             "is_feasible": item.get("is_feasible") if isinstance(item.get("is_feasible"), bool) else None,
             "constraint_violations": self._sanitize_json(item.get("constraint_violations", [])),
             "model_schema_version": self._to_int_or_none(item.get("model_schema_version")),
-            "initial_marking": [] if model_id is not None else self._sanitize_json(item.get("initial_marking", [])),
-            "final_marking": None if model_id is not None else self._sanitize_json(item.get("final_marking")),
-            "final_markings": [] if model_id is not None else self._sanitize_json(item.get("final_markings", [])),
+            "initial_marking": [] if model is not None else self._sanitize_json(item.get("initial_marking", [])),
+            "final_marking": None if model is not None else self._sanitize_json(item.get("final_marking")),
+            "final_markings": [] if model is not None else self._sanitize_json(item.get("final_markings", [])),
             "pipeline_full": self._sanitize_json(item.get("pipeline_full")),
             "evaluation_id": item.get("evaluation_id"),
             "fingerprint": item.get("fingerprint"),
@@ -233,7 +233,7 @@ class JobStore:
             "reproducibility_metadata": self._sanitize_json({
                 key: item.get(key) for key in ("logical_attempt_id", "evaluation_policy_version", "model_semantic_sha256", "constraints", "discovery_metadata", "import_provenance", "familiarity")
             }),
-            "model_id": model_id,
+            "model": model,
         }
 
     def save_completed_experiment(
@@ -300,32 +300,31 @@ class JobStore:
                     snapshot_rows[index] = snapshot
                 session.flush()
 
-                model_ids = {}
+                # Assign relationships so SQLAlchemy flushes model rows with each member batch.
+                models: dict[str, tuple[ModelArtifact, dict[str, Any]]] = {}
                 graph_keys = ("places", "transitions", "arcs", "initial_marking", "final_marking", "final_markings")
-                def model_id_for(item):
+
+                def model_for(item: Dict[str, Any]) -> ModelArtifact | None:
                     evaluation = item.get("evaluation_id")
                     if not evaluation:
                         return None
                     payload = {key: item.get(key, None if key == "final_marking" else []) for key in graph_keys}
                     payload.update({key: item.get(key) for key in ("original_pnml", "original_metadata")})
-                    previous = model_ids.get(evaluation)
+                    previous = models.get(evaluation)
                     if previous is not None:
                         if payload != previous[1]:
                             raise ValueError("conflicting graphs for the same evaluation_id")
                         return previous[0]
                     model = ModelArtifact(experiment_id=experiment_id, evaluation_id=evaluation, payload=self._sanitize_json(payload))
-                    session.add(model)
-                    session.flush()
-                    model_ids[evaluation] = (model.model_id, payload)
-                    return model.model_id
+                    models[evaluation] = (model, payload)
+                    return model
 
                 inserted_rows = 0
                 for item in solutions:
-                    model_id = model_id_for(item)
                     session.add(
                         Solution(
                             experiment_id=experiment_id,
-                            **self._member_values(item, model_id),
+                            **self._member_values(item, model_for(item)),
                         )
                     )
 
@@ -334,7 +333,6 @@ class JobStore:
                         session.flush()
 
                 for item in snapshot_solutions or []:
-                    model_id = model_id_for(item)
                     session.add(
                         SnapshotSolution(
                             experiment_id=experiment_id,
@@ -342,7 +340,7 @@ class JobStore:
                             snapshot_index=int(item.get("snapshot_index") or 0),
                             evaluations_done=int(item.get("evaluations_done") or 0),
                             member_index=int(item.get("member_index") or 0),
-                            **self._member_values(item, model_id),
+                            **self._member_values(item, model_for(item)),
                         )
                     )
 
