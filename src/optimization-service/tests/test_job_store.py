@@ -316,27 +316,42 @@ class JobStoreRuntimeTest(unittest.TestCase):
             self.assertEqual("eval-final", store.get_experiment_solutions("exp-snap")[0]["evaluation_id"])
 
     def test_failed_replacement_restores_previous_population_snapshots_and_originals(self):
-        from exploration_fixtures import data, source
         with tempfile.TemporaryDirectory() as directory:
-            store = JobStore("sqlite:///" + directory + "/rollback.db")
-            try:
-                old = source(1)
-                store.save_completed_experiment(data(), [old], [dict(old, snapshot_index=1, member_index=1)])
-                before = (store.get_experiment("original-exp"), store.get_experiment_solutions("original-exp"),
-                          store.get_experiment_snapshot_solutions("original-exp"), store.get_original_artifacts("original-exp"))
-                # 64 members force an intermediate SQL flush before the conflicting model.
-                replacements = [source(i, ("new", "population")) for i in range(1, 65)]
-                conflict = dict(replacements[0], arcs=[])
-                with self.assertRaisesRegex(ValueError, "conflicting graphs"):
-                    store.save_completed_experiment(data(), replacements + [conflict])
-                after = (store.get_experiment("original-exp"), store.get_experiment_solutions("original-exp"),
-                         store.get_experiment_snapshot_solutions("original-exp"), store.get_original_artifacts("original-exp"))
-                self.assertEqual(before, after)
-                with store._session_factory() as session:
-                    self.assertEqual(1, session.query(Solution).count())
-                    self.assertEqual(1, session.query(SnapshotSolution).count())
-            finally:
-                store.engine.dispose()
+            self._assert_failed_replacement_rolls_back("sqlite:///" + directory + "/rollback.db")
+
+    @unittest.skipUnless(os.getenv("TEST_POSTGRES_URL"), "TEST_POSTGRES_URL is required")
+    def test_postgres_failed_replacement_restores_previous_population_snapshots_and_originals(self):
+        with test_support.postgres_test_url() as url:
+            self._assert_failed_replacement_rolls_back(url)
+
+    def _assert_failed_replacement_rolls_back(self, url):
+        from exploration_fixtures import data, source
+
+        store = JobStore(url)
+        try:
+            old = source(1)
+            store.save_completed_experiment(data(), [old], [dict(old, snapshot_index=1, member_index=1)])
+
+            def read_result():
+                return (
+                    store.get_experiment("original-exp"),
+                    store.get_experiment_solutions("original-exp"),
+                    store.get_experiment_snapshot_solutions("original-exp"),
+                    store.get_original_artifacts("original-exp"),
+                )
+
+            before = read_result()
+            # 64 members force an intermediate SQL flush before the conflicting model.
+            replacements = [source(i, ("new", "population")) for i in range(1, 65)]
+            conflict = dict(replacements[0], arcs=[])
+            with self.assertRaisesRegex(ValueError, "conflicting graphs"):
+                store.save_completed_experiment(data(), replacements + [conflict])
+            self.assertEqual(before, read_result())
+            with store._session_factory() as session:
+                self.assertEqual(1, session.query(Solution).count())
+                self.assertEqual(1, session.query(SnapshotSolution).count())
+        finally:
+            store.engine.dispose()
 
 
 if __name__ == "__main__":

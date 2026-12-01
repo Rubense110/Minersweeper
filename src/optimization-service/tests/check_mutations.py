@@ -27,11 +27,14 @@ CASES = [
      '                and cancelled.get("request_id") == request_id\n', "",
      "test_performance_safety.PerformanceSafetyTest.test_cancellation_acknowledgement_for_other_request_is_not_confirmation"),
 ]
-POSTGRES_CASE = (
-    "Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",
-    "        manager.job_store.delete_experiment(job_id)", "        pass",
-    "test_manager_runtime_state.ManagerRuntimeTest.test_postgres_cancellation_after_persistence_deletes_committed_result",
-)
+POSTGRES_CASES = [
+    ("Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",
+     "        manager.job_store.delete_experiment(job_id)", "        pass",
+     "test_manager_runtime_state.ManagerRuntimeTest.test_postgres_cancellation_after_persistence_deletes_committed_result"),
+    ("Accept conflicting models in a partially flushed replacement", "job_store.py",
+     "if payload != previous[1]:", "if False:",
+     "test_job_store.JobStoreRuntimeTest.test_postgres_failed_replacement_restores_previous_population_snapshots_and_originals"),
+]
 
 
 def run_test(root, test):
@@ -44,7 +47,7 @@ def run_test(root, test):
 def main():
     service = Path(__file__).resolve().parents[1]
     report = []
-    cases = [*CASES, POSTGRES_CASE] if os.getenv("TEST_POSTGRES_URL") else CASES
+    cases = [*CASES, *POSTGRES_CASES] if os.getenv("TEST_POSTGRES_URL") else CASES
     for name, filename, original, mutant, test in cases:
         with tempfile.TemporaryDirectory(prefix="minersweeper-mutation-") as directory:
             root = Path(directory)
