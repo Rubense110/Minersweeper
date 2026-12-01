@@ -1,14 +1,20 @@
+from contextlib import ExitStack
+import os
 import queue
 import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from sqlalchemy import func, select
 
 import test_support  # Configure isolation before importing application modules.
 
+from api.manager import OptimizationJobManager
 from execution_control import ExecutionControl, ReproducibilityError
 from api.manager_runtime import finalize_cancelled_job, request_java_experiment_cancel, run_job
 from api.manager_state import publish_event, subscribe_events, unsubscribe_events, update_progress
+from exploration_fixtures import source
+from job_store import Experiment, ModelArtifact, PopulationSnapshot, SnapshotSolution, Solution
 
 
 class _FakeManager:
@@ -88,6 +94,72 @@ class ManagerStateTest(unittest.TestCase):
 
 
 class ManagerRuntimeTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("TEST_POSTGRES_URL"), "TEST_POSTGRES_URL is required")
+    def test_postgres_cancellation_after_persistence_deletes_committed_result(self):
+        solution = source(1)
+        artifact = {**solution["original_metadata"], "pnml": solution["original_pnml"]}
+        result = {
+            "execution_name": "cancel-after-persistence",
+            "all_solutions": [solution],
+            "population_snapshots": [{"snapshot_index": 1, "evaluations_done": 1, "solutions": [solution]}],
+        }
+        tables = (Experiment, Solution, PopulationSnapshot, SnapshotSolution, ModelArtifact)
+
+        with test_support.postgres_test_url() as url, ExitStack() as cleanup:
+            manager = OptimizationJobManager("http://unused.test", url, 30)
+            cleanup.callback(manager.job_store.engine.dispose)
+            # Keep this connection checked out so persistence must use another one.
+            observer = cleanup.enter_context(manager.job_store.engine.connect())
+
+            def row_counts():
+                return {
+                    table.__tablename__: observer.scalar(select(func.count()).select_from(table))
+                    for table in tables
+                }
+
+            with patch("api.manager.threading.Thread"):
+                job_id = manager.submit({
+                    "execution_name": result["execution_name"], "log_path": "log.xes", "max_evaluations": 1,
+                })["job_id"]
+            listener, initial_events = manager.subscribe_events(job_id)
+            cleanup.callback(manager.unsubscribe_events, job_id, listener)
+
+            persist = manager._persist_completed_experiment
+            committed = {}
+
+            def cancel_after_persistence(persisted_job_id):
+                persist(persisted_job_id)
+                with observer.begin():
+                    committed["counts"] = row_counts()
+                    committed["pnml"] = observer.scalar(select(ModelArtifact.payload))["original_pnml"]
+                committed["cancel_status"] = manager.cancel(persisted_job_id)["status"]
+
+            with patch("api.manager_runtime.execute_job", return_value=result), patch(
+                "api.manager_runtime.ProMServiceClient"
+            ), patch("api.manager_persistence.ProMServiceClient") as client, patch.object(
+                manager, "_persist_completed_experiment", side_effect=cancel_after_persistence
+            ):
+                client.return_value.fetch_artifacts.return_value = [artifact]
+                run_job(manager, job_id)
+
+            job = manager.get(job_id)
+            self.assertIsNone(job["error"])
+            self.assertEqual({table.__tablename__: 1 for table in tables}, committed["counts"])
+            self.assertEqual(solution["original_pnml"], committed["pnml"])
+            self.assertEqual("cancelling", committed["cancel_status"])
+            self.assertEqual("cancelled", job["status"])
+            self.assertIsNotNone(job["finished_at"])
+            self.assertNotIn("result_summary", job)
+
+            events = list(initial_events)
+            while not listener.empty():
+                events.append(listener.get_nowait())
+            self.assertIn({"event": "status_changed", "data": {"job_id": job_id, "status": "cancelled"}}, events)
+            self.assertNotIn("result_ready", [event["event"] for event in events])
+
+            with observer.begin():
+                self.assertEqual({table.__tablename__: 0 for table in tables}, row_counts())
+
     def test_reproducibility_cutoff_fails_job_and_cancels_remaining_remote_evaluations(self):
         manager = _FakeManager()
         manager._jobs["job-1"] = {

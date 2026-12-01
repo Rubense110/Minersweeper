@@ -2,9 +2,6 @@ import os
 from contextlib import ExitStack
 import tempfile
 import unittest
-import uuid
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 import requests
@@ -115,22 +112,10 @@ class PerformanceSafetyTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("TEST_POSTGRES_URL"), "TEST_POSTGRES_URL is required")
     def test_postgres_normalized_models_replace_and_delete_with_foreign_keys(self):
-        url = os.environ["TEST_POSTGRES_URL"]
-        schema = "models_test_" + uuid.uuid4().hex
-        admin = create_engine(url)
-        store = None
-        try:
-            with admin.begin() as connection:
-                connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-            scoped = make_url(url).update_query_dict({"options": f"-csearch_path={schema}"})
-            store = JobStore(db_url=scoped)
+        with test_support.postgres_test_url() as url, ExitStack() as cleanup:
+            store = JobStore(db_url=url)
+            cleanup.callback(store.engine.dispose)
             self._check_shared_models(store)
-        finally:
-            if store is not None:
-                store.engine.dispose()
-            with admin.begin() as connection:
-                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-            admin.dispose()
 
     def _check_shared_models(self, store):
         now = datetime.now(timezone.utc)

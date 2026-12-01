@@ -53,6 +53,8 @@ jobs:
           coverage html
 
       - name: Verify critical test oracles on disposable mutants
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://test:test@localhost:5432/minersweeper_tests
         run: |
           mkdir -p .out/coverage
           python src/optimization-service/tests/check_mutations.py > .out/coverage/mutations.json

@@ -1,5 +1,6 @@
 """Test-only bootstrap: run before importing the API, which opens its store."""
 import atexit
+from contextlib import contextmanager
 import logging
 import os
 import random
@@ -8,6 +9,10 @@ from unittest.mock import patch
 from pathlib import Path
 import sys
 import tempfile
+import uuid
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 _directory = tempfile.TemporaryDirectory(prefix="minersweeper-tests-")
@@ -35,6 +40,24 @@ def _cleanup():
 
 logging.disable(logging.INFO)
 atexit.register(_cleanup)
+
+
+@contextmanager
+def postgres_test_url():
+    """Give each test a fresh schema in the disposable PostgreSQL database."""
+    url = os.environ["TEST_POSTGRES_URL"]
+    schema = "test_" + uuid.uuid4().hex
+    admin = create_engine(url)
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        try:
+            yield make_url(url).update_query_dict({"options": f"-csearch_path={schema}"})
+        finally:
+            with admin.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+    finally:
+        admin.dispose()
 
 
 def evaluation_result(metrics, **metadata):

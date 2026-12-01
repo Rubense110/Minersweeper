@@ -1,4 +1,7 @@
-"""Check three critical test oracles on disposable source copies, never the checkout."""
+"""Check critical test oracles on disposable source copies.
+
+Set TEST_POSTGRES_URL to a disposable database to include the PostgreSQL oracle.
+"""
 import json
 import os
 from pathlib import Path
@@ -24,6 +27,11 @@ CASES = [
      '                and cancelled.get("request_id") == request_id\n', "",
      "test_performance_safety.PerformanceSafetyTest.test_cancellation_acknowledgement_for_other_request_is_not_confirmation"),
 ]
+POSTGRES_CASE = (
+    "Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",
+    "        manager.job_store.delete_experiment(job_id)", "        pass",
+    "test_manager_runtime_state.ManagerRuntimeTest.test_postgres_cancellation_after_persistence_deletes_committed_result",
+)
 
 
 def run_test(root, test):
@@ -36,7 +44,8 @@ def run_test(root, test):
 def main():
     service = Path(__file__).resolve().parents[1]
     report = []
-    for name, filename, original, mutant, test in CASES:
+    cases = [*CASES, POSTGRES_CASE] if os.getenv("TEST_POSTGRES_URL") else CASES
+    for name, filename, original, mutant, test in cases:
         with tempfile.TemporaryDirectory(prefix="minersweeper-mutation-") as directory:
             root = Path(directory)
             shutil.copytree(service / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__"))
