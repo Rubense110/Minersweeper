@@ -47,6 +47,7 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
 
     private final FingerprintBuilder fingerprintBuilder = new FingerprintBuilder();
     private final ConformanceMetricsCalculator conformanceMetricsCalculator = new ConformanceMetricsCalculator();
+    private final PmnlExporter pnmlExporter = new PmnlExporter();
     private final PetriNetSemanticsSerializer semanticsSerializer = new PetriNetSemanticsSerializer();
     private final ModelQualityAnalyzer qualityAnalyzer = new ModelQualityAnalyzer();
 
@@ -166,7 +167,13 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
             long artifactStoreStartNs = TimingTrace.nowNs();
             executionRegistry.throwIfCancellationRequested(experimentId, requestId);
             long pnmlStartNs = TimingTrace.nowNs();
-            String pnml = discovered.getPnml();
+            PmnlExporter.ExportedPnml pnml;
+            try {
+                pnml = pnmlExporter.exportWithIds(discovered.getNet(),
+                    discovered.getInitialMarking(), discovered.getFinalMarkings());
+            } catch (Exception error) {
+                throw new IllegalStateException("PNML export failed", error);
+            }
             PetriNetSemanticsSerializer.SerializedSemantics semantics = semanticsSerializer.serializeAll(
                 discovered.getNet(), pnml, discovered.getInitialMarking(), discovered.getFinalMarkings());
             timing.markFromStart("pnml_semantics_ms", pnmlStartNs);
@@ -174,7 +181,7 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
             EvaluationResult result = artifactStore.store(
                 request,
                 selectedMetrics,
-                pnml,
+                pnml.xml(),
                 fingerprint,
                 Integer.valueOf(3),
                 Integer.valueOf(visibleTransitionCount),
@@ -283,7 +290,7 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
     }
 
     private Map<String, MinerDiscoverer> createMiners() {
-        DiscoveryArtifactFactory artifactFactory = new DiscoveryArtifactFactory(new PmnlExporter());
+        DiscoveryArtifactFactory artifactFactory = new DiscoveryArtifactFactory();
         Map<String, MinerDiscoverer> discoverers = new LinkedHashMap<String, MinerDiscoverer>();
         register(discoverers, new AlphaMinerDiscoverer(artifactFactory));
         register(discoverers, new InductiveMinerDiscoverer(artifactFactory, executionRegistry));

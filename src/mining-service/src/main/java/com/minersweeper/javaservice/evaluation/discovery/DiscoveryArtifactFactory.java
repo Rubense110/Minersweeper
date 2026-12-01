@@ -1,6 +1,5 @@
 package com.minersweeper.javaservice.evaluation.discovery;
 
-import com.minersweeper.javaservice.evaluation.io.PmnlExporter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -13,12 +12,6 @@ import org.processmining.models.connections.petrinets.behavioral.InitialMarkingC
 import org.processmining.models.semantics.petrinet.Marking;
 
 public final class DiscoveryArtifactFactory {
-    private final PmnlExporter pmnlExporter;
-
-    public DiscoveryArtifactFactory(PmnlExporter pmnlExporter) {
-        this.pmnlExporter = pmnlExporter;
-    }
-
     public DiscoveryArtifact fromResultArray(PluginContext context, Object[] resultArray) throws Exception {
         Petrinet net = null;
         Petrinet apnNet = null;
@@ -76,11 +69,7 @@ public final class DiscoveryArtifactFactory {
         if (initialMarking == null || finalMarkings.isEmpty()) {
             throw new IllegalStateException("Miner result has no accepting Petri-net semantics (initial/final marking)");
         }
-        final Petrinet exportedNet = net;
-        final Marking exportedInitial = initialMarking;
-        final List<Marking> exportedFinals = finalMarkings;
-        return new DiscoveryArtifact(net, initialMarking, finalMarkings,
-            () -> pmnlExporter.exportPnml(context, exportedNet, exportedInitial, exportedFinals));
+        return new DiscoveryArtifact(net, initialMarking, finalMarkings);
     }
 
     private Marking initialMarkingFromConnection(PluginContext context, Petrinet net) throws Exception {

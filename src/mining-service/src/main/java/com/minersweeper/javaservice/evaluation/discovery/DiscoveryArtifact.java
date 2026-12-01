@@ -9,10 +9,7 @@ import org.processmining.models.semantics.petrinet.Marking;
 public final class DiscoveryArtifact {
     private final Petrinet net;
     private final Marking initialMarking;
-    private final Marking evaluationFinalMarking;
     private final List<Marking> finalMarkings;
-    private String pnml;
-    private java.util.concurrent.Callable<String> exporter;
     private java.util.Map<String,String> discoveryMetadata = java.util.Collections.emptyMap();
 
     public DiscoveryArtifact withDiscoveryMetadata(java.util.Map<String,String> metadata) {
@@ -23,27 +20,13 @@ public final class DiscoveryArtifact {
 
     public java.util.Map<String,String> getDiscoveryMetadata() { return discoveryMetadata; }
 
-    public DiscoveryArtifact(Petrinet net, Marking initialMarking, Marking finalMarking, String pnml) {
-        this(net, initialMarking, finalMarking == null ? Collections.emptyList() : Collections.singletonList(finalMarking), pnml);
-    }
-
-    public DiscoveryArtifact(Petrinet net, Marking initialMarking, List<Marking> finalMarkings, String pnml) {
+    public DiscoveryArtifact(Petrinet net, Marking initialMarking, List<Marking> finalMarkings) {
         if (net == null || initialMarking == null || finalMarkings == null || finalMarkings.isEmpty()) {
             throw new IllegalArgumentException("Discovery artifact requires Petri-net semantics");
         }
         this.net = net;
         this.initialMarking = initialMarking;
-        this.finalMarkings = finalMarkings == null
-            ? Collections.emptyList()
-            : Collections.unmodifiableList(new ArrayList<Marking>(finalMarkings));
-        this.evaluationFinalMarking = this.finalMarkings.get(0);
-        this.pnml = pnml;
-    }
-
-    public DiscoveryArtifact(Petrinet net, Marking initial, List<Marking> finals,
-        java.util.concurrent.Callable<String> exporter) {
-        this(net, initial, finals, (String) null);
-        this.exporter = exporter;
+        this.finalMarkings = Collections.unmodifiableList(new ArrayList<Marking>(finalMarkings));
     }
 
     public Petrinet getNet() {
@@ -55,18 +38,10 @@ public final class DiscoveryArtifact {
     }
 
     public Marking getFinalMarking() {
-        return evaluationFinalMarking;
+        return finalMarkings.get(0);
     }
 
     public List<Marking> getFinalMarkings() {
         return finalMarkings;
-    }
-
-    public synchronized String getPnml() {
-        if (pnml == null && exporter != null) {
-            try { pnml = exporter.call(); exporter = null; }
-            catch (Exception error) { throw new IllegalStateException("PNML export failed", error); }
-        }
-        return pnml;
     }
 }

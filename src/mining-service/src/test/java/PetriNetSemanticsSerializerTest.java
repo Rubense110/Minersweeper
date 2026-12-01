@@ -20,8 +20,6 @@ import javax.xml.xpath.XPathFactory;
 import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
 import org.junit.Test;
-import org.processmining.contexts.cli.CLIContext;
-import org.processmining.contexts.cli.CLIPluginContext;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
 import org.processmining.models.graphbased.directed.petrinet.elements.Place;
 import org.processmining.models.graphbased.directed.petrinet.elements.Transition;
@@ -45,7 +43,8 @@ public class PetriNetSemanticsSerializerTest {
         Marking alternative = new Marking(); alternative.add(start, 4); alternative.add(end, 5);
         List<Marking> finals = Arrays.asList(fin, alternative, new Marking());
         PmnlExporter exporter = new PmnlExporter();
-        String pnml = exporter.exportPnml(null, net, initial, finals);
+        PmnlExporter.ExportedPnml exported = exporter.exportWithIds(net, initial, finals);
+        String pnml = exported.xml();
         assertEquals(pnml, exporter.exportPnml(null, net, initial, finals));
         Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(new InputSource(new StringReader(pnml)));
@@ -64,7 +63,7 @@ public class PetriNetSemanticsSerializerTest {
         assertEquals("2", xpath.evaluate("//arc[@source='" + startId + "' and @target='" + visibleId + "']/inscription/text", document));
         assertEquals("3", xpath.evaluate("//arc[@source='" + visibleId + "' and @target='" + endId + "']/inscription/text", document));
         PetriNetSemanticsSerializer.SerializedSemantics semantics = new PetriNetSemanticsSerializer()
-            .serializeAll(net, pnml, initial, finals);
+            .serializeAll(net, exported, initial, finals);
         assertEquals(3, semantics.transitions.size());
         assertEquals(3, semantics.finals.size());
         assertEquals(2, tokensFor(semantics.initial, startId));
@@ -85,9 +84,10 @@ public class PetriNetSemanticsSerializerTest {
         Marking initial = new Marking(); initial.add(start, 2);
         Marking fin = new Marking(); fin.add(end, 3);
         try (com.minersweeper.javaservice.evaluation.ManagedCLIContext context = new com.minersweeper.javaservice.evaluation.ManagedCLIContext()) {
-            String pnml = new PmnlExporter().exportPnml(context.plugin(), net);
+            PmnlExporter.ExportedPnml exported = new PmnlExporter().exportWithIds(net, initial, Arrays.asList(fin));
+            String pnml = exported.xml();
             PetriNetSemanticsSerializer serializer = new PetriNetSemanticsSerializer();
-            PetriNetSemanticsSerializer.SerializedSemantics combined = serializer.serializeAll(net, pnml, initial, Arrays.asList(fin));
+            PetriNetSemanticsSerializer.SerializedSemantics combined = serializer.serializeAll(net, exported, initial, Arrays.asList(fin));
             assertEquals(2, tokensFor(combined.initial, exportedIdFor(pnml, "place", start.getLocalID().toString())));
             assertEquals(3, tokensFor(combined.finals.get(0), exportedIdFor(pnml, "place", end.getLocalID().toString())));
             assertEquals("Revisión 日本語", combined.transitions.get(0).label);
@@ -111,13 +111,15 @@ public class PetriNetSemanticsSerializerTest {
         finalMarking.add(p1, 4);
 
         PetriNetSemanticsSerializer serializer = new PetriNetSemanticsSerializer();
-        String pnml = new PmnlExporter().exportPnml(new CLIPluginContext(new CLIContext(), "semantic-test"), net);
-        List<ArtifactBulkResponse.MarkingEntry> initialPayload = serializer.serializeMarking(net, pnml, initial);
-        List<ArtifactBulkResponse.MarkingEntry> finalPayload = serializer.serializeMarking(net, pnml, finalMarking);
-        List<List<ArtifactBulkResponse.MarkingEntry>> finals = serializer.serializeFinalMarkings(
-            net, pnml, Arrays.asList(finalMarking, new Marking())
-        );
-        List<ArtifactBulkResponse.TransitionEntry> transitions = serializer.serializeTransitions(net, pnml);
+        PmnlExporter.ExportedPnml exported = new PmnlExporter().exportWithIds(net, initial,
+            Arrays.asList(finalMarking, new Marking()));
+        String pnml = exported.xml();
+        PetriNetSemanticsSerializer.SerializedSemantics semantics =
+            serializer.serializeAll(net, exported, initial, Arrays.asList(finalMarking, new Marking()));
+        List<ArtifactBulkResponse.MarkingEntry> initialPayload = semantics.initial;
+        List<List<ArtifactBulkResponse.MarkingEntry>> finals = semantics.finals;
+        List<ArtifactBulkResponse.MarkingEntry> finalPayload = finals.get(0);
+        List<ArtifactBulkResponse.TransitionEntry> transitions = semantics.transitions;
         String p0ExportedId = exportedIdFor(pnml, "place", p0.getLocalID().toString());
         String p1ExportedId = exportedIdFor(pnml, "place", p1.getLocalID().toString());
 
@@ -133,6 +135,13 @@ public class PetriNetSemanticsSerializerTest {
         assertTrue(invisibleFor(transitions, "internal routing"));
         assertFalse(invisibleFor(transitions, "tau"));
         assertEquals(1, serializer.countVisibleTransitions(net));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsLabelsThatCannotBeReadAsXml() throws Exception {
+        Petrinet net = PetrinetFactory.newPetrinet("invalid-label");
+        net.addTransition("bad-" + (char) 1);
+        new PmnlExporter().exportWithIds(net, new Marking(), Arrays.asList(new Marking()));
     }
 
     @Test

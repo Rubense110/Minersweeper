@@ -3,7 +3,6 @@ import static org.junit.Assert.fail;
 
 import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifact;
 import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifactFactory;
-import com.minersweeper.javaservice.evaluation.io.PmnlExporter;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import org.junit.Test;
@@ -29,12 +28,7 @@ public class DiscoveryArtifactFactoryTest {
         finals.add(evaluatedFinal);
         finals.add(additionalFinal);
 
-        DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory(new PmnlExporter() {
-            @Override
-            public String exportPnml(org.processmining.framework.plugin.PluginContext context, Petrinet exportedNet) {
-                return "<pnml/>";
-            }
-        });
+        DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory();
         DiscoveryArtifact artifact = factory.fromResultArray(
             null,
             new Object[] {new AcceptingPetriNetImpl(net, initial, finals)}
@@ -50,7 +44,7 @@ public class DiscoveryArtifactFactoryTest {
     public void failsInsteadOfInventingMarkings() throws Exception {
         Petrinet net = PetrinetFactory.newPetrinet("unmarked-net");
         net.addPlace("p0");
-        DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory(new PmnlExporter());
+        DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory();
         try {
             factory.fromResultArray(null, new Object[] {net});
             fail("Expected a missing-semantic-marking failure");
@@ -64,12 +58,7 @@ public class DiscoveryArtifactFactoryTest {
         Petrinet net = PetrinetFactory.newPetrinet("explicit-empty-net");
         Place source = net.addPlace("source");
         net.addPlace("sink");
-        DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory(new PmnlExporter() {
-            @Override
-            public String exportPnml(org.processmining.framework.plugin.PluginContext context, Petrinet exportedNet) {
-                return "<pnml/>";
-            }
-        });
+        DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory();
 
         Marking additionalFinal = new Marking();
         additionalFinal.add(source, 2);

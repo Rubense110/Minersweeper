@@ -11,7 +11,6 @@ import com.minersweeper.javaservice.evaluation.PromPipelineEvaluator;
 import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifact;
 import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifactFactory;
 import com.minersweeper.javaservice.evaluation.discovery.miners.AlphaMinerDiscoverer;
-import com.minersweeper.javaservice.evaluation.io.PmnlExporter;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -140,7 +139,7 @@ public class PromPipelineEvaluatorRealTest {
     public void alphaMarkingsDoNotChangeDiscoveredNets() throws Exception {
         XLog log = new XesXmlParser().parse(logFile.toFile()).get(0);
         AlphaMinerDiscoverer discoverer = new AlphaMinerDiscoverer(
-            new DiscoveryArtifactFactory(new PmnlExporter())
+            new DiscoveryArtifactFactory()
         );
         PipelineRequest.MinerConfig[] variants = {
             TestFixtures.alphaClassic(),

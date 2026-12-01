@@ -20,7 +20,7 @@ import org.processmining.models.graphbased.directed.petrinet.elements.Transition
 import org.processmining.models.semantics.petrinet.Marking;
 
 /** Writes ordinary weighted Petri nets without mutating labels or relying on ProM's XML escaping. */
-public class PmnlExporter {
+public final class PmnlExporter {
     /** Graph-only export; accepting semantics are supplied explicitly by DiscoveryArtifactFactory. */
     public String exportPnml(PluginContext context, Petrinet net) throws Exception {
         return exportPnml(context, net, null, Collections.<Marking>emptyList());
@@ -28,12 +28,18 @@ public class PmnlExporter {
 
     public String exportPnml(PluginContext context, Petrinet net, Marking initial,
         List<Marking> finals) throws Exception {
+        return exportWithIds(net, initial, finals).xml();
+    }
+
+    public ExportedPnml exportWithIds(Petrinet net, Marking initial, List<Marking> finals) throws Exception {
         if (net == null || finals == null) throw new IllegalArgumentException("Petri net and final markings are required");
         List<Place> places = ordered(net.getPlaces());
         List<Transition> transitions = ordered(net.getTransitions());
         Map<PetrinetNode, String> ids = new IdentityHashMap<PetrinetNode, String>();
         for (int i = 0; i < places.size(); i++) ids.put(places.get(i), "p" + (i + 1));
         for (int i = 0; i < transitions.size(); i++) ids.put(transitions.get(i), "t" + (i + 1));
+        validateLocalIds(places);
+        validateLocalIds(transitions);
         validateMarking(initial, ids);
         for (Marking marking : finals) {
             if (marking == null) throw new IllegalArgumentException("Final marking must not be null");
@@ -112,9 +118,26 @@ public class PmnlExporter {
             xml.writeEndElement(); // pnml
             xml.writeEndDocument();
             xml.flush();
-            return output.toString();
+            return new ExportedPnml(output.toString(), ids);
         } finally {
             xml.close();
+        }
+    }
+
+    public static final class ExportedPnml {
+        private final String xml;
+        private final Map<PetrinetNode, String> ids;
+
+        private ExportedPnml(String xml, Map<PetrinetNode, String> ids) {
+            this.xml = xml;
+            this.ids = ids;
+        }
+
+        public String xml() { return xml; }
+        public String id(PetrinetNode node) {
+            String id = ids.get(node);
+            if (id == null) throw new IllegalStateException("Node is missing from exported PNML");
+            return id;
         }
     }
 
@@ -123,6 +146,30 @@ public class PmnlExporter {
         // These IDs identify the exact artifact; scientific identity is CanonicalNetOrder's hash.
         Collections.sort(result, Comparator.comparing(n -> n.getLocalID().toString()));
         return result;
+    }
+
+    private static void validateLocalIds(List<? extends PetrinetNode> orderedNodes) {
+        String previous = null;
+        for (PetrinetNode node : orderedNodes) {
+            String id = node.getLocalID().toString();
+            if (id.equals(previous)) {
+                throw new IllegalStateException("PNML node IDs cannot be mapped unambiguously");
+            }
+            previous = id;
+        }
+    }
+
+    private static void validateXmlText(String text) {
+        for (int offset = 0; offset < text.length();) {
+            int value = text.codePointAt(offset);
+            if (!(value == 9 || value == 10 || value == 13
+                || value >= 0x20 && value <= 0xD7FF
+                || value >= 0xE000 && value <= 0xFFFD
+                || value >= 0x10000 && value <= 0x10FFFF)) {
+                throw new IllegalArgumentException("Invalid XML character in Petri-net label");
+            }
+            offset += Character.charCount(value);
+        }
     }
 
     private static void validateMarking(Marking marking, Map<PetrinetNode, String> ids) {
@@ -145,7 +192,9 @@ public class PmnlExporter {
     private static void textElement(XMLStreamWriter xml, String element, String value) throws Exception {
         xml.writeStartElement(element);
         xml.writeStartElement("text");
-        xml.writeCharacters(value == null ? "" : value);
+        String text = value == null ? "" : value;
+        validateXmlText(text);
+        xml.writeCharacters(text);
         xml.writeEndElement();
         xml.writeEndElement();
     }
