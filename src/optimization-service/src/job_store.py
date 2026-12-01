@@ -302,6 +302,7 @@ class JobStore:
 
                 # Assign relationships so SQLAlchemy flushes model rows with each member batch.
                 models: dict[str, tuple[ModelArtifact, dict[str, Any]]] = {}
+                pending_models: list[ModelArtifact] = []
                 graph_keys = ("places", "transitions", "arcs", "initial_marking", "final_marking", "final_markings")
 
                 def model_for(item: Dict[str, Any]) -> ModelArtifact | None:
@@ -317,7 +318,15 @@ class JobStore:
                         return previous[0]
                     model = ModelArtifact(experiment_id=experiment_id, evaluation_id=evaluation, payload=self._sanitize_json(payload))
                     models[evaluation] = (model, payload)
+                    pending_models.append(model)
                     return model
+
+                def flush_members():
+                    session.flush()
+                    # Keep ORM identities for later snapshots and release the written JSON copies.
+                    for model in pending_models:
+                        session.expire(model, ["payload"])
+                    pending_models.clear()
 
                 inserted_rows = 0
                 for item in solutions:
@@ -330,7 +339,7 @@ class JobStore:
 
                     inserted_rows += 1
                     if inserted_rows % 64 == 0:
-                        session.flush()
+                        flush_members()
 
                 for item in snapshot_solutions or []:
                     session.add(
@@ -346,7 +355,7 @@ class JobStore:
 
                     inserted_rows += 1
                     if inserted_rows % 64 == 0:
-                        session.flush()
+                        flush_members()
 
     def delete_experiment(self, experiment_id: str) -> bool:
         with self._session_factory() as session:
