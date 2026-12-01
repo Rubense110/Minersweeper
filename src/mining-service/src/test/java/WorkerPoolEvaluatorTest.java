@@ -25,14 +25,17 @@ public class WorkerPoolEvaluatorTest {
     private static void waitForHang(Path root) throws Exception {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
         while (System.nanoTime()<deadline) {
-            try (Stream<Path> paths=Files.walk(root)) { if (paths.anyMatch(p->p.getFileName().toString().equals("hanging"))) return; }
+            if (markerExists(root, "hanging")) return;
             Thread.sleep(10);
         }
         fail("Fixture never began its uncooperative evaluation");
     }
     private static boolean markerExists(Path root, String marker) {
-        try (Stream<Path> paths = Files.walk(root)) {
-            return paths.anyMatch(p -> p.getFileName().toString().equals(marker));
+        try (DirectoryStream<Path> workers = Files.newDirectoryStream(root.resolve("workers"))) {
+            for (Path worker : workers) {
+                if (Files.exists(worker.resolve(marker))) return true;
+            }
+            return false;
         } catch (java.io.IOException error) { throw new AssertionError(error); }
     }
     private static Throwable failed(Future<?> f) throws Exception {
