@@ -1,6 +1,6 @@
 # Continuación de la revisión de Minersweeper
 
-La línea de trabajo parte de `origin/develop` y de la revisión de persistencia anterior. La regla de alcance está en `AGENTS.md` y en AgentVault. Las máquinas remotas de esta ronda fueron exclusivamente Colab CPU High-RAM.
+La línea de trabajo parte de `origin/develop` en `d026466008656f664359753e03c3648716bea405` y de la revisión de persistencia anterior. La regla de alcance está en `AGENTS.md` y en AgentVault. Las máquinas remotas de esta ronda fueron exclusivamente Colab CPU High-RAM.
 
 ## Resultados consolidados
 
@@ -24,6 +24,8 @@ Un diccionario local y acotado para los literales del parser SAX conservó el di
 
 El primer prototipo entrega al serializador el mapa de IDs que ya generó el escritor. Así evita releer el documento mediante DOM. En siete solicitudes por brazo, la fase pasó de 138–188 a 34–52 ms en Sepsis y de 173–307 a 44–46 ms en BPI 2012. La implementación de integración elimina también el estado de exportación diferida. Mantiene la validación de IDs, caracteres XML y marcados. La validación de aplicación usa exactamente la misma revisión Python a ambos lados. Las 72 comparaciones PNML conservaron su estructura, pesos, etiquetas, invisibilidad, marcados y digest. La suite Java 8 con JaCoCo aprobó 181 casos y la ejecución con ProM y Colt aprobó 8. La primera pasada reveló una carrera del fixture al recorrer archivos temporales renombrados por el worker. El fixture ahora lee los marcadores desde el directorio de cada worker.
 
+JaCoCo muestra que `PetriNetSemanticsSerializer` pasa de 74 ramas y 98 líneas a 12 ramas y 27 líneas. La variante final cubre 11 de esas 12 ramas. Las pruebas conservan la validación de transiciones invisibles, IDs y marcados, y el verificador externo contrasta sus efectos en la salida real.
+
 | Experimento | Fase PNML base → integrada | Tiempo total base → integrado |
 | --- | ---: | ---: |
 | Sepsis · 12 intentos | 424 y 437 → 113 y 81 ms | 10,04 y 9,25 → 9,11 y 9,47 s |
@@ -31,9 +33,88 @@ El primer prototipo entrega al serializador el mapa de IDs que ya generó el esc
 
 En BPI 2012, las dos parejas redujeron también el pico conjunto, de 3.144 y 2.988 a 3.046 y 2.880 MiB. El tiempo total y la RAM tuvieron resultados mixtos en Sepsis.
 
+### Inicialización de PM4Py
+
+Dos evaluaciones BPMN podían observar `pm4py` en `sys.modules` antes de que terminara de importarse. El prototipo que leía el PNML desde memoria hizo visible un bloqueo de importación en una campaña real con dos workers. La corrección usa la señal que se activa bajo el lock al completar la importación. La prueba de dos hilos fuerza ese punto de intercalado y el mutante restaura la comprobación prematura.
+
+Después de corregir la carrera, el PNML leído desde memoria y el leído desde disco devolvieron la misma trayectoria científica y el mismo digest oficial. El candidato en memoria subió el tiempo total de 10,35 y 10,49 s a 10,82 y 11,03 s. Se integró la corrección del importador. La suite ejecutó 280 pruebas con PostgreSQL 16 y detectó siete mutantes.
+
+### Reutilización en descubrimiento
+
+Se compararon dos formas de evitar trabajo en `ImprovedContinuousSemantics`. La primera reutiliza la traza representativa conservando el orden de entrada. La segunda prepara de antemano la vista de clases de evento. Las 40 comparaciones independientes conservaron la semántica. En BPI 2017, el descubrimiento dio 8,21 y 7,93 s en base, 8,34 y 8,28 s con reutilización de representantes y 7,78 y 8,06 s con clases precalculadas. La última variante también elevó el pico de RSS en esa serie. Ambas quedaron fuera. El comentario del minero refleja que el replay recorre todas las trazas originales para conservar las elecciones aleatorias con semilla fija.
+
+En Inductive con ciclo de vida mixto se probó reutilizar tres multiconjuntos temporales entre trazas. Pasaron seis pruebas nativas y 24 comparaciones de resultados. El descubrimiento en Road Traffic subió de 3,23 y 3,36 s a 3,47 y 3,95 s. Se descartó la variante.
+
+### Mapas de atributos XES
+
+Los mapas directos con capacidad inicial 8 conservaron el digest de la salida parseada en BPI 2012 y 2017. La variante con capacidad 16 cambió el digest sensible al orden de atributos de BPI 2012. En la sonda Colab del parser, la capacidad 8 redujo la carga de BPI 2012 en ambas parejas. En la campaña real con ProM y PostgreSQL, BPI 2012 dio 25,06 y 22,05 s de referencia y 22,90 y 26,12 s con capacidad 8. El pico RSS de aplicación pasó de 1.538 y 1.549 MiB a 1.495 y 1.496 MiB. La carga fría del worker dio 4,36 y 4,04 s en base frente a 4,35 y 4,79 s. Las dos variantes quedan como prototipos.
+
+### RAM de workers entre trabajos
+
+La limpieza al terminar el trabajo evicta el XES, aunque el heap comprometido puede seguir en RAM. Reciclar el worker redujo la RAM en reposo a unos 130 MiB y elevó la latencia de la siguiente evaluación a 5,70 s. La recolección síncrona añadió aproximadamente 1,3 s a la respuesta de limpieza. La recolección explícita concurrente de G1 en Java 8 mantuvo aproximadamente 3,1 GiB en reposo en esta sonda.
+
+La recolección explícita tras dos segundos de inactividad se probó en campañas con PostgreSQL y en el servicio de minería aislado. Las cifras de memoria en reposo corresponden al árbol JVM. El tiempo total corresponde a la campaña principal, con anterioridad a la sonda de reposo.
+
+| Medición | Base | Limpieza diferida |
+| --- | ---: | ---: |
+| BPI 2012 · Aplicación · Tiempo total | 22,58 y 21,88 s | 24,28 y 26,37 s |
+| BPI 2012 · RAM Java en reposo | 1.390 y 1.410 MiB | 234 y 243 MiB |
+| BPI 2012 · Siguiente campaña Sepsis | 1,60 y 1,59 s | 1,99 y 1,80 s |
+| BPI 2017 · ProM en Colab · RAM Java en reposo | 3.096 y 3.063 MiB | 520 y 517 MiB |
+| BPI 2017 · Siguiente evaluación BPI 2012 | 3,05 y 3,31 s | 3,71 y 3,74 s |
+
+Se conservaron los hashes de los dos logs en Colab y los digests de campaña y las 27 comparaciones de PNML en BPI 2012. La suite del prototipo ejecutó 187 pruebas Java con cuatro omisiones, más ocho pruebas reales con ProM y Colt. El pico de RSS durante la campaña siguió alrededor de 1,6 GiB. La regresión de latencia de la petición siguiente se repitió en local y Colab. El parche queda archivado.
+
+### Eventos y cancelación tras el commit
+
+- La publicación de progreso se realiza bajo el mismo lock que actualiza el contador. Una prueba intercalada reproduce la entrega 2, 1 si se separan ambas operaciones. En el cierre de una campaña se emiten el progreso final y `result_ready` antes del estado terminal que cierra SSE. En dos brazos reales base con Sepsis, ProM y PostgreSQL se perdió `result_ready`. En los dos candidatos, el stream entregó el resultado y el progreso final. Se conservó la trayectoria científica. Los tiempos de campaña fueron 10,30 y 10,33 s frente a 12,69 y 12,01 s. También aumentó la carga fría del JVM, ejecutado con el mismo JAR en los cuatro brazos. Estas son mediciones de una corrección de contrato y no sustentan una mejora de rendimiento.
+- Un observador PostgreSQL independiente confirmó el commit y contó 1 experimento, 6 resultados, 2 snapshots, 12 miembros y 8 PNML en una campaña real de Sepsis. Se inyectó una pausa inmediatamente antes de borrar, tras solicitar la cancelación por HTTP. La referencia ya devolvía `cancelled` con las 29 filas aún presentes. La versión corregida seguía en `cancelling`. En ambos casos las cinco tablas terminaron vacías y SSE nunca emitió `result_ready` para el trabajo cancelado. Si el borrado falla, el candidato publica el error y marca el job `failed`.
+- La suite final con PostgreSQL 16 ejecutó 283 pruebas. La cobertura de `manager_runtime.py` quedó en 82,22 % siguiendo líneas y ramas con coverage.py. Los diez mutantes detectados incluyen recuperar la carrera de progreso, cerrar el stream antes del resultado y anunciar la cancelación antes del borrado.
+
+### Ensayo de Java 25
+
+Se mantuvo el JAR de aplicación y se cambió el runtime. El primer intento falló al cargar XES por ausencia de JAXB. Con JAXB, Java 25 conservó la trayectoria y los PNML de BPI 2012 y redujo el pico de RSS, con una carga fría más lenta. OpenXES comprueba el segundo componente de `java.version` y la comprobación desactiva el camino rápido en Java 25. Una segunda variante lo habilitó.
+
+| Medición | Java 8 | Java 25 con parser rápido |
+| --- | ---: | ---: |
+| BPI 2012 · Aplicación · Tiempo total | 21,81 y 21,08 s | 21,49 y 20,84 s |
+| BPI 2012 · Aplicación · Pico RSS combinado | 1.590 y 1.557 MiB | 1.290 y 1.046 MiB |
+| BPI 2012 y Sepsis · Dos jobs, heap de 1 GiB por worker · Pico RSS combinado | 1.485 y 1.508 MiB | 1.129 y 1.084 MiB |
+| BPI 2017 · ProM en Colab · Evaluación fría | 26,23 y 25,63 s | 22,91 y 22,70 s |
+| BPI 2017 · ProM en Colab · RAM Java en reposo | 3.152 y 3.105 MiB | 2.302 y 2.280 MiB |
+
+Con G1 periódico concurrente y limpieza inmediata, la RAM en reposo de la variante Java 25 bajó a 901 y 941 MiB en BPI 2017. La petición siguiente pasó de 2,82 y 2,85 s a 3,08 y 2,89 s. La opción de G1 periódico requiere un runtime más reciente que el Java 8 de producción.
+
+Los XES originales y las campañas verificadas conservaron la semántica y los digests. El cambio de runtime alteró fechas históricas y entradas no canónicas que el parser actual acepta. Por ejemplo, `1582-10-04T00:00:00Z` se desplazó un día. Un intento de reproducir el fallback pasó los cinco casos iniciales, pero frente a 619 entradas dirigidas alteró 191 resultados en Java 25. Quedan archivados el parche de despliegue y la prueba de compatibilidad. La rama sigue usando Java 8.
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)
 - [Colab CPU y paridad XES](/home/codexagent/projects/Minersweeper-review-evidence/colab-xes/results)
 - [Plan de medición PNML integrada](/home/codexagent/projects/Minersweeper-review-evidence/pnml-export-ids/test-final.sh)
 - [Pruebas y mutantes del digest BPMN](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/digest)
+- [Carrera de PM4Py y variante de lectura en memoria](/home/codexagent/projects/Minersweeper-review-evidence/pm4py-memory)
+- [Pruebas, ramas y mutación de PM4Py](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/pm4pyloader)
+- [Sondas de replay de Heuristics en Colab](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics-replay/results) y [reutilización en Inductive](/home/codexagent/projects/Minersweeper-review-evidence/inductive-lifecycle)
+- [Carga de mapas XES en Colab](/home/codexagent/projects/Minersweeper-review-evidence/colab-xes-maps/results) y [campaña BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/xesmapbpi.log)
+- [Parche y JaCoCo de limpieza diferida](/home/codexagent/projects/Minersweeper-review-evidence/worker-retention-final), [campañas completas](/home/codexagent/projects/Minersweeper-review-evidence/retentionfinal.log) y [reposo en Colab](/home/codexagent/projects/Minersweeper-review-evidence/colab-retention-final/results)
+- [Campañas HTTP de SSE](/home/codexagent/projects/Minersweeper-review-evidence/sse.log), [pausa real tras commit PostgreSQL](/home/codexagent/projects/Minersweeper-review-evidence/cancel-terminal/real-api.log) y [suite con coverage.py y mutantes](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/cancel-terminal)
+- [Java 25 y fallback de fechas](/home/codexagent/projects/Minersweeper-review-evidence/jdk25fast), [concurrencia con RAM limitada](/home/codexagent/projects/Minersweeper-review-evidence/jdk25parallel.log) y [G1 en Colab](/home/codexagent/projects/Minersweeper-review-evidence/colab-jdk25-fast/results)
+
+## Repetición de campañas
+
+Ejecutar en el directorio de evidencia, con las entradas originales y los JAR identificados en el [README de reproducción](/home/codexagent/projects/Minersweeper-review-evidence/README.md).
+
+```bash
+REVIEW_MEMORY=4g REVIEW_HEAP=2g ./run-campaign.sh --tag repeat-retention \
+  --log BPI_Challenge_2012.xes --workers 1 --seed 101 --evaluations 12 --population 6 \
+  --order exportfinal reclaimfinal reclaimfinal exportfinal --idle-probe
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-sse \
+  --log 'Sepsis Cases - Event Log.xes' --workers 2 --seed 20261126 --evaluations 12 --population 6 \
+  --order ssebase ssecandidate ssecandidate ssebase --capture-sse
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-cancelpg \
+  --log 'Sepsis Cases - Event Log.xes' --workers 2 --seed 20261126 --evaluations 12 --population 6 \
+  --order ssecandidate cancelcandidate --probe-postgres-cancel
+```

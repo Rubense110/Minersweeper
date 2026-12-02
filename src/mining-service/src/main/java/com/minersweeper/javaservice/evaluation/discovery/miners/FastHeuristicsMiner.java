@@ -42,9 +42,8 @@ import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.settings.H
  * 2) Per-trace O(L^2) ArrayList.contains scans in makeBasicRelations (computes identical
  *    HeuristicsMetrics weighted by variant multiplicity in O(sum(L_variant)));
  * 3) Redundant ContinuousSemantics replay (whose outputs are immediately reset by
- *    ImprovedContinuousSemantics) and per-duplicate-trace replay in ImprovedContinuousSemantics
- *    (runs once per unique variant, which sets the exact same non-zero arcUsage/actualFiring
- *    support for disconnectUnusedElements());
+ *    ImprovedContinuousSemantics). ImprovedContinuousSemantics replays every original trace
+ *    in order to preserve seeded choices for ambiguous joins;
  * 4) Per-duplicate-trace Split/Join annotation in FlexibleHeuristicsMiner (runs once per unique
  *    variant in first-seen order, producing identical learned pattern key sets for Petri conversion).
  */
