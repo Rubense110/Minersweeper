@@ -52,6 +52,10 @@ public class TokenReplayEngine {
     private Map<String, int[]> visibleTransitionIdsByActivity;
     private String[] activityByVisibleTransitionId;
 
+    // Owned by this evaluation's engine. Neither buffer escapes the hidden search.
+    private boolean[] hiddenVisited;
+    private int[] hiddenMarking;
+
     private final Map<Integer, HiddenPath[]> hiddenTrees =
         new LinkedHashMap<Integer, HiddenPath[]>(16, 0.75f, true);
     private long hiddenTreeBytes;
@@ -207,8 +211,11 @@ public class TokenReplayEngine {
                 continue;
             }
             if (visited == null) {
-                visited = new boolean[numTransitions];
-                scratchMarking = new int[compiled.numPlaces];
+                visited = resetHiddenVisited();
+                if (hiddenMarking == null) {
+                    hiddenMarking = new int[compiled.numPlaces];
+                }
+                scratchMarking = hiddenMarking;
             } else {
                 Arrays.fill(visited, false);
             }
@@ -319,8 +326,16 @@ public class TokenReplayEngine {
         if (!hasAnyHiddenPathToMissingPlace(target, marking)) {
             return;
         }
-        boolean[] visited = new boolean[compiled.numTransitions];
-        applyHiddenTransitionsRecursive(target, marking, counts, activations, visited, 0);
+        applyHiddenTransitionsRecursive(target, marking, counts, activations, resetHiddenVisited(), 0);
+    }
+
+    private boolean[] resetHiddenVisited() {
+        if (hiddenVisited == null) {
+            hiddenVisited = new boolean[compiled.numTransitions];
+        } else {
+            Arrays.fill(hiddenVisited, false);
+        }
+        return hiddenVisited;
     }
 
     private void applyHiddenTransitionsRecursive(

@@ -94,6 +94,28 @@ public class TokenReplayPerformanceTest {
         assertNotSame(first, LogReplayStatistics.forLog(log, name));
     }
 
+    @Test public void hiddenSearchResetsBetweenFiringsAndPrecision() {
+        Petrinet net = PetrinetFactory.newPetrinet("repeated invisible transition");
+        Place start = net.addPlace("start");
+        Place middle = net.addPlace("middle");
+        Transition tau = net.addTransition("tau");
+        tau.setInvisible(true);
+        Transition a = net.addTransition("A");
+        net.addArc(start, tau);
+        net.addArc(tau, middle);
+        net.addArc(middle, a);
+        net.addArc(a, start);
+        Marking initialAndFinal = new Marking();
+        initialAndFinal.add(start);
+        TokenReplayEngine replay = engine(net, initialAndFinal, initialAndFinal);
+
+        assertEquals(Collections.singleton("A"), replay.visibleActivitiesEventuallyEnabled(initialAndFinal));
+        TokenReplayEngine.TraceReplay result = replay.replayFitnessTrace(Arrays.asList("A", "A"));
+        assertTrue(result.fit());
+        assertEquals(Integer.valueOf(2), result.activations().get(tau));
+        assertEquals(initialAndFinal, result.marking());
+    }
+
     @Test public void interruptedReplayAndStatisticsStopWithoutClearingSignal() {
         Petrinet net = PetrinetFactory.newPetrinet("cancel"); Place p = net.addPlace("p");
         Marking marking = new Marking(); marking.add(p);
