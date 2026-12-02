@@ -18,7 +18,10 @@ public final class IsolatedWorkerFixture {
         while ((name=input.readLine())!=null) {
             WorkerProtocol.Command c=WorkerProtocol.JSON.readValue(home.resolve(name).toFile(),WorkerProtocol.Command.class);
             WorkerProtocol.Reply r=new WorkerProtocol.Reply();
-            if (!"cleanup".equals(c.operation)) {
+            if ("cleanup".equals(c.operation)) {
+                Files.write(home.resolve("cleanup-" + c.experiment), new byte[]{1});
+                store.cleanupExperiment(c.experiment);
+            } else {
                 if ("exit".equals(c.request.log_path)) Runtime.getRuntime().halt(17);
                 Map<String,Double> metrics=new LinkedHashMap<String,Double>(); metrics.put("fitness",.8);
                 r.result=store.store(c.request,metrics,"<pnml>original-τ</pnml>","fixed",3,1,true,Collections.emptyList(),

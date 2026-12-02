@@ -155,6 +155,35 @@ public class WorkerPoolEvaluatorTest {
             PipelineRequest another=request("other","ok");another.experiment_id="other";assertNotNull(pool.evaluate(another));
         }
     }
+
+    @Test(timeout = 30000) public void cleanupOnlyReachesTheGenerationThatRanTheExperiment() throws Exception {
+        Path root = temporary.newFolder().toPath();
+        Path workers = root.resolve("workers");
+        ArtifactStore store = new ArtifactStore(root.resolve("stable").toString());
+        try (WorkerPoolEvaluator pool = new WorkerPoolEvaluator(store, root, workers, config(2, 3000))) {
+            EvaluationResult initial = pool.evaluate(request("initial", "ok"));
+            String generation = (String) initial.discovery_metadata.get("worker_generation");
+            Path originalWorker = workers.resolve(generation);
+            assertTrue(Files.isDirectory(originalWorker.resolve("artifacts/experiment")));
+            pool.cleanupExperiment("experiment");
+            pool.cleanupExperiment("never-dispatched");
+            PipelineRequest next = request("next", "ok");
+            next.experiment_id = "next-experiment";
+            EvaluationResult nextResult = pool.evaluate(next);
+            Path nextWorker = workers.resolve((String) nextResult.discovery_metadata.get("worker_generation"));
+            assertNotEquals(originalWorker, nextWorker);
+            assertFalse(Files.exists(nextWorker.resolve("cleanup-experiment")));
+
+            PipelineRequest third = request("third", "ok");
+            third.experiment_id = "third-experiment";
+            EvaluationResult thirdResult = pool.evaluate(third);
+            assertEquals(initial.discovery_metadata, thirdResult.discovery_metadata);
+            assertTrue(Files.exists(originalWorker.resolve("cleanup-experiment")));
+            assertFalse(markerExists(root, "cleanup-never-dispatched"));
+            assertFalse(Files.exists(originalWorker.resolve("artifacts/experiment")));
+            assertEquals(1, store.readBulk("experiment", Arrays.asList(initial.evaluation_id), true).artifacts.size());
+        }
+    }
     @Test(timeout = 30000) public void replacementFailureIsFatalInfrastructureAndNeverAnOrdinaryTimeout() throws Exception {
         Path root=temporary.newFolder().toPath();
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(new ArtifactStore(root.resolve("stable").toString()),root,root.resolve("workers"),config(1,500))) {

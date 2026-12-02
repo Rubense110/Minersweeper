@@ -305,6 +305,10 @@ public class ArtifactStore {
         if (experimentId == null || experimentId.trim().isEmpty()) {
             throw new IllegalArgumentException("experiment_id is required");
         }
-        return experimentId.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        String directory = experimentId.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (".".equals(directory) || "..".equals(directory)) {
+            throw new IllegalArgumentException("Invalid artifact experiment directory");
+        }
+        return directory;
     }
 }

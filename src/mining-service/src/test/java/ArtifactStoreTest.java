@@ -23,6 +23,21 @@ public class ArtifactStoreTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
     @Test
+    public void cleanupRequiresAnExperimentDirectoryUnderTheStoreRoot() throws Exception {
+        Path root = temporary.newFolder().toPath();
+        ArtifactStore store = new ArtifactStore(root.resolve("artifacts").toString());
+        Path marker = Files.createFile(root.resolve("outside-artifacts"));
+        for (String id : Arrays.asList(".", "..")) {
+            try {
+                store.cleanupExperiment(id);
+                fail("Expected an invalid experiment directory to be rejected");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(Files.exists(marker));
+            }
+        }
+    }
+
+    @Test
     public void storeAndReadBulkWithPnml() throws Exception {
         Path tmp = temporary.newFolder().toPath();
         ArtifactStore store = new ArtifactStore(tmp.toString());

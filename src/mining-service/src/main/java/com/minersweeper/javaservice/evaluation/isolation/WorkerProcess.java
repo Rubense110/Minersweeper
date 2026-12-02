@@ -13,7 +13,9 @@ final class WorkerProcess {
     final WorkerPoolConfig config;
     final Path root;
     final Path logsRoot;
-    final Set<String> pendingCleanup = new java.util.concurrent.ConcurrentSkipListSet<String>();
+    // Keep cleanup bookkeeping independent of the monitor held during process startup and shutdown.
+    private final Set<String> dispatchedExperiments = new HashSet<String>();
+    private final Set<String> pendingCleanup = new HashSet<String>();
     Path home;
     volatile Process process;
     volatile long pid;
@@ -70,6 +72,30 @@ final class WorkerProcess {
         return file;
     }
 
+    void recordDispatch(String experiment) {
+        synchronized (dispatchedExperiments) {
+            dispatchedExperiments.add(experiment);
+        }
+    }
+
+    void scheduleCleanup(String experiment) {
+        synchronized (dispatchedExperiments) {
+            if (dispatchedExperiments.remove(experiment)) pendingCleanup.add(experiment);
+        }
+    }
+
+    List<String> pendingCleanup() {
+        synchronized (dispatchedExperiments) {
+            return new ArrayList<String>(pendingCleanup);
+        }
+    }
+
+    void completeCleanup(String experiment) {
+        synchronized (dispatchedExperiments) {
+            pendingCleanup.remove(experiment);
+        }
+    }
+
     WorkerProtocol.Reply reply(Path file) throws Exception {
         Path reply = file.resolveSibling(file.getFileName()+".reply");
         if (!Files.exists(reply)) return null;
@@ -99,6 +125,10 @@ final class WorkerProcess {
             while (ownedPid > 1 && groupAlive(ownedPid)) {
                 if (System.nanoTime() >= deadline) throw new IOException("Worker descendants still alive in session "+ownedPid);
                 Thread.sleep(10);
+            }
+            synchronized (dispatchedExperiments) {
+                dispatchedExperiments.clear();
+                pendingCleanup.clear();
             }
             System.err.println("worker_stopped generation="+generation+" pid="+ownedPid);
             if (commands != null) commands.close();

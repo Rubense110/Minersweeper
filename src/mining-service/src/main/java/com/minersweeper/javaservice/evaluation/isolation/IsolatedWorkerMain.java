@@ -13,7 +13,8 @@ public final class IsolatedWorkerMain {
         com.minersweeper.javaservice.app.logging.UnknownExtensionLogFilter.install();
         System.setOut(System.err);
         Path home = Paths.get(args[0]);
-        PromPipelineEvaluator evaluator = new PromPipelineEvaluator(new ArtifactStore(home.resolve("artifacts").toString()), Paths.get(args[1]));
+        ArtifactStore staging = new ArtifactStore(home.resolve("artifacts").toString());
+        PromPipelineEvaluator evaluator = new PromPipelineEvaluator(staging, Paths.get(args[1]));
         Files.write(home.resolve("ready"), new byte[]{1});
         try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             String name;
@@ -38,8 +39,12 @@ public final class IsolatedWorkerMain {
                 }
                 boolean poisoned = false;
                 try {
-                    if ("cleanup".equals(command.operation)) evaluator.cleanupExperiment(command.experiment);
-                    else reply.result = evaluator.evaluate(command.request);
+                    if ("cleanup".equals(command.operation)) {
+                        evaluator.cleanupExperiment(command.experiment);
+                        staging.cleanupExperiment(command.experiment);
+                    } else {
+                        reply.result = evaluator.evaluate(command.request);
+                    }
                 } catch (ExperimentCancelledException error) {
                     reply.code = "experiment_cancelled"; reply.message = error.toString();
                 } catch (ReproducibilityException error) {

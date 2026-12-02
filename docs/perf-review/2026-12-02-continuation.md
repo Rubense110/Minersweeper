@@ -152,9 +152,19 @@ La limpieza de ProM retira el identificador de ejecución y rechaza peticiones p
 Con ProM y PostgreSQL 16, los cuatro trabajos secuenciales terminaron en la misma JVM. El trabajo con nombre repetido igualó al control en los 12 intentos, todos los miembros de los snapshots, el digest científico y nueve PNML. La sonda concurrente observó dos workers ocupados por trabajos con el mismo nombre en BPI 2012. Al cancelar uno, sus cinco tablas quedaron vacías y el otro terminó con 29 filas entre el experimento, las soluciones, los snapshots y los artefactos. Pasaron 288 pruebas de Python y 14 mutantes.
 
 - [Control anterior con el segundo trabajo cancelado](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/candidate.log)
-- [Paridad secuencial](/home/codexagent/projects/Minersweeper-review-evidence/strict-jobidentity-retry-Sepsis%20Cases%20-%20Event%20Log-petri-101-0-api-job-identity/scientific-comparison.json)
+- [Paridad secuencial](</home/codexagent/projects/Minersweeper-review-evidence/strict-jobidentity-retry-Sepsis Cases - Event Log-petri-101-0-api-job-identity/scientific-comparison.json>)
 - [Cancelación concurrente](/home/codexagent/projects/Minersweeper-review-evidence/strict-jobidentity-concurrent-BPI_Challenge_2012-petri-101-0-api-job-identity/concurrent-cancellation.json)
 - [Pruebas con PostgreSQL 16](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/python-ci/api-job-identity)
+
+## Limpieza de generaciones ProM
+
+Cada worker registra los experimentos que alcanzaron su generación. La orden de limpieza se envía solo a esas generaciones y también borra su directorio de staging. Terminar una generación descarta su cola. El coordinador conserva la marca de cierre para seguir rechazando reintentos tardíos. El almacén rechaza los nombres reservados `.` y `..` antes de resolver el directorio de un experimento.
+
+Con 64 limpiezas de identidades que nunca llegaron al worker, Sepsis pasó de 2,64 y 2,66 s a 1,79 y 1,94 s en el siguiente trabajo. Las cuatro repeticiones dieron el mismo digest científico. El candidato retiró el directorio temporal del trabajo anterior al reutilizar la JVM. En el control ordinario BPI 2012 de dos workers y 4 GiB, los tiempos fueron 25,04 y 24,21 s frente a 24,66 y 24,06 s. Las 27 comparaciones PNML y los digests coincidieron. El último par de medidas da una referencia de no regresión para esta carga.
+
+- [Sonda con identidades sin evaluar](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/abba.log)
+- [Control ordinario y paridad](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/ordinary-compare.jsonl)
+- [JaCoCo](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/jacoco-final.log) y [prueba de regresión contra el JAR anterior](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/regressions-against-prior-jar.log)
 
 ## Artefactos
 
@@ -203,4 +213,8 @@ REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-consolidatedbpmn 
 REVIEW_MEMORY=4g REVIEW_HEAP=2g ./run-campaign.sh --tag repeat-varianttarget \
   --log BPI_Challenge_2012.xes --workers 1 --seed 101 --evaluations 12 --population 6 \
   --order provenance varianttarget varianttarget provenance --profile-variant-bounds
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-worker-cleanup \
+  --log 'Sepsis Cases - Event Log.xes' --workers 1 --seed 101 --evaluations 12 --population 6 \
+  --order api-job-identity worker-cleanup worker-cleanup api-job-identity --probe-worker-cleanup
 ```

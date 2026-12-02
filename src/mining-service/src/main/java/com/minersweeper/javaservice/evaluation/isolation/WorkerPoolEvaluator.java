@@ -98,6 +98,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                 checkCancelled(task);
                 WorkerProtocol.Command command = new WorkerProtocol.Command(); command.request = request;
                 worker.lastLogKey = null;
+                worker.recordDispatch(request.experiment_id);
                 Path file = worker.send(command);
                 long executionDeadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.evaluationMs);
                 WorkerProtocol.Reply reply = null;
@@ -182,7 +183,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
 
     private void cleanCaches(WorkerProcess worker, Task task) throws Exception {
         long deadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.startupMs);
-        for (String experiment : new ArrayList<String>(worker.pendingCleanup)) {
+        for (String experiment : worker.pendingCleanup()) {
             checkCancelled(task);
             WorkerProtocol.Command command = new WorkerProtocol.Command(); command.operation="cleanup"; command.experiment=experiment;
             Path file = worker.send(command);
@@ -193,7 +194,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                 Thread.sleep(10);
             }
             if (reply.code != null) throw new IOException("Worker cache cleanup: "+reply.message);
-            worker.forget(file); worker.pendingCleanup.remove(experiment);
+            worker.forget(file); worker.completeCleanup(experiment);
         }
     }
 
@@ -223,7 +224,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         for (Task task : tasks.values()) if (experiment.equals(task.experiment) && !task.result.isDone())
             throw new IllegalStateException("Cannot clean artifacts while evaluations are active");
         cancelledExperiments.add(experiment);
-        for (WorkerProcess worker : workers) worker.pendingCleanup.add(experiment);
+        for (WorkerProcess worker : workers) worker.scheduleCleanup(experiment);
         tasks.entrySet().removeIf(e -> experiment.equals(e.getValue().experiment));
         cancelledRequests.removeIf(k -> k.startsWith(experiment+"\u0000"));
     }
