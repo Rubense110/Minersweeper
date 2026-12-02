@@ -52,6 +52,9 @@ CASES = [
      f"{COMPLETION_EVENTS}\n{TERMINAL_COMMENT}\n{TERMINAL_EVENT}",
      f"{TERMINAL_EVENT}\n{COMPLETION_EVENTS}",
      "test_sse.JobEventStreamTest.test_live_completion_delivers_result_ready_before_closing"),
+    ("Drop path framing from the source fingerprint", "api/provenance.py",
+     '        digest.update(b"\\0")\n', '',
+     "test_population_snapshot_stats.PopulationSnapshotStatsTest.test_optimizer_source_fingerprint_frames_sorted_paths_and_file_contents"),
 ]
 POSTGRES_CASES = [
     ("Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",

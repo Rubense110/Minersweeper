@@ -11,11 +11,8 @@ def file_sha256(path: str) -> str | None:
     source = Path(path)
     if not source.is_file():
         return None
-    digest = hashlib.sha256()
     with source.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def optimizer_source_sha256() -> str:
@@ -25,8 +22,7 @@ def optimizer_source_sha256() -> str:
         digest.update(source.relative_to(root).as_posix().encode("utf-8"))
         digest.update(b"\0")
         with source.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
+            hashlib.file_digest(handle, lambda: digest)
     return digest.hexdigest()
 
 

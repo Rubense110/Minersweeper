@@ -1,4 +1,6 @@
+import hashlib
 import os
+from pathlib import Path
 import tempfile
 import threading
 import unittest
@@ -9,6 +11,7 @@ from unittest.mock import patch
 import test_support  # Configure isolation before importing application modules.
 
 from api.manager_runtime import _interval_evaluation_stats, _scientific_result_sha256, execute_job
+from api.provenance import optimizer_source_sha256
 from execution_control import ExecutionControl
 
 
@@ -45,7 +48,7 @@ class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
             self.assertEqual(result["actual_evaluations"], 8)
             self.assertEqual(result["optimizer_config"]["n_partitions"], 1)
             self.assertEqual(result["optimizer_config"]["population_size"], 4)
-            self.assertEqual(len(result["log_sha256"]), 64)
+            self.assertEqual(hashlib.sha256(b"<log></log>").hexdigest(), result["log_sha256"])
             self.assertEqual(len(result["optimizer_source_sha256"]), 64)
             self.assertEqual(len(result["population_snapshots"]), 2)
             self.assertEqual([4, 4], [item["attempts_since_previous"] for item in result["population_snapshots"]])
@@ -58,6 +61,18 @@ class PopulationSnapshotStatsTest(test_support.OptimizerTestCase):
     def test_runtime_records_effective_config_and_snapshot_intervals(self):
         result = self._run({"metrics": {name: .8 for name in ["fitness", "precision", "simplicity", "generalisation"]}})
         self.assertEqual("not_certified", result["optimizer_config"]["reproducibility_status"])
+
+    def test_optimizer_source_fingerprint_frames_sorted_paths_and_file_contents(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "z.py").write_bytes(b"second")
+            (root / "api").mkdir()
+            source = root / "api" / "provenance.py"
+            source.write_bytes(b"first")
+            (root / "notes.txt").write_bytes(b"excluded")
+            expected = hashlib.sha256(b"api/provenance.py\0firstz.py\0second").hexdigest()
+            with patch("api.provenance.__file__", str(source)):
+                self.assertEqual(expected, optimizer_source_sha256())
 
     def test_effective_workers_and_scientific_result_fingerprint_are_recorded(self):
         evaluation = {"metrics": {name: .8 for name in ["fitness", "precision", "simplicity", "generalisation"]},
