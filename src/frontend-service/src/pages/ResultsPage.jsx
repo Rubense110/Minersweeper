@@ -560,7 +560,7 @@ export default function ResultsPage() {
                           onClick={() => setSelectedSolutionId(solution.id)}
                           type="button"
                         >
-                          <span title={solution.modelDigest || 'No hay un digest del modelo almacenado.'}>{solution.label}</span>
+                          <span title={solution.modelDigest || 'No stored model digest.'}>{solution.label}</span>
                           <span className="small muted">{formatRuntime(solution.runtimeMs)}</span>
                         </button>
                       ))}
@@ -570,7 +570,7 @@ export default function ResultsPage() {
                     <p><strong>Optimization eligibility:</strong> {selectedSolution.optimizationFeasible ? 'Eligible' : 'Excluded by model validity, evaluation error or user constraints'}</p>
                     {(job?.request?.constraints || []).length > 0 && <ul className="metric-list">{job.request.constraints.map((constraint, index) => <li key={index}><strong>{formatConstraint(constraint, selectedSolution.metrics, selectedSolution.familiarity)}</strong> · {selectedSolution.constraintValues[index + 1] >= 0 ? 'satisfied' : 'not satisfied'}</li>)}</ul>}
                     <p><strong>{selectedSolution.label}</strong></p>
-                    <p className="model-digest"><strong>Model digest (SHA-256):</strong>{' '}<code>{selectedSolution.modelDigest || 'No disponible para este modelo.'}</code></p>
+                    <p className="model-digest"><strong>Model digest (SHA-256):</strong>{' '}<code>{selectedSolution.modelDigest || 'Not available for this model.'}</code></p>
                     <p>
                       <strong>Model quality:</strong>{' '}
                       {selectedSolution.modelSchemaVersion === 3

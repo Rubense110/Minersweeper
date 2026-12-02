@@ -12,7 +12,9 @@ export default function App() {
           <h1>MinerSweeper</h1>
         </div>
         <nav className="topnav" aria-label="Main navigation">
-          <NavLink className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')} to="/exploration">Exploración</NavLink>
+          <NavLink className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')} to="/exploration">
+            Exploration
+          </NavLink>
           <NavLink className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')} to="/run">
             New Experiment
           </NavLink>
