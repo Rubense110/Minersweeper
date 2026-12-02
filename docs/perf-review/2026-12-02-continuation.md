@@ -186,6 +186,14 @@ La comparación final ABBA de todo el conjunto con `origin/develop` (`d026466008
 
 La sonda siguiente confirmó un defecto independiente del SHA. Con 100 trazas, el filtro actual selecciona 0 cuando el umbral coincide con la frecuencia dominante de 29, 57 o 58. Subir el mínimo un punto incluye la variante íntegra en los tres casos. El barrido de 500.500 pares de frecuencias hasta 1.000 trazas encontró 49 mínimos que quedan cortos. Ajustar este límite modifica el espacio de búsqueda y requiere una comparación propia con semillas fijas. [Sonda Java 8](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/quota-java8.log) · [Barrido](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/quota-edges.json)
 
+## Mínimo del filtro de variantes
+
+Python calcula primero el entero mínimo con aritmética exacta. Si la cuota de Java 8 queda por debajo de la frecuencia dominante al multiplicar por el porcentaje, sube el mínimo un punto. Java conserva la misma cuota del filtro. El oráculo Java 8 y Python coincidieron en los 500.500 pares de frecuencia y tamaño comprobados. [Oráculo y resultado](/home/codexagent/projects/Minersweeper-review-evidence/quota-check/oracle-parity.txt)
+
+Las campañas ABBA con ProM y PostgreSQL 16 usaron las semillas 2795 y 2137. En cada entrada afectada, el primer intento pasó del fallo por log vacío a un PNML persistido. Los umbrales 29, 57 y 58 pasaron a 30, 58 y 59. Las trayectorias posteriores pueden cambiar porque el optimizador recibe una evaluación válida en ese primer intento. Las 291 pruebas Python pasaron y sus 17 mutantes fueron detectados. [Campañas y comparador](/home/codexagent/projects/Minersweeper-review-evidence/quota-check) · [Pruebas con PostgreSQL 16](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/python-ci/quota-candidate)
+
+Cambiaron 2, 5 y 5 intentos de 12 en las tres entradas afectadas. Coincidieron las métricas y los PNML de las 24 configuraciones comunes, incluido el control con 60 trazas dominantes, cuya trayectoria completa se mantuvo. Las repeticiones y el control dieron 71 PNML exactos y dos coincidencias tras normalizar los ordinales invisibles de Split, una por versión sobre la entrada de 29 trazas dominantes. El ABBA de Sepsis con la semilla 101 conservó otras 27 comparaciones PNML exactas y todos los digests. [Comparación de las semillas](/home/codexagent/projects/Minersweeper-review-evidence/quota-check/seed-comparison.jsonl) · [Control Sepsis](/home/codexagent/projects/Minersweeper-review-evidence/quota-check/sepsis-comparison.jsonl)
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)
@@ -249,4 +257,18 @@ REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-runtime-final-bpi
 REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-runtime-final-bpmn \
   --log 'Sepsis Cases - Event Log.xes' --mode yinyang_bpmn --workers 2 --seed 20261126 \
   --evaluations 12 --population 6 --order baseline verified-xes-fd verified-xes-fd baseline
+
+while read -r fixture seed; do
+  REVIEW_LOGS="$PWD/quota-check/logs" REVIEW_MEMORY=4g REVIEW_HEAP=1g \
+    ./run-campaign.sh --tag repeat-quota --log "$fixture" --workers 1 --seed "$seed" \
+    --evaluations 12 --population 6 --order verified-xes-fd quota-candidate quota-candidate verified-xes-fd
+done < quota-check/seeds.txt
+
+docker run --rm --pull=never -v "$PWD:/evidence:ro" -e PYTHONPATH=/evidence \
+  --entrypoint python rubjimjim/minersweeper-optimization:develop \
+  /evidence/quota-check/compare-seeds.py repeat-quota
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-quota-sepsis \
+  --log 'Sepsis Cases - Event Log.xes' --workers 2 --seed 101 --evaluations 12 --population 6 \
+  --order verified-xes-fd quota-candidate quota-candidate verified-xes-fd
 ```

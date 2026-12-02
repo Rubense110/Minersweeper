@@ -44,6 +44,20 @@ def _write_xes(path: str) -> None:
 
 
 class PreprocessingConstraintsTest(unittest.TestCase):
+    def test_variant_bounds_cover_java_quota_rounding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for leading, expected in ((29, 30), (57, 58), (58, 59), (59, 59), (100, 100)):
+                with self.subTest(leading=leading):
+                    path = Path(tmp) / f"{leading}.xes"
+                    traces = [
+                        '<trace><event><string key="concept:name" value="'
+                        + ("dominant" if index < leading else str(index))
+                        + '"/></event></trace>'
+                        for index in range(100)
+                    ]
+                    path.write_text("<log>" + "".join(traces) + "</log>", encoding="utf-8")
+                    self.assertEqual(expected, read_xes_profile(str(path)).variant_minimum)
+
     def test_projection_bounds_never_include_zero(self):
         self.assertEqual(adjusted_bounds("projection_filter", "keep_threshold_p", (0, 100), None), (1.0, 100))
 

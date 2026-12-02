@@ -6,7 +6,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
-from math import ceil
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -54,7 +53,11 @@ class _VariantCounter:
     def close(self) -> Optional[int]:
         if not self.total_traces:
             return None
-        return max(1, min(100, ceil(self.top_variant_count * 100.0 / self.total_traces)))
+        threshold = (100 * self.top_variant_count + self.total_traces - 1) // self.total_traces
+        # Match the multiplication order and double rounding in ProM's quota.
+        if self.total_traces * (threshold / 100.0) < self.top_variant_count:
+            threshold += 1
+        return threshold
 
 
 def _file_identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
