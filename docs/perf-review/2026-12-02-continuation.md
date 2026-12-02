@@ -85,7 +85,32 @@ Se mantuvo el JAR de aplicación y se cambió el runtime. El primer intento fall
 
 Con G1 periódico concurrente y limpieza inmediata, la RAM en reposo de la variante Java 25 bajó a 901 y 941 MiB en BPI 2017. La petición siguiente pasó de 2,82 y 2,85 s a 3,08 y 2,89 s. La opción de G1 periódico requiere un runtime más reciente que el Java 8 de producción.
 
-Los XES originales y las campañas verificadas conservaron la semántica y los digests. El cambio de runtime alteró fechas históricas y entradas no canónicas que el parser actual acepta. Por ejemplo, `1582-10-04T00:00:00Z` se desplazó un día. Un intento de reproducir el fallback pasó los cinco casos iniciales, pero frente a 619 entradas dirigidas alteró 191 resultados en Java 25. Quedan archivados el parche de despliegue y la prueba de compatibilidad. La rama sigue usando Java 8.
+Las campañas sobre los XES originales conservaron la semántica y los digests observados. El cambio de runtime alteró fechas históricas y entradas no canónicas que el parser actual acepta. Por ejemplo, `1582-10-04T00:00:00Z` se desplazó un día. Un intento de reproducir el fallback pasó los cinco casos iniciales, pero frente a 619 entradas dirigidas alteró 191 resultados en Java 25. Quedan archivados el parche de despliegue y la prueba de compatibilidad. La rama sigue usando Java 8.
+
+### Alternativas Java 8 en Colab CPU
+
+Se mantuvo el código de aplicación y se cambiaron solo las opciones de G1. Reducir los ratios de heap libre a 10/30 y fijar un objetivo de pausa de 75 ms no redujo el pico ni la RAM en reposo de BPI 2017 frente a la dispersión de la base. El objetivo de 75 ms bajó la evaluación fría de 16,65 y 16,92 s a 16,41 y 16,39 s. Las evaluaciones frías, calientes y de seguimiento conservaron el digest. Las dos variantes de G1 hicieron más lenta la evaluación siguiente.
+
+La fábrica con trazas respaldadas por ficheros de OpenXES conservó el número de trazas y eventos, aunque una mutación de atributo dejó de persistir al recuperar el evento. Su carga fría de BPI 2017 subió de 11,46 y 11,39 s a 29,94 y 27,78 s. El pico de RSS subió de 2.723–2.733 a 2.813–2.860 MiB. En BPI 2012, la carga dio 2,03 y 1,95 s en base frente a 4,09 y 4,05 s con la fábrica alternativa. Se descartó la fábrica y se conservaron los hashes, los logs de swap y la prueba de mutabilidad.
+
+### Conjunto integrado frente a develop
+
+Las siguientes parejas usan Java 8, los XES originales y dos workers. BPI 2012 usa 24 intentos y un límite de aplicación de 6 GiB. Sepsis BPMN usa 12 intentos y un límite de 4 GiB. El pico conjunto incluye el cgroup de PostgreSQL y el de aplicación.
+
+| Medición | BPI 2012 · Referencia → integrado | Sepsis BPMN · Referencia → integrado |
+| --- | ---: | ---: |
+| Tiempo de aplicación | 32,65 y 34,22 → 32,47 y 32,69 s | 11,42 y 10,86 → 11,17 y 11,07 s |
+| Fase PNML | 460 y 485 → 101 y 122 ms | 429 y 431 → 116 y 94 ms |
+| Guardado PostgreSQL | 201 y 216 → 156 y 132 ms | 247 y 228 → 162 y 140 ms |
+| Pico conjunto | 2.491 y 2.548 → 2.457 y 2.662 MiB | 806 y 817 → 851 y 843 MiB |
+
+Las 63 comparaciones independientes de PNML dieron paridad estricta. Coincidieron intentos, snapshots normalizados, Pareto, métricas y errores. Sepsis conservó cuatro rechazos de conversión de BPMN por arcos ponderados o un marcado inicial distinto de un token. Los hashes de resultado de las dos repeticiones de referencia fueron distintos. El candidato devolvió `a9697ace80a9212dc3abf5bcda2ec34ca9b45a0a6f43a18ccfb77b3d26bec8de` en ambas.
+
+### Firma de entradas Python
+
+Se reutiliza `hashlib.file_digest` de Python 3.12 para los XES y el código del optimizador. Se conservan el orden y la separación de rutas en el digest del código. En seis repeticiones por variante, el pico de asignaciones Python de la fase pasó de 2.102.830 a 268.153 bytes. La alternativa con un búfer manual de 1 MiB usó 1.054.377 bytes y fue algo más rápida en BPI 2017. Las medianas de BPI 2017 fueron 2,57 s con la lectura original, 2,45 s con `file_digest` y 2,38 s con el búfer manual. Todas produjeron el mismo SHA. La alternativa integrada usa la biblioteca estándar y elimina dos bucles de lectura.
+
+Las 27 comparaciones PNML y los digests científicos coincidieron en la campaña de aplicación BPI 2012. El pico RSS osciló entre 1.540 y 1.572 MiB en base y 1.537 y 1.558 MiB en candidato. La mejora de asignaciones se atribuye a la fase de hash. Tras este cambio, la suite Python con PostgreSQL 16 ejecutó 284 pruebas y detectó once mutantes.
 
 ## Artefactos
 
@@ -100,6 +125,9 @@ Los XES originales y las campañas verificadas conservaron la semántica y los d
 - [Parche y JaCoCo de limpieza diferida](/home/codexagent/projects/Minersweeper-review-evidence/worker-retention-final), [campañas completas](/home/codexagent/projects/Minersweeper-review-evidence/retentionfinal.log) y [reposo en Colab](/home/codexagent/projects/Minersweeper-review-evidence/colab-retention-final/results)
 - [Campañas HTTP de SSE](/home/codexagent/projects/Minersweeper-review-evidence/sse.log), [pausa real tras commit PostgreSQL](/home/codexagent/projects/Minersweeper-review-evidence/cancel-terminal/real-api.log) y [suite con coverage.py y mutantes](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/cancel-terminal)
 - [Java 25 y fallback de fechas](/home/codexagent/projects/Minersweeper-review-evidence/jdk25fast), [concurrencia con RAM limitada](/home/codexagent/projects/Minersweeper-review-evidence/jdk25parallel.log) y [G1 en Colab](/home/codexagent/projects/Minersweeper-review-evidence/colab-jdk25-fast/results)
+- [BPI 2012 integrado](/home/codexagent/projects/Minersweeper-review-evidence/consolidatedbpi.log), [Sepsis BPMN integrado](/home/codexagent/projects/Minersweeper-review-evidence/consolidatedbpmn.log), [paridad por campaña](/home/codexagent/projects/Minersweeper-review-evidence/parity-consolidated.jsonl) y [muestras de pico conjunto](/home/codexagent/projects/Minersweeper-review-evidence/cgroup-consolidated.jsonl)
+- [Opciones G1 de Java 8 y logs de GC](/home/codexagent/projects/Minersweeper-review-evidence/colab-g1-java8/results), [fábrica de XES con ficheros](/home/codexagent/projects/Minersweeper-review-evidence/colab-xes-buffered/results)
+- [Lectura de procedencia Python](/home/codexagent/projects/Minersweeper-review-evidence/python-provenance/phase.jsonl), [campaña BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/provenanceapp.log) y [suite final Python](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/provenance)
 
 ## Repetición de campañas
 
@@ -117,4 +145,12 @@ REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-sse \
 REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-cancelpg \
   --log 'Sepsis Cases - Event Log.xes' --workers 2 --seed 20261126 --evaluations 12 --population 6 \
   --order ssecandidate cancelcandidate --probe-postgres-cancel
+
+REVIEW_MEMORY=6g REVIEW_HEAP=2g ./run-campaign.sh --tag repeat-consolidatedbpi \
+  --log BPI_Challenge_2012.xes --workers 2 --seed 101 --evaluations 24 --population 6 \
+  --order baseline fullfinal fullfinal baseline
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-consolidatedbpmn \
+  --log 'Sepsis Cases - Event Log.xes' --mode yinyang_bpmn --workers 2 --seed 20261126 \
+  --evaluations 12 --population 6 --order baseline fullfinal fullfinal baseline
 ```
