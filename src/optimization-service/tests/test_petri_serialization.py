@@ -1,12 +1,17 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess
 import sys
+import threading
+from types import ModuleType
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 import test_support  # Configure isolation before importing application modules.
 
+import petri
 from petri import _build_petri_net_from_payload, _petri_from_artifact
 
 
@@ -19,6 +24,39 @@ class PetriPnmlSerializationTest(unittest.TestCase):
             capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_pm4py_loader_waits_for_initialization_in_another_thread(self):
+        importing = threading.Event()
+        finish_import = threading.Event()
+        second_started = threading.Event()
+
+        def import_pm4py(name):
+            self.assertEqual("pm4py", name)
+            sys.modules[name] = ModuleType(name)
+            importing.set()
+            self.assertTrue(finish_import.wait(3))
+            return sys.modules[name]
+
+        def second_call():
+            second_started.set()
+            petri._ensure_pm4py_loaded()
+
+        with patch.object(petri, "_PM4PY_READY", False), patch.dict(sys.modules), patch(
+            "importlib.import_module", side_effect=import_pm4py
+        ) as importer, ThreadPoolExecutor(max_workers=2) as threads:
+            sys.modules.pop("pm4py", None)
+            first = threads.submit(petri._ensure_pm4py_loaded)
+            try:
+                self.assertTrue(importing.wait(3))
+                second = threads.submit(second_call)
+                self.assertTrue(second_started.wait(3))
+                with self.assertRaises(TimeoutError):
+                    second.result(timeout=0.1)
+            finally:
+                finish_import.set()
+            first.result(timeout=3)
+            second.result(timeout=3)
+            importer.assert_called_once_with("pm4py")
 
     def test_artifact_preserves_real_markings_and_semantic_invisibility(self):
         artifact = {

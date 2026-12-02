@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import sys
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
@@ -13,6 +12,7 @@ from model_quality import validate_v3_feasibility
 GRAPH_FIELDS = ("places", "transitions", "arcs", "initial_marking", "final_marking", "final_markings")
 SEMANTIC_FIELDS = ("model_schema_version", "visible_transition_count", "is_feasible", "constraint_violations")
 _PM4PY_IMPORT_LOCK = threading.Lock()
+_PM4PY_READY = False
 
 
 def _local_xml_name(tag: str) -> str:
@@ -185,11 +185,12 @@ def _petri_from_artifact(artifact: Dict[str, Any]) -> Tuple[
 
 
 def _ensure_pm4py_loaded() -> None:
-    if "pm4py" in sys.modules:
+    global _PM4PY_READY
+    if _PM4PY_READY:
         return
 
     with _PM4PY_IMPORT_LOCK:
-        if "pm4py" in sys.modules:
+        if _PM4PY_READY:
             return
 
         import importlib
@@ -203,6 +204,8 @@ def _ensure_pm4py_loaded() -> None:
                 os.getppid = original_getppid  # type: ignore[assignment]
         else:
             importlib.import_module("pm4py")
+        # Python registers the module before it completes initialization.
+        _PM4PY_READY = True
 
 
 def _extract_node_id(raw: Any, prefix: str, index: int) -> str:
