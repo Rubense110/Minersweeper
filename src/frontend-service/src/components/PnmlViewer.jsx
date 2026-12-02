@@ -65,11 +65,22 @@ function parseStoredPetri(petri, finalIndex, compactPlaces, nodeLabels) {
   return { nodes: [...placeNodes, ...transitionNodes], edges }
 }
 
-export default function PnmlViewer({ petri = null, selectedFinalIndex = 0, highlightedIds = NO_HIGHLIGHTS, boundaryIds = NO_HIGHLIGHTS, controls = false, compactPlaces = false, nodeLabels = NO_LABELS }) {
+export default function PnmlViewer({
+  petri = null,
+  selectedFinalIndex = 0,
+  highlightedIds = NO_HIGHLIGHTS,
+  boundaryIds = NO_HIGHLIGHTS,
+  controls = false,
+  compactPlaces = false,
+  nodeLabels = NO_LABELS,
+}) {
   const containerRef = useRef(null)
   const cyRef = useRef(null)
 
-  const elements = useMemo(() => parseStoredPetri(petri, selectedFinalIndex, compactPlaces, nodeLabels), [petri, selectedFinalIndex, compactPlaces, nodeLabels])
+  const elements = useMemo(
+    () => parseStoredPetri(petri, selectedFinalIndex, compactPlaces, nodeLabels),
+    [petri, selectedFinalIndex, compactPlaces, nodeLabels]
+  )
 
   useEffect(() => {
     if (!containerRef.current) return undefined
@@ -87,53 +98,62 @@ export default function PnmlViewer({ petri = null, selectedFinalIndex = 0, highl
           selector: 'node',
           style: {
             label: 'data(label)',
-            'font-size': 10,
+            'font-size': 10.5,
+            'font-family': 'IBM Plex Sans, Inter, system-ui, sans-serif',
+            'font-weight': 500,
+            color: '#0f172a',
             'text-wrap': 'wrap',
-            'text-max-width': 90,
+            'text-max-width': 96,
           },
         },
         {
           selector: 'node[kind = "place"]',
           style: {
             shape: 'ellipse',
-            width: 28,
-            height: 28,
+            width: 30,
+            height: 30,
             'background-color': '#ffffff',
             'border-width': 2,
-            'border-color': '#111111',
+            'border-color': '#334155',
+            'text-valign': 'center',
+            'text-halign': 'center',
           },
         },
         {
           selector: 'node[kind = "transition"]',
           style: {
             shape: 'round-rectangle',
-            width: 20,
+            width: 22,
             height: 48,
-            'background-color': '#111111',
-            color: '#111111',
+            'background-color': '#0f172a',
+            color: '#0f172a',
             'text-valign': 'bottom',
             'text-margin-y': 8,
+            'text-background-color': '#ffffff',
+            'text-background-opacity': 0.85,
+            'text-background-padding': 2,
           },
         },
         {
           selector: 'node[?hasInitialTokens]',
           style: {
-            'background-color': '#d5ebff',
+            'background-color': '#e0f2fe',
+            'border-color': '#0284c7',
           },
         },
         {
           selector: 'node[?hasFinalTokens]',
           style: {
-            'border-color': '#16845b',
+            'border-color': '#059669',
             'border-width': 4,
           },
         },
         {
           selector: 'node[isInvisible]',
           style: {
-            'background-color': '#777777',
+            'background-color': '#94a3b8',
             'border-width': 1,
-            'border-color': '#333333',
+            'border-color': '#475569',
           },
         },
         {
@@ -141,32 +161,37 @@ export default function PnmlViewer({ petri = null, selectedFinalIndex = 0, highl
           style: {
             label: 'data(weightLabel)',
             'font-size': 11,
-            width: 1.6,
-            'line-color': '#444444',
-            'target-arrow-color': '#444444',
+            'font-weight': 600,
+            color: '#334155',
+            width: 1.75,
+            'line-color': '#64748b',
+            'target-arrow-color': '#64748b',
             'target-arrow-shape': 'triangle',
             'curve-style': 'bezier',
+            'text-background-color': '#ffffff',
+            'text-background-opacity': 0.9,
+            'text-background-padding': 2,
           },
         },
         {
           selector: '.fragment-boundary',
-          style: { 'border-style': 'dashed', 'border-color': '#175c96', 'border-width': 3 },
+          style: { 'border-style': 'dashed', 'border-color': '#0f766e', 'border-width': 3 },
         },
         {
           selector: '.source-highlight',
           style: {
-            'border-color': '#df8714',
+            'border-color': '#d97706',
             'border-width': 4,
-            'line-color': '#df8714',
-            'target-arrow-color': '#df8714',
+            'line-color': '#d97706',
+            'target-arrow-color': '#d97706',
           },
         },
       ],
       layout: {
         name: 'breadthfirst',
         directed: true,
-        padding: 18,
-        spacingFactor: 1.2,
+        padding: 20,
+        spacingFactor: 1.22,
         // Rotate the top-to-bottom breadthfirst result into left-to-right.
         transform(_node, position) {
           return { x: position.y, y: position.x }
@@ -190,14 +215,14 @@ export default function PnmlViewer({ petri = null, selectedFinalIndex = 0, highl
     const cy = cyRef.current
     if (!cy) return
     cy.elements().removeClass('source-highlight')
-    highlightedIds.forEach(id => cy.getElementById(id).addClass('source-highlight'))
+    highlightedIds.forEach((id) => cy.getElementById(id).addClass('source-highlight'))
   }, [elements, highlightedIds])
 
   useEffect(() => {
     const cy = cyRef.current
     if (!cy) return
     cy.elements().removeClass('fragment-boundary')
-    boundaryIds.forEach(id => cy.getElementById(id).addClass('fragment-boundary'))
+    boundaryIds.forEach((id) => cy.getElementById(id).addClass('fragment-boundary'))
   }, [elements, boundaryIds])
 
   if (!petri) {
@@ -208,6 +233,37 @@ export default function PnmlViewer({ petri = null, selectedFinalIndex = 0, highl
     return <div className="pnml-empty">Petri model is empty or not compatible.</div>
   }
 
-  function zoom(factor) { const cy = cyRef.current; if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }) }
-  return <div>{controls && <div className="graph-toolbar"><span>● Initial marking · Green border: final marking · Gray bar: τ</span><div><button type="button" aria-label="Zoom in Petri net" onClick={() => zoom(1.4)}>+</button><button type="button" aria-label="Zoom out Petri net" onClick={() => zoom(1 / 1.4)}>−</button><button type="button" onClick={() => cyRef.current?.fit(undefined, 18)}>Fit net</button></div></div>}<div className="pnml-canvas" ref={containerRef} /></div>
+  function zoom(factor) {
+    const cy = cyRef.current
+    if (cy) {
+      cy.zoom({
+        level: cy.zoom() * factor,
+        renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+      })
+    }
+  }
+
+  return (
+    <div className="pnml-shell">
+      {controls && (
+        <div className="graph-toolbar">
+          <span className="graph-toolbar-legend">
+            ● Initial marking · Green border: final marking · Gray bar: τ
+          </span>
+          <div className="graph-toolbar-controls">
+            <button type="button" aria-label="Zoom in Petri net" onClick={() => zoom(1.4)}>
+              +
+            </button>
+            <button type="button" aria-label="Zoom out Petri net" onClick={() => zoom(1 / 1.4)}>
+              −
+            </button>
+            <button type="button" onClick={() => cyRef.current?.fit(undefined, 20)}>
+              Fit net
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="pnml-canvas" ref={containerRef} />
+    </div>
+  )
 }

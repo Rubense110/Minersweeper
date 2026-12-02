@@ -34,7 +34,7 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
 
   const series = useMemo(() => {
     if (metricKeys.length === 0) return []
-    return paretoSolutions
+    const all = paretoSolutions
       .map((solution) => {
         const values = metricKeys.map((metric) => asFiniteNumber(solution.metrics?.[metric]))
         if (values.some((value) => value === null)) return null
@@ -46,6 +46,8 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
         }
       })
       .filter(Boolean)
+    // Paint highlighted group trajectories above background front lines.
+    return [...all.filter((item) => !item.highlighted), ...all.filter((item) => item.highlighted)]
   }, [paretoSolutions, metricKeys, selectedIdsSet])
 
   const yValues = useMemo(() => series.flatMap((item) => item.values), [series])
@@ -55,34 +57,48 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
     [metricKeys]
   )
 
-  const width = 640
-  const xLabelAngle = -32
-  const projectedLabelDepth = maxMetricLabelLength * 6.6 * Math.sin((Math.abs(xLabelAngle) * Math.PI) / 180)
-  const bottomPadding = Math.max(74, Math.min(180, Math.ceil(projectedLabelDepth + 24)))
-  const height = 280 + bottomPadding
-  const margin = { top: 20, right: 20, bottom: bottomPadding, left: 56 }
+  const width = 680
+  const xLabelAngle = -30
+  const projectedLabelDepth = maxMetricLabelLength * 6.8 * Math.sin((Math.abs(xLabelAngle) * Math.PI) / 180)
+  const bottomPadding = Math.max(78, Math.min(180, Math.ceil(projectedLabelDepth + 28)))
+  const height = 270 + bottomPadding
+  const margin = { top: 22, right: 28, bottom: bottomPadding, left: 64 }
   const plotWidth = width - margin.left - margin.right
   const plotHeight = height - margin.top - margin.bottom
   const xStep = metricKeys.length > 1 ? plotWidth / (metricKeys.length - 1) : 0
   const gridLines = 4
-  const xAt = (index) => margin.left + index * xStep
+  const xAt = (index) => (metricKeys.length === 1 ? margin.left + plotWidth / 2 : margin.left + index * xStep)
   const yAt = (value) => margin.top + (1 - normalize(value, yRange)) * plotHeight
-  const xLabelY = margin.top + plotHeight + 14
+  const xLabelY = margin.top + plotHeight + 16
+  const highlightedCount = series.filter((item) => item.highlighted).length
 
   return (
     <details className="pareto-front-panel" open>
-      <summary>Pareto Front (objective profile)</summary>
+      <summary>
+        <span>Pareto Front (objective profile)</span>
+      </summary>
 
       {metricKeys.length === 0 ? (
         <p className="small muted">Not enough metrics to draw the front.</p>
       ) : (
         <>
           <div className="pareto-front-legend small muted">
-            Series shown: {series.length} (pareto front) | highlighted from group: {series.filter((item) => item.highlighted).length}
+            <span className="legend-chip">
+              <span className="legend-swatch legend-swatch-front" aria-hidden="true" />
+              Pareto front: <strong>{series.length}</strong>
+            </span>
+            <span className="legend-chip">
+              <span className="legend-swatch legend-swatch-active" aria-hidden="true" />
+              Selected group: <strong>{highlightedCount}</strong>
+            </span>
           </div>
 
           {series.length === 0 ? (
-            <p className="small muted">{paretoSolutions.length === 0 ? 'Empty Pareto front: no eligible non-dominated models.' : 'No Pareto solutions have all objective metrics.'}</p>
+            <p className="small muted">
+              {paretoSolutions.length === 0
+                ? 'Empty Pareto front: no eligible non-dominated models.'
+                : 'No Pareto solutions have all objective metrics.'}
+            </p>
           ) : (
             <svg
               aria-label="Pareto front profile plot"
@@ -93,7 +109,8 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
               <rect
                 fill="#ffffff"
                 height={plotHeight}
-                stroke="#d2d8d3"
+                rx="6"
+                stroke="#e2e8f0"
                 width={plotWidth}
                 x={margin.left}
                 y={margin.top}
@@ -106,14 +123,15 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
                 return (
                   <g key={`grid-${idx}`}>
                     <line
-                      stroke="#e4e9e4"
+                      stroke="#eef2f6"
+                      strokeDasharray={idx === gridLines ? undefined : '3 3'}
                       strokeWidth="1"
                       x1={margin.left}
                       x2={margin.left + plotWidth}
                       y1={y}
                       y2={y}
                     />
-                    <text className="pareto-axis-value" textAnchor="end" x={margin.left - 6} y={y + 4}>
+                    <text className="pareto-axis-value" textAnchor="end" x={margin.left - 8} y={y + 4}>
                       {value.toFixed(4)}
                     </text>
                   </g>
@@ -125,7 +143,7 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
                 return (
                   <g key={metric}>
                     <line
-                      stroke="#e8ece8"
+                      stroke="#f1f5f9"
                       strokeWidth="1"
                       x1={x}
                       x2={x}
@@ -133,7 +151,7 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
                       y2={margin.top + plotHeight}
                     />
                     <line
-                      stroke="#6d7672"
+                      stroke="#94a3b8"
                       strokeWidth="1.2"
                       x1={x}
                       x2={x}
@@ -152,16 +170,16 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
               })}
 
               <line
-                stroke="#6d7672"
-                strokeWidth="1.5"
+                stroke="#94a3b8"
+                strokeWidth="1.4"
                 x1={margin.left}
                 x2={margin.left + plotWidth}
                 y1={margin.top + plotHeight}
                 y2={margin.top + plotHeight}
               />
               <line
-                stroke="#6d7672"
-                strokeWidth="1.5"
+                stroke="#94a3b8"
+                strokeWidth="1.4"
                 x1={margin.left}
                 x2={margin.left}
                 y1={margin.top}
@@ -172,21 +190,27 @@ export default function ParetoFrontScatter({ metricOrder = [], selectedSolutionI
                 const polyline = solution.values.map((value, index) => `${xAt(index)},${yAt(value)}`).join(' ')
                 return (
                   <g key={solution.id}>
-                    <polyline
-                      fill="none"
-                      opacity={solution.highlighted ? 0.9 : 0.26}
-                      points={polyline}
-                      stroke={solution.highlighted ? '#c75213' : '#0a7a80'}
-                      strokeWidth={solution.highlighted ? 2.1 : 1.1}
-                    />
+                    {solution.values.length > 1 ? (
+                      <polyline
+                        fill="none"
+                        opacity={solution.highlighted ? 0.95 : 0.28}
+                        points={polyline}
+                        stroke={solution.highlighted ? '#ea580c' : '#0d9488'}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={solution.highlighted ? 2.5 : 1.25}
+                      />
+                    ) : null}
                     {solution.values.map((value, index) => (
                       <circle
                         cx={xAt(index)}
                         cy={yAt(value)}
-                        fill={solution.highlighted ? '#cf5d16' : '#0a7a80'}
+                        fill={solution.highlighted ? '#ea580c' : '#0f766e'}
                         key={`${solution.id}-${metricKeys[index]}`}
-                        opacity={solution.highlighted ? 0.95 : 0.45}
-                        r={solution.highlighted ? 3.4 : 2.1}
+                        opacity={solution.highlighted ? 1 : 0.55}
+                        r={solution.highlighted ? 4.2 : 2.5}
+                        stroke={solution.highlighted ? '#ffffff' : 'none'}
+                        strokeWidth={solution.highlighted ? 1.5 : 0}
                       >
                         <title>{`${solution.label}: ${metricKeys[index]}=${value.toFixed(6)}`}</title>
                       </circle>
