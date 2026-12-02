@@ -62,6 +62,9 @@ CASES = [
     ("Accept XML without validating the end of input", "preprocessing_constraints.py",
      "    return parser.close()", "    return None",
      "test_preprocessing_constraints.PreprocessingConstraintsTest.test_variant_bounds_reject_truncated_xml_after_a_complete_trace"),
+    ("Reuse variant bounds by path alone", "preprocessing_constraints.py",
+     "def _variant_filter_min_keep_threshold(", "@lru_cache(maxsize=32)\ndef _variant_filter_min_keep_threshold(",
+     "test_preprocessing_constraints.PreprocessingConstraintsTest.test_variant_bounds_follow_atomic_replacement_at_the_same_path"),
 ]
 POSTGRES_CASES = [
     ("Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",

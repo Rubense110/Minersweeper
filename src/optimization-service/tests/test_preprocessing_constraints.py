@@ -106,6 +106,42 @@ class PreprocessingConstraintsTest(unittest.TestCase):
             with self.assertRaises(ElementTree.ParseError):
                 adjusted_bounds("variant_filter", "keep_threshold_vf", (0, 100), str(path))
 
+    def test_variant_bounds_follow_atomic_replacement_at_the_same_path(self):
+        key = "preprocessing::variant_filter::param::keep_threshold_vf"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.xes"
+            replacement = path.with_suffix(".tmp")
+            _write_xes(path)
+            before = path.stat()
+
+            first = PipelineSearchSpace(log_path=str(path), excluded_miners=("split",))
+            self.assertEqual(first.variables[first.index_by_key[key]].min_val, 75.0)
+
+            updated_xes = path.read_text().replace('value="C"', 'value="B"')
+            replacement.write_text(updated_xes)
+            os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+            replacement.replace(path)
+
+            self.assertEqual(path.stat().st_size, before.st_size)
+            self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
+            second = PipelineSearchSpace(log_path=str(path), excluded_miners=("split",))
+            self.assertEqual(second.variables[second.index_by_key[key]].min_val, 100.0)
+            pipeline = {"preprocessing": {"key": "variant_filter", "parameters": {"keep_threshold_vf": 10}}}
+            repaired = repair_pipeline_preprocessing(str(path), pipeline)
+            self.assertEqual(repaired["preprocessing"]["parameters"]["keep_threshold_vf"], 100)
+
+    def test_variant_bounds_recheck_missing_and_malformed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.xes"
+            bounds_args = ("variant_filter", "keep_threshold_vf", (0, 100), str(path))
+            self.assertEqual(adjusted_bounds(*bounds_args), (0, 100))
+            _write_xes(path)
+            self.assertEqual(adjusted_bounds(*bounds_args), (75.0, 100))
+
+            path.write_text("<log>")
+            with self.assertRaises(ElementTree.ParseError):
+                adjusted_bounds(*bounds_args)
+
 
 if __name__ == "__main__":
     unittest.main()

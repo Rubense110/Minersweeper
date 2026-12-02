@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from functools import lru_cache
 from math import ceil
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 import xml.etree.ElementTree as ET
@@ -54,16 +55,31 @@ class _VariantCounter:
         return max(1, min(100, ceil(self.top_variant_count * 100.0 / self.total_traces)))
 
 
-@lru_cache(maxsize=32)
+def _file_identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def _variant_filter_min_keep_threshold(log_path: str) -> Optional[int]:
     path = Path(log_path)
-    if not path.exists():
+    try:
+        identity = _file_identity(path.stat())
+    except (FileNotFoundError, NotADirectoryError):
         return None
+    return _read_variant_filter_threshold(path, identity)
 
+
+@lru_cache(maxsize=32)
+def _read_variant_filter_threshold(
+    path: Path, identity: tuple[int, int, int, int, int],
+) -> Optional[int]:
     parser = ET.XMLParser(target=_VariantCounter())
     with path.open("rb") as stream:
+        if _file_identity(os.fstat(stream.fileno())) != identity:
+            raise OSError(f"XES changed before reading variant bounds: {path}")
         while chunk := stream.read(1024 * 1024):
             parser.feed(chunk)
+        if _file_identity(os.fstat(stream.fileno())) != identity:
+            raise OSError(f"XES changed while reading variant bounds: {path}")
     return parser.close()
 
 

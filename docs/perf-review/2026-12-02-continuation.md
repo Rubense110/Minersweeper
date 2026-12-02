@@ -135,6 +135,16 @@ La campaña BPI 2012 alternó la rama integrada anterior y el lector candidato c
 
 La mediana de tiempo de aplicación bajó un 11,1 %. El pico conjunto subió en la primera pareja y bajó en la segunda. Las pruebas del lector cubren el orden de los eventos, los atributos anidados, la última etiqueta directa y el rechazo de XES truncados. La suite ejecutó 286 pruebas con PostgreSQL 16 y detectó 13 mutantes, incluidos dos del lector.
 
+Con dos workers, 24 intentos y 4 GiB, el conjunto con el nuevo lector conservó otras 39 comparaciones PNML y los digests frente a `origin/develop` (`d026466008656f664359753e03c3648716bea405`). Los tiempos fueron 30,86 y 31,45 s en la referencia y 27,58 y 28,43 s en el conjunto. El pico conjunto fue de 2.040 y 2.281 MiB frente a 2.299 y 2.201 MiB. El tiempo de guardado pasó de 262 y 196 ms a 178 y 181 ms.
+
+### Identidad del XES en la caché del umbral
+
+Dos trabajos con nombres distintos, la misma semilla y bytes Sepsis idénticos generaban trayectorias distintas si uno reutilizaba una ruta que antes apuntaba al XES BPI 2013 de problemas abiertos. El digest de entrada de los dos trabajos era correcto. En el primer intento, el umbral efectivo fue 74 con la ruta reutilizada y 68 con la ruta nueva.
+
+La caché ahora distingue dispositivo, inodo, tamaño, mtime y ctime. En un fallo de caché, se comprueba la identidad del descriptor antes y después de leer. Con el cambio, los 12 intentos, los miembros de los snapshots, el digest del resultado y los nueve PNML coincidieron con el control. La sonda repitió las ejecuciones en la misma JVM, sin reiniciar Python, ProM ni PostgreSQL. Las pruebas también cubren reemplazos con tamaño y mtime iguales, ficheros que aparecen después de una consulta y reemplazos por XML inválido.
+
+La alternativa por SHA, usando el hash que la API ya calcula al empezar, también invalidó correctamente los casos medidos. Usar la identidad del fichero da la misma corrección entre trabajos a los callers directos que reciben una ruta. En BPI 2012, ambos enfoques reutilizaron el resultado del primer trabajo con una consulta caliente de menos de 0,04 ms, además de la lectura de procedencia ya existente. La reparación caliente pasó de unos 6 a 28,5 µs por llamada en el benchmark aislado. La prueba cubre el reemplazo entre trabajos. Para garantizar la procedencia durante un trabajo se necesita vincular Python y ProM a una entrada estable.
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)
@@ -152,6 +162,7 @@ La mediana de tiempo de aplicación bajó un 11,1 %. El pico conjunto subió en 
 - [Opciones G1 de Java 8 y logs de GC](/home/codexagent/projects/Minersweeper-review-evidence/colab-g1-java8/results), [fábrica de XES con ficheros](/home/codexagent/projects/Minersweeper-review-evidence/colab-xes-buffered/results)
 - [Lectura de procedencia Python](/home/codexagent/projects/Minersweeper-review-evidence/python-provenance/phase.jsonl), [campaña BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/provenanceapp.log) y [suite final Python](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/provenance)
 - [Sonda y muestras del lector XES](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/phase.jsonl), [campaña BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/varianttargetapp.log), [paridad PNML](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/strict-compare.jsonl) y [suite con PostgreSQL 16](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/python-ci/varianttarget)
+- [Comparación con develop](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/consolidated-compare.jsonl), [mediciones de caché](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/cache-timing.jsonl) y [sonda de identidad con ProM y PostgreSQL](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/probe.py)
 
 ## Repetición de campañas
 
