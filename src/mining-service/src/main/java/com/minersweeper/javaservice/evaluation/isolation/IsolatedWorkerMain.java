@@ -14,7 +14,8 @@ public final class IsolatedWorkerMain {
         System.setOut(System.err);
         Path home = Paths.get(args[0]);
         ArtifactStore staging = new ArtifactStore(home.resolve("artifacts").toString());
-        PromPipelineEvaluator evaluator = new PromPipelineEvaluator(staging, Paths.get(args[1]));
+        PromPipelineEvaluator evaluator = new PromPipelineEvaluator(
+            staging, Paths.get(args[1]), ExperimentExecutionRegistry.forIsolatedWorker());
         Files.write(home.resolve("ready"), new byte[]{1});
         try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             String name;

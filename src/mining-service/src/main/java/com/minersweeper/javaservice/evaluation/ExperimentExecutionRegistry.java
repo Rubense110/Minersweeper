@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class ExperimentExecutionRegistry {
+    private final boolean retainClosedExperiments;
     private final Map<String, ExperimentExecutionState> stateByExperiment =
         new LinkedHashMap<String, ExperimentExecutionState>();
     private final Map<String, Set<Thread>> threadsByExperiment = new LinkedHashMap<String, Set<Thread>>();
@@ -14,6 +15,19 @@ public final class ExperimentExecutionRegistry {
     private final Set<String> cancelledEvaluations = new LinkedHashSet<String>();
     private final Set<String> closedExperiments = new LinkedHashSet<String>();
     private final Set<String> completedEvaluations = new LinkedHashSet<String>();
+
+    public ExperimentExecutionRegistry() {
+        this(true);
+    }
+
+    private ExperimentExecutionRegistry(boolean retainClosedExperiments) {
+        this.retainClosedExperiments = retainClosedExperiments;
+    }
+
+    /** The coordinator rejects late requests before dispatching to this serial worker. */
+    public static ExperimentExecutionRegistry forIsolatedWorker() {
+        return new ExperimentExecutionRegistry(false);
+    }
 
     public EvaluationLease registerEvaluation(String experimentId) {
         return registerEvaluation(experimentId, null);
@@ -156,6 +170,7 @@ public final class ExperimentExecutionRegistry {
             stateByExperiment.remove(normalized);
             threadsByExperiment.remove(normalized);
             removeExperimentEvaluations(normalized);
+            if (!retainClosedExperiments) closedExperiments.remove(normalized);
         }
     }
 

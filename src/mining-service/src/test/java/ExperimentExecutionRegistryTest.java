@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -99,6 +100,20 @@ public class ExperimentExecutionRegistryTest {
         registry.cleanupExperiment("run_cleanup");
 
         assertTrue(!registry.isCancellationRequested("run_cleanup"));
+    }
+
+    @Test
+    public void onlyDirectRegistryRetainsClosedExperimentHistory() throws Exception {
+        ExperimentExecutionRegistry direct = new ExperimentExecutionRegistry();
+        ExperimentExecutionRegistry worker = ExperimentExecutionRegistry.forIsolatedWorker();
+        for (ExperimentExecutionRegistry registry : new ExperimentExecutionRegistry[] {direct, worker}) {
+            try (ExperimentExecutionRegistry.EvaluationLease ignored = registry.registerEvaluation("run", "evaluation")) {
+                assertFalse(registry.terminationConfirmed("run", "evaluation"));
+            }
+            registry.cleanupExperiment("run");
+        }
+        assertTrue(direct.terminationConfirmed("run", "evaluation"));
+        assertNull(worker.terminationConfirmed("run", "evaluation"));
     }
 
     @Test(timeout = 15000)

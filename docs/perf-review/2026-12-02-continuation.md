@@ -194,6 +194,16 @@ Las campañas ABBA con ProM y PostgreSQL 16 usaron las semillas 2795 y 2137. En 
 
 Cambiaron 2, 5 y 5 intentos de 12 en las tres entradas afectadas. Coincidieron las métricas y los PNML de las 24 configuraciones comunes, incluido el control con 60 trazas dominantes, cuya trayectoria completa se mantuvo. Las repeticiones y el control dieron 71 PNML exactos y dos coincidencias tras normalizar los ordinales invisibles de Split, una por versión sobre la entrada de 29 trazas dominantes. El ABBA de Sepsis con la semilla 101 conservó otras 27 comparaciones PNML exactas y todos los digests. [Comparación de las semillas](/home/codexagent/projects/Minersweeper-review-evidence/quota-check/seed-comparison.jsonl) · [Control Sepsis](/home/codexagent/projects/Minersweeper-review-evidence/quota-check/sepsis-comparison.jsonl)
 
+## Memoria tras cerrar trabajos de ProM
+
+El coordinador rechaza peticiones tardías antes de enviarlas a un worker. Cada worker procesa comandos en serie y espera a que termine el hilo de cancelación antes de aceptar el siguiente. Al terminar la limpieza, el registro del worker ahora libera su copia del cierre. El coordinador y el evaluador directo conservan la protección previa.
+
+La sonda de Java 8 mide heap vivo después de GC con 500.000 cierres sintéticos y UUID distintos. El registro que guarda todos los cierres retuvo 76,7 MiB adicionales en ambas repeticiones. El registro del worker quedó en 0,25 MiB. El coordinador por sí solo retuvo 72,9 MiB. Estas cifras miden el estado de cierre aislado. La prueba vuelve a enviar el primer identificador al coordinador y confirma que sigue rechazándolo.
+
+En Sepsis con dos workers, ProM y PostgreSQL 16, las 27 comparaciones PNML, la trayectoria y los digests coincidieron. Las muestras de aplicación registraron menos tiempo y RSS en los dos brazos candidatos. La primera referencia se solapó con la suite Java, y una campaña corta no aísla el efecto de acumular cierres. El ahorro atribuible al cambio es el del heap del registro. La suite Java ejecutó 189 casos con cuatro omisiones y pasaron los ocho casos con ProM y Colt. El mutante que conserva la copia en el worker falló en la prueba prevista.
+
+- [Sonda y comandos](/home/codexagent/projects/Minersweeper-review-evidence/coordinator-retention/run-heap.sh), [muestras del heap](/home/codexagent/projects/Minersweeper-review-evidence/coordinator-retention/worker-retention.csv), [paridad Sepsis](/home/codexagent/projects/Minersweeper-review-evidence/coordinator-retention/sepsis-comparison.jsonl) y [mutante](/home/codexagent/projects/Minersweeper-review-evidence/coordinator-retention/mutant.log)
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)
