@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from parameters.miners import MINER_CATALOG
 from parameters.miners.hybrid_ilp import get_active_params_for_lp_filter
 from parameters.preprocessing import PREPROCESSING_CATALOG
-from preprocessing_constraints import adjusted_bounds
+from preprocessing_constraints import XesProfile, adjusted_bounds
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class PipelineSearchSpace:
         excluded_miners: Optional[Sequence[str]] = None,
         log_path: Optional[str] = None,
         excluded_preprocessings: Optional[Sequence[str]] = None,
+        xes_profile: XesProfile | None = None,
     ):
         excluded_families = set()
         excluded_variants: Dict[str, set[str]] = {}
@@ -49,6 +50,7 @@ class PipelineSearchSpace:
 
         excluded_pre = set(excluded_preprocessings or [])
         self.log_path = log_path
+        self.xes_profile = xes_profile
 
         self.preprocessing_keys = [key for key in PREPROCESSING_CATALOG.keys() if key not in excluded_pre]
         self.miner_keys: List[str] = []
@@ -144,7 +146,9 @@ class PipelineSearchSpace:
                         continue
                     bounds = param_spec.bounds
                     if stage == "preprocessing":
-                        bounds = adjusted_bounds(key, param_name, bounds, self.log_path)
+                        bounds = adjusted_bounds(
+                            key, param_name, bounds, self.log_path, xes_profile=self.xes_profile,
+                        )
                     low, high = self._bounds_for_param(param_spec.ptype, bounds, param_spec.choices)
                     self._add_variable(
                         key=f"{stage}::{key}::param::{param_name}",
@@ -211,8 +215,10 @@ class PipelineSearchSpace:
         for name in active_param_names:
             spec = prep_spec.parameters[name]
             if spec.optimize:
-                raw = self._get_raw(values, f"preprocessing::{selected_key}::param::{name}")
-                params[name] = self._decode_value(raw, spec.ptype, spec.bounds, spec.choices)
+                index = self.index_by_key[f"preprocessing::{selected_key}::param::{name}"]
+                variable = self.variables[index]
+                bounds = (variable.min_val, variable.max_val) if self.xes_profile is not None else spec.bounds
+                params[name] = self._decode_value(values[index], spec.ptype, bounds, spec.choices)
             else:
                 params[name] = spec.default
 

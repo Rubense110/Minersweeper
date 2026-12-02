@@ -114,10 +114,9 @@ class PipelineOptimizationProblem(FloatProblem):
         solution.constraints = [0.0] * self.number_of_constraints()
         self.raise_if_cancel_requested()
 
-        decoded_pipeline = repair_pipeline_preprocessing(
-            self.log_path,
-            self.search_space.decode(solution.variables),
-        )
+        decoded_pipeline = self.search_space.decode(solution.variables)
+        if self.search_space.xes_profile is None:
+            decoded_pipeline = repair_pipeline_preprocessing(self.log_path, decoded_pipeline)
         if not self.use_cache:
             return self._evaluate_uncached(solution, decoded_pipeline, None)
 

@@ -232,6 +232,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         Map<String,Object> result = new LinkedHashMap<String,Object>();
         result.put("status", closed || unavailable != null ? "unavailable" : "ok");
         result.put("mode", "isolated-jvm-pool-v1"); result.put("workers",config.workers);
+        result.put("verifies_log_sha256", true);
         result.put("available_workers",idle.size()); result.put("replacements",replacements.get());
         result.put("http_timeout_seconds",config.httpTimeoutSeconds()); result.put("evaluation_timeout_seconds",config.evaluationMs/1000.0);
         List<Map<String,Object>> states = new ArrayList<Map<String,Object>>();

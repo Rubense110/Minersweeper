@@ -93,7 +93,9 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
              ManagedCLIContext contexts = createManagedContext(timing)) {
             executionRegistry.throwIfCancellationRequested(experimentId, requestId);
             long logLoadStartNs = TimingTrace.nowNs();
-            LogLoader.LogAccess logAccess = logLoader.loadForExperiment(request.experiment_id, request.log_path);
+            LogLoader.LogAccess logAccess = logLoader.loadForExperiment(
+                request.experiment_id, request.log_path, request.log_sha256
+            );
             XLog log = logAccess.log();
             timing.putField("log_cache", logAccess.cacheHit() ? "hit" : "miss");
             timing.markFromStart("log_load_ms", logLoadStartNs);

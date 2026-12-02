@@ -31,6 +31,7 @@ class ProMServiceClient:
         cleanup_endpoint_template: str = "/experiments/{experiment_id}/cleanup",
         cancel_endpoint_template: str = "/experiments/{experiment_id}/cancel",
         cancel_evaluation_endpoint_template: str = "/experiments/{experiment_id}/evaluations/{request_id}/cancel",
+        log_sha256: Optional[str] = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.endpoint = endpoint
@@ -38,6 +39,7 @@ class ProMServiceClient:
         self._pipeline_slots = None
         self._execution_control = None
         self.experiment_id = experiment_id
+        self.log_sha256 = log_sha256
         self.conformance_mode = (conformance_mode or "replay-token").strip() or "replay-token"
         self.excluded_miners = tuple(excluded_miners or ())
         self.artifacts_bulk_endpoint = artifacts_bulk_endpoint
@@ -54,6 +56,8 @@ class ProMServiceClient:
             limits = response.json()
             if limits.get("mode") != "isolated-jvm-pool-v1":
                 raise ValueError("Unsupported ProM worker protocol")
+            if self.log_sha256 is not None and limits.get("verifies_log_sha256") is not True:
+                raise ValueError("ProM cannot verify the XES digest for this job")
             workers = int(limits["workers"])
             transport = float(limits["http_timeout_seconds"])
             if not 1 <= workers <= 32 or not 0 < transport <= 86400:
@@ -115,6 +119,8 @@ class ProMServiceClient:
         }
         if self.conformance_mode:
             payload["conformance_mode"] = self.conformance_mode
+        if self.log_sha256 is not None:
+            payload["log_sha256"] = self.log_sha256
         if self.excluded_miners:
             payload["excluded_miners"] = list(self.excluded_miners)
 

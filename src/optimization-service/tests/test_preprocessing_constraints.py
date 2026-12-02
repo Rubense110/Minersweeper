@@ -1,3 +1,4 @@
+import hashlib
 import os
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from xml.etree import ElementTree
 import test_support  # Configure isolation before importing application modules.
 
 from pipeline_space import PipelineSearchSpace
-from preprocessing_constraints import adjusted_bounds, repair_pipeline_preprocessing
+from preprocessing_constraints import adjusted_bounds, read_xes_profile, repair_pipeline_preprocessing
 
 
 def _write_xes(path: str) -> None:
@@ -141,6 +142,22 @@ class PreprocessingConstraintsTest(unittest.TestCase):
             path.write_text("<log>")
             with self.assertRaises(ElementTree.ParseError):
                 adjusted_bounds(*bounds_args)
+
+    def test_decoded_variant_threshold_uses_the_fingerprinted_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.xes"
+            _write_xes(path)
+            profile = read_xes_profile(str(path))
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), profile.sha256)
+            path.write_text(path.read_text().replace('value="C"', 'value="B"'))
+            self.assertEqual(100, read_xes_profile(str(path)).variant_minimum)
+
+            space = PipelineSearchSpace(log_path=str(path), excluded_miners=("split",), xes_profile=profile)
+            genes = space.lower_bounds()
+            genes[space.index_by_key["preprocessing::selected"]] = space.preprocessing_keys.index("variant_filter")
+            genes[space.index_by_key["preprocessing::variant_filter::param::keep_threshold_vf"]] = 10
+            pipeline = space.decode(genes)
+            self.assertEqual(75, pipeline["preprocessing"]["parameters"]["keep_threshold_vf"])
 
 
 if __name__ == "__main__":

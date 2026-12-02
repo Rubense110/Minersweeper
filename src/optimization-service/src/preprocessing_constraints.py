@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
 from math import ceil
 import os
 from pathlib import Path
@@ -59,28 +61,41 @@ def _file_identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _variant_filter_min_keep_threshold(log_path: str) -> Optional[int]:
+@dataclass(frozen=True)
+class XesProfile:
+    sha256: str
+    variant_minimum: int | None
+
+
+def read_xes_profile(log_path: str) -> XesProfile | None:
     path = Path(log_path)
     try:
         identity = _file_identity(path.stat())
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return _read_variant_filter_threshold(path, identity)
+    return _read_xes_profile(path, identity)
 
 
 @lru_cache(maxsize=32)
-def _read_variant_filter_threshold(
+def _read_xes_profile(
     path: Path, identity: tuple[int, int, int, int, int],
-) -> Optional[int]:
+) -> XesProfile:
     parser = ET.XMLParser(target=_VariantCounter())
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
         if _file_identity(os.fstat(stream.fileno())) != identity:
             raise OSError(f"XES changed before reading variant bounds: {path}")
         while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
             parser.feed(chunk)
         if _file_identity(os.fstat(stream.fileno())) != identity:
             raise OSError(f"XES changed while reading variant bounds: {path}")
-    return parser.close()
+    return XesProfile(digest.hexdigest(), parser.close())
+
+
+def _variant_filter_min_keep_threshold(log_path: str) -> Optional[int]:
+    profile = read_xes_profile(log_path)
+    return profile.variant_minimum if profile is not None else None
 
 
 def adjusted_bounds(
@@ -88,6 +103,8 @@ def adjusted_bounds(
     param_name: str,
     bounds: Optional[Tuple[float, float]],
     log_path: Optional[str] = None,
+    *,
+    xes_profile: XesProfile | None = None,
 ) -> Optional[Tuple[float, float]]:
     if bounds is None:
         return None
@@ -95,8 +112,9 @@ def adjusted_bounds(
     low, high = bounds
     if prep_key == "projection_filter" and param_name == "keep_threshold_p":
         return max(1.0, low), high
-    if prep_key == "variant_filter" and param_name == "keep_threshold_vf" and log_path:
-        min_keep = _variant_filter_min_keep_threshold(log_path)
+    if prep_key == "variant_filter" and param_name == "keep_threshold_vf":
+        profile = xes_profile or (read_xes_profile(log_path) if log_path else None)
+        min_keep = profile.variant_minimum if profile is not None else None
         if min_keep is not None:
             return max(float(min_keep), low), high
     return bounds

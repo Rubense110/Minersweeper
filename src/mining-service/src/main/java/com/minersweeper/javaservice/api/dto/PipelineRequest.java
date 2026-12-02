@@ -7,6 +7,7 @@ public class PipelineRequest {
     public String experiment_id;
     public String request_id;
     public String log_path;
+    public String log_sha256;
     public String conformance_mode;
     public PipelineConfig pipeline;
     public List<String> metrics;

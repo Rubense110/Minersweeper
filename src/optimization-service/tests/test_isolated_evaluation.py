@@ -130,3 +130,15 @@ class IsolatedEvaluationTest(unittest.TestCase):
         client = ProMServiceClient('http://service')
         with patch('java_service_client.requests.get', side_effect=requests.ConnectionError('offline')):
             with self.assertRaises(EvaluationInfrastructureError): client.configure_pool()
+
+    def test_xes_digest_requires_verifying_worker(self):
+        response = Mock()
+        limits = {'mode': 'isolated-jvm-pool-v1', 'workers': 2, 'http_timeout_seconds': 605}
+        response.json.return_value = limits
+        client = ProMServiceClient('http://service', log_sha256='a' * 64)
+        with patch('java_service_client.requests.get', return_value=response):
+            with self.assertRaisesRegex(EvaluationInfrastructureError, 'verify the XES digest'):
+                client.configure_pool()
+            self.assertIsNone(client._pipeline_slots)
+            limits['verifies_log_sha256'] = True
+            self.assertEqual(client.configure_pool()['workers'], 2)

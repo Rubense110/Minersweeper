@@ -1,8 +1,11 @@
 import com.minersweeper.javaservice.evaluation.io.LogLoader;
+import com.minersweeper.javaservice.evaluation.ReproducibilityException;
 import java.io.IOException;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,6 +21,36 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class LogLoaderCacheTest {
+
+    @Test
+    public void verifiedLogStaysBoundToItsBytesAcrossReplacementAndReload() throws Exception {
+        Path root = Files.createTempDirectory("log-loader-verified");
+        try {
+            Path log = TestFixtures.createTinyLog(root, "sample.xes");
+            Files.write(log, new byte[]{' ', '\n'}, StandardOpenOption.APPEND);
+            StringBuilder digest = new StringBuilder(64);
+            for (byte value : MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(log))) {
+                digest.append(String.format("%02x", value & 255));
+            }
+            String expected = digest.toString();
+            LogLoader loader = new LogLoader(root);
+            LogLoader.LogAccess original = loader.loadForExperiment("warm", "sample.xes", expected);
+            assertFalse(original.cacheHit());
+            assertEquals(loader.loadLog(log.toFile()).size(), original.log().size());
+
+            Files.write(log, new byte[]{' '}, StandardOpenOption.APPEND);
+            assertSame(original.log(), loader.loadForExperiment("warm", "sample.xes", expected).log());
+            assertFalse(loader.loadForExperiment("warm", "sample.xes").cacheHit());
+            try {
+                loader.loadForExperiment("cold", "sample.xes", expected);
+                org.junit.Assert.fail("Expected the replacement digest to be rejected");
+            } catch (ReproducibilityException error) {
+                assertEquals("REPRODUCIBILITY_XES_MISMATCH", error.code);
+            }
+        } finally {
+            deleteRecursively(root);
+        }
+    }
 
     @Test
     public void failedParseCanBeRetriedWithoutEvictingExperiment() throws Exception {

@@ -7,14 +7,6 @@ import os
 from pathlib import Path
 
 
-def file_sha256(path: str) -> str | None:
-    source = Path(path)
-    if not source.is_file():
-        return None
-    with source.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
 def optimizer_source_sha256() -> str:
     root = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()

@@ -166,6 +166,26 @@ Con 64 limpiezas de identidades que nunca llegaron al worker, Sepsis pasó de 2,
 - [Control ordinario y paridad](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/ordinary-compare.jsonl)
 - [JaCoCo](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/jacoco-final.log) y [prueba de regresión contra el JAR anterior](/home/codexagent/projects/Minersweeper-review-evidence/worker-cleanup/regressions-against-prior-jar.log)
 
+## Procedencia del XES durante un trabajo
+
+La sonda reemplaza el XES después de que Python calcula el SHA y antes de la primera carga de ProM. En la versión anterior, el trabajo terminó con el SHA original y cinco modelos con el mismo digest que el control del reemplazo. La corrección calcula el SHA y el mínimo de variantes a partir del mismo flujo en Python, usa esos límites al decodificar y exige a ProM que verifique los bytes que entrega a OpenXES. Una JVM con el XLog ya verificado puede conservar esa versión. Una carga fría con bytes distintos falla antes de publicar el artefacto.
+
+La API exige la capacidad de verificación anunciada por ProM cuando dispone de un perfil local del XES. Los clientes directos de ProM pueden seguir omitiendo el SHA. Los trabajos cuya ruta solo es legible por el servicio remoto conservan el modo previo sin un SHA local. Para una actualización por etapas, ProM admite primero a los clientes existentes. Un snapshot escribible entre servicios permitiría continuar después de perder la ruta original, con coste de copia y nuevas tareas de limpieza. Las comprobaciones de metadatos de fichero por sí solas dejan abierta la discrepancia entre montajes.
+
+Con ProM y PostgreSQL 16, la sustitución antes de la carga produjo `REPRODUCIBILITY_XES_MISMATCH`, dejó vacías las cinco tablas de resultados y cerró SSE con error. El trabajo siguiente terminó con el SHA y el contenido del XES reemplazado. La prueba de JVM caliente además conservó el resultado del trabajo repetido, incluidos 18 PNML comparados estrictamente.
+
+La variante con canal de Java conservó 51 comparaciones PNML, la trayectoria y los digests. Con dos workers y 4 GiB, BPI 2012 pasó de 24,12 a 25,27 s de mediana y Sepsis BPMN de 10,44 a 10,43 s. Los picos conjuntos de RSS observados para BPI 2012 bajaron en las dos parejas, de 2.018 y 2.002 a 1.826 y 1.815 MiB. En la sonda de lectura de Colab CPU, medimos 1,82 s sin verificación, 2,03 s con canal y 2,08 s con FileInputStream, con 13.087 trazas y 262.200 eventos en todos los brazos. El runtime fue liberado.
+
+- [Reemplazo reproducido en la versión anterior](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/replaced-during-job.log) y [resultado con verificación](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/replaced-verified-fd.log)
+- [Comparación BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/bpi-compare.jsonl) y [comparación Sepsis BPMN](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/bpmn-compare.jsonl)
+- [Mediciones Colab CPU](/home/codexagent/projects/Minersweeper-review-evidence/colab-verified-xes/remote.jsonl)
+
+La variante FileInputStream es la que valida la última suite con Java 8. JaCoCo registró 188 casos y cuatro omisiones, y pasaron los ocho casos con ProM y Colt. El mutante que acepta el SHA incorrecto falló en la prueba de recarga. Pasaron 290 casos de Python con PostgreSQL 16 y los 16 mutantes fueron detectados. [Suite Java y mutante](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/verified-java) · [Suite Python](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/python-ci/verified-xes-final/suite.log) · [Mutantes Python](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/python-ci/verified-xes-mutants/mutations.json)
+
+La comparación final ABBA de todo el conjunto con `origin/develop` (`d026466008656f664359753e03c3648716bea405`) usó dos workers y 4 GiB. BPI 2012 bajó de 26,27 a 25,02 s de mediana y Sepsis BPMN de 10,76 a 10,31 s. El pico RSS simultáneo de Java y Python bajó en las cuatro parejas. Coincidieron 51 PNML, la trayectoria y los snapshots normalizados. El digest BPMN de la base volvió a variar entre ejecuciones y el integrado fue estable. [Comparación final BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/final-bpi-compare.jsonl) · [Comparación final Sepsis BPMN](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/final-bpmn-compare.jsonl)
+
+La sonda siguiente confirmó un defecto independiente del SHA. Con 100 trazas, el filtro actual selecciona 0 cuando el umbral coincide con la frecuencia dominante de 29, 57 o 58. Subir el mínimo un punto incluye la variante íntegra en los tres casos. El barrido de 500.500 pares de frecuencias hasta 1.000 trazas encontró 49 mínimos que quedan cortos. Ajustar este límite modifica el espacio de búsqueda y requiere una comparación propia con semillas fijas. [Sonda Java 8](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/quota-java8.log) · [Barrido](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/quota-edges.json)
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)
@@ -217,4 +237,16 @@ REVIEW_MEMORY=4g REVIEW_HEAP=2g ./run-campaign.sh --tag repeat-varianttarget \
 REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-worker-cleanup \
   --log 'Sepsis Cases - Event Log.xes' --workers 1 --seed 101 --evaluations 12 --population 6 \
   --order api-job-identity worker-cleanup worker-cleanup api-job-identity --probe-worker-cleanup
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-xes-replacement \
+  --log 'Sepsis Cases - Event Log.xes' --workers 1 --seed 101 --evaluations 12 --population 6 \
+  --order worker-cleanup verified-xes-fd --probe-replaced-during-job
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-runtime-final-bpi \
+  --log BPI_Challenge_2012.xes --workers 2 --seed 101 --evaluations 12 --population 6 \
+  --order baseline verified-xes-fd verified-xes-fd baseline
+
+REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-runtime-final-bpmn \
+  --log 'Sepsis Cases - Event Log.xes' --mode yinyang_bpmn --workers 2 --seed 20261126 \
+  --evaluations 12 --population 6 --order baseline verified-xes-fd verified-xes-fd baseline
 ```

@@ -23,6 +23,9 @@ public final class RequestValidator {
         if (isBlank(payload.log_path)) {
             throw new BadRequestException("log_path is required");
         }
+        if (payload.log_sha256 != null && !payload.log_sha256.matches("[0-9a-f]{64}")) {
+            throw new BadRequestException("log_sha256 must be a lowercase SHA-256 digest");
+        }
         if (payload.pipeline == null) {
             throw new BadRequestException("pipeline is required");
         }

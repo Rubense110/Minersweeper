@@ -11,6 +11,7 @@ from java_service_client import ProMServiceClient
 from optimization_defaults import DEFAULT_MAX_EVALUATIONS, DEFAULT_N_PARTITIONS, DEFAULT_POPULATION_SIZE
 from optimizer import PipelineNSGAIIIOptimizer
 from pipeline_space import PipelineSearchSpace
+from preprocessing_constraints import XesProfile
 from problem import PipelineOptimizationProblem
 from constraints import collect_required_metrics, normalize_metric_names
 from familiarity import (
@@ -44,9 +45,11 @@ class OptimizedProcessMiner:
         constraints: Optional[List[Dict[str, Any]]] = None,
         observation_metrics: Optional[List[str]] = None,
         familiarity_mode: str = "petri",
+        xes_profile: XesProfile | None = None,
     ):
         self.execution_name = execution_name
         self.log_path = log
+        self.xes_profile = xes_profile
         self.metrics_list = (
             normalize_metric_names(metrics, allow_bpmn=False)
             if metrics
@@ -95,6 +98,7 @@ class OptimizedProcessMiner:
             excluded_miners=self.excluded_miners,
             log_path=self.log_path,
             excluded_preprocessings=self.excluded_preprocessings,
+            xes_profile=self.xes_profile,
         )
         self.service_client = ProMServiceClient(
             base_url=url,
@@ -102,6 +106,7 @@ class OptimizedProcessMiner:
             timeout_seconds=self.service_timeout_seconds,
             conformance_mode=self.conformance_mode,
             excluded_miners=self.excluded_miners,
+            log_sha256=self.xes_profile.sha256 if self.xes_profile is not None else None,
         )
 
         self.evaluation_pool = self.service_client.configure_pool(self.execution_control)

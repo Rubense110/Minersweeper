@@ -5,6 +5,7 @@ from unittest.mock import ANY, Mock, patch
 import test_support  # Configure isolation before importing application modules.
 
 from process_miner import OptimizedProcessMiner
+from preprocessing_constraints import XesProfile
 
 
 class OptimizedProcessMinerTest(unittest.TestCase):
@@ -46,11 +47,13 @@ class OptimizedProcessMinerTest(unittest.TestCase):
         mock_optimizer.get_non_dominated.return_value = []
         mock_optimizer.get_population_snapshots.return_value = [{"snapshot_index": 1, "evaluations_done": 20, "solutions": []}]
 
+        profile = XesProfile(sha256="a" * 64, variant_minimum=75)
         miner = self._miner(
             service_url="http://service",
             excluded_miners=("split", "ilp"),
             excluded_preprocessings=("repair_log_filter",),
             seed=123,
+            xes_profile=profile,
         )
         result = miner.discover(max_evaluations=50, population_size=20, n_partitions=3, n_workers=4)
 
@@ -60,6 +63,7 @@ class OptimizedProcessMinerTest(unittest.TestCase):
             excluded_miners=("split", "ilp"),
             log_path="dummy.xes",
             excluded_preprocessings=("repair_log_filter",),
+            xes_profile=profile,
         )
         mock_client_cls.assert_called_once_with(
             base_url="http://service",
@@ -67,6 +71,7 @@ class OptimizedProcessMinerTest(unittest.TestCase):
             timeout_seconds=660,
             conformance_mode="replay-token",
             excluded_miners=("split", "ilp"),
+            log_sha256=profile.sha256,
         )
 
         _, kwargs = mock_problem_cls.call_args

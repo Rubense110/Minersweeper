@@ -14,11 +14,12 @@ from execution_control import JobCancelled, EvaluationTerminationUnconfirmed, Re
 from java_service_client import ProMServiceClient
 from parameters.miners import MINER_CATALOG
 from pareto import feasible_non_dominated
+from preprocessing_constraints import read_xes_profile
 
 from .common import LOGGER, _utc_now_iso
 from .evaluation_trace import append_evaluation_trace
 from .manager_state import publish_event, public_progress, result_summary, update_progress
-from .provenance import configured_revision, file_sha256, optimizer_source_sha256
+from .provenance import configured_revision, optimizer_source_sha256
 from .serialization import _count_failed_solutions, _non_dominated_evaluation_ids, _pipeline_for_log, _serialize_solution
 
 
@@ -197,7 +198,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         "evaluation_events": [],
     }
     event_lock = threading.Lock()
-    log_sha256 = file_sha256(config["log_path"])
+    xes_profile = read_xes_profile(config["log_path"])
     source_sha256 = optimizer_source_sha256()
 
     def on_evaluation(event: Dict[str, Any]) -> None:
@@ -272,6 +273,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         constraints=config.get("constraints"),
         observation_metrics=config.get("observation_metrics"),
         familiarity_mode=config.get("familiarity_mode", "petri"),
+        xes_profile=xes_profile,
     )
     with manager._lock:
         job = manager._jobs.get(job_id)
@@ -377,7 +379,7 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         "population_snapshots": population_snapshots,
         "actual_evaluations": int(miner.optimizer.algorithm.evaluations or 0),
         "optimizer_config": effective_config,
-        "log_sha256": log_sha256,
+        "log_sha256": xes_profile.sha256 if xes_profile is not None else None,
         "optimizer_source_sha256": source_sha256,
         "prom_revision": configured_revision("PROM_SERVICE_REVISION"),
         "quality_policy_version": configured_revision("MODEL_QUALITY_POLICY_VERSION"),

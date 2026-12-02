@@ -1,15 +1,23 @@
 package com.minersweeper.javaservice.evaluation.io;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import com.minersweeper.javaservice.evaluation.conformance.LogReplayStatistics;
+import com.minersweeper.javaservice.evaluation.ReproducibilityException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.deckfour.xes.model.XLog;
 
@@ -40,7 +48,51 @@ public class LogLoader {
             throw new IllegalArgumentException("log not found: " + file.getAbsolutePath());
         }
 
-        List<XLog> logs = new FastXesXmlParser().parse(file);
+        return firstLog(new FastXesXmlParser().parse(file));
+    }
+
+    private static XLog loadVerifiedLog(Path path, String expectedSha256) throws Exception {
+        FastXesXmlParser parser = new FastXesXmlParser();
+        if (!parser.canParse(path.toFile())) {
+            throw new IllegalArgumentException("Parser cannot handle this file!");
+        }
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        try (DigestInputStream source = new DigestInputStream(new FileInputStream(path.toFile()), sha256)) {
+            InputStream parserInput = new FilterInputStream(source) {
+                @Override public void close() {
+                    // OpenXES owns its buffers. This method owns the underlying source.
+                }
+
+                @Override public long skip(long bytes) throws IOException {
+                    return bytes <= 0 ? 0 : Math.max(0, read(new byte[(int) Math.min(bytes, 8192)]));
+                }
+            };
+            List<XLog> logs = null;
+            Exception parseError = null;
+            try {
+                logs = parser.parse(parserInput);
+            } catch (Exception error) {
+                parseError = error;
+            }
+            byte[] remaining = new byte[8192];
+            while (source.read(remaining) != -1) {
+                // Include any bytes OpenXES did not consume.
+            }
+            StringBuilder actualSha256 = new StringBuilder(64);
+            for (byte value : sha256.digest()) actualSha256.append(String.format("%02x", value & 255));
+            if (!expectedSha256.contentEquals(actualSha256)) {
+                throw new ReproducibilityException("REPRODUCIBILITY_XES_MISMATCH");
+            }
+            if (parseError != null) throw parseError;
+            return firstLog(logs);
+        } catch (IOException error) {
+            ReproducibilityException failure = new ReproducibilityException("REPRODUCIBILITY_XES_UNREADABLE");
+            failure.initCause(error);
+            throw failure;
+        }
+    }
+
+    private static XLog firstLog(List<XLog> logs) {
         if (logs == null || logs.isEmpty()) {
             throw new IllegalStateException("XES parser returned empty log list");
         }
@@ -48,6 +100,10 @@ public class LogLoader {
     }
 
     public LogAccess loadForExperiment(String experimentId, String rawPath) throws Exception {
+        return loadForExperiment(experimentId, rawPath, null);
+    }
+
+    public LogAccess loadForExperiment(String experimentId, String rawPath, String expectedSha256) throws Exception {
         Path resolvedPath = resolveLogPath(rawPath).toAbsolutePath().normalize();
         String key = normalizeExperimentId(experimentId);
         LoadingLog loading = null;
@@ -55,14 +111,17 @@ public class LogLoader {
 
         synchronized (this) {
             CachedLog cached = logsByExperiment.get(key);
-            if (cached != null && cached.path.equals(resolvedPath)) {
+            if (cached != null && cached.matches(resolvedPath, expectedSha256)) {
                 return LogAccess.hit(cached.log, resolvedPath);
             }
             loading = loadingByExperiment.get(key);
-            if (loading == null || !loading.path.equals(resolvedPath)) {
+            if (loading == null || !loading.matches(resolvedPath, expectedSha256)) {
                 loading = new LoadingLog(
                     resolvedPath,
-                    new FutureTask<XLog>(() -> loadLog(resolvedPath.toFile()))
+                    expectedSha256,
+                    new FutureTask<XLog>(() -> expectedSha256 == null
+                        ? loadLog(resolvedPath.toFile())
+                        : loadVerifiedLog(resolvedPath, expectedSha256))
                 );
                 loadingByExperiment.put(key, loading);
                 shouldRun = true;
@@ -93,13 +152,13 @@ public class LogLoader {
         synchronized (this) {
             try {
                 CachedLog cached = logsByExperiment.get(key);
-                if (cached != null && cached.path.equals(resolvedPath)) {
+                if (cached != null && cached.matches(resolvedPath, expectedSha256)) {
                     // A waiter can publish first; the thread that parsed still reports a miss.
                     return shouldRun ? LogAccess.miss(cached.log, resolvedPath) : LogAccess.hit(cached.log, resolvedPath);
                 }
                 // The monitor keeps the cache unchanged since the lookup above.
                 // A completed parse is still published if its loading entry was evicted or replaced.
-                logsByExperiment.put(key, new CachedLog(resolvedPath, loaded));
+                logsByExperiment.put(key, new CachedLog(resolvedPath, expectedSha256, loaded));
                 trimToMaxSize();
                 return shouldRun ? LogAccess.miss(loaded, resolvedPath) : LogAccess.hit(loaded, resolvedPath);
             } finally {
@@ -149,21 +208,33 @@ public class LogLoader {
 
     private static final class CachedLog {
         private final Path path;
+        private final String expectedSha256;
         private final XLog log;
 
-        private CachedLog(Path path, XLog log) {
+        private CachedLog(Path path, String expectedSha256, XLog log) {
             this.path = path;
+            this.expectedSha256 = expectedSha256;
             this.log = log;
+        }
+
+        private boolean matches(Path path, String expectedSha256) {
+            return this.path.equals(path) && Objects.equals(this.expectedSha256, expectedSha256);
         }
     }
 
     private static final class LoadingLog {
         private final Path path;
+        private final String expectedSha256;
         private final FutureTask<XLog> task;
 
-        private LoadingLog(Path path, FutureTask<XLog> task) {
+        private LoadingLog(Path path, String expectedSha256, FutureTask<XLog> task) {
             this.path = path;
+            this.expectedSha256 = expectedSha256;
             this.task = task;
+        }
+
+        private boolean matches(Path path, String expectedSha256) {
+            return this.path.equals(path) && Objects.equals(this.expectedSha256, expectedSha256);
         }
     }
 
