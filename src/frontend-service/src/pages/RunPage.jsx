@@ -142,6 +142,9 @@ export default function RunPage() {
   }, [])
 
   const hasNoMetrics = selectedMetrics.length === 0
+  const parsedPop = parsePositiveInt(populationSize)
+  const parsedMaxEval = parsePositiveInt(maxEvaluations)
+  const approxGenerations = parsedPop && parsedMaxEval ? Math.max(1, Math.floor(parsedMaxEval / parsedPop)) : null
 
   function toggleMetric(metric) {
     setSelectedMetrics((previous) => {
@@ -214,139 +217,202 @@ export default function RunPage() {
 
   return (
     <main className="page run-page">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Multi-Objective Process Discovery</p>
+          <h2>New Experiment</h2>
+          <p className="page-subtitle">
+            Configure event log discovery, conformance replay, objective metrics, and structural constraints for an NSGA-III optimization run.
+          </p>
+        </div>
+      </div>
+
       <section className="card card-wide run-card">
-        <h2>New Experiment</h2>
-
         <form className="form run-form" onSubmit={onSubmit}>
-          <div className="run-grid">
-            <label className="span-2">
-              Experiment name
-              <input
-                onChange={(event) => setExecutionName(event.target.value)}
-                placeholder="run_001"
-                required
-                value={executionName}
-              />
-            </label>
+          <div className="form-section">
+            <div className="form-section-header">
+              <h3 className="form-section-title">Experiment Setup</h3>
+              <span className="small muted">Dataset, conformance evaluation, and runtime</span>
+            </div>
 
-            <label>
-              Log
-              <FancySelect
-                ariaLabel="Select log"
-                disabled={loadingLogs || availableLogs.length === 0}
-                onChange={setLogPath}
-                options={availableLogs.map((item) => ({ value: item, label: item }))}
-                placeholder={loadingLogs ? 'Loading logs...' : 'No logs detected'}
-                value={logPath}
-              />
-            </label>
+            <div className="run-grid">
+              <label className="span-2">
+                Experiment name
+                <input
+                  onChange={(event) => setExecutionName(event.target.value)}
+                  placeholder="run_001"
+                  required
+                  value={executionName}
+                />
+              </label>
 
-            <label>
-              Workers
-              <input
-                min="1"
-                onChange={(event) => setNWorkers(normalizeWorkers(event.target.value))}
-                required
-                step="1"
-                type="number"
-                value={nWorkers}
-              />
-            </label>
+              <label>
+                Log
+                <FancySelect
+                  ariaLabel="Select log"
+                  disabled={loadingLogs || availableLogs.length === 0}
+                  onChange={setLogPath}
+                  options={availableLogs.map((item) => ({ value: item, label: item }))}
+                  placeholder={loadingLogs ? 'Loading logs...' : 'No logs detected'}
+                  value={logPath}
+                />
+              </label>
 
-            <label>
-              Conformance mode
-              <FancySelect
-                ariaLabel="Select conformance mode"
-                onChange={setConformanceMode}
-                options={CONFORMANCE_MODE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-                value={conformanceMode}
-              />
-            </label>
+              <label>
+                Workers
+                <input
+                  min="1"
+                  onChange={(event) => setNWorkers(normalizeWorkers(event.target.value))}
+                  required
+                  step="1"
+                  type="number"
+                  value={nWorkers}
+                />
+              </label>
 
-            <label>
-              Familiarity evaluation
-              <FancySelect
-                ariaLabel="Select familiarity evaluation"
-                onChange={setFamiliarityMode}
-                options={[{ value: 'petri', label: 'Petri (historical)' }, { value: 'yinyang_bpmn', label: 'Yin Yang on BPMN' }]}
-                value={familiarityMode}
-              />
-              {familiarityMode === 'yinyang_bpmn' && <small>The fixed Yin Yang rule is added automatically using BPMN metrics.</small>}
-            </label>
+              <label>
+                Conformance mode
+                <FancySelect
+                  ariaLabel="Select conformance mode"
+                  onChange={setConformanceMode}
+                  options={CONFORMANCE_MODE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                  value={conformanceMode}
+                />
+              </label>
 
-            <label>
-              Seed
-              <input
-                inputMode="numeric"
-                onChange={(event) => setSeed(event.target.value)}
-                pattern="[0-9]*"
-                placeholder="Auto"
-                type="text"
-                value={seed}
-              />
-            </label>
+              <label>
+                Familiarity evaluation
+                <FancySelect
+                  ariaLabel="Select familiarity evaluation"
+                  onChange={setFamiliarityMode}
+                  options={[
+                    { value: 'petri', label: 'Petri (historical)' },
+                    { value: 'yinyang_bpmn', label: 'Yin Yang on BPMN' },
+                  ]}
+                  value={familiarityMode}
+                />
+                {familiarityMode === 'yinyang_bpmn' && (
+                  <small>The fixed Yin Yang rule is added automatically using BPMN metrics.</small>
+                )}
+              </label>
+
+              <label className="span-2">
+                Seed
+                <input
+                  inputMode="numeric"
+                  onChange={(event) => setSeed(event.target.value)}
+                  pattern="[0-9]*"
+                  placeholder="Auto (leave empty for random seed)"
+                  type="text"
+                  value={seed}
+                />
+              </label>
+            </div>
           </div>
 
           <fieldset className="metric-fieldset">
-            <legend>Metrics</legend>
-            <div className="metric-options">
-              {METRIC_OPTIONS.map((metric) => (
-                <label className="metric-choice" key={metric.value}>
-                  <input
-                    checked={selectedMetrics.includes(metric.value)}
-                    onChange={() => toggleMetric(metric.value)}
-                    type="checkbox"
-                  />
-                  {metric.label}
-                </label>
-              ))}
+            <legend>
+              Metrics
+              <span className="chip chip-accent">{selectedMetrics.length} selected</span>
+            </legend>
+            <div className="metric-fieldset-header">
+              <span className="small muted">Choose the objective metrics to optimize simultaneously.</span>
+              <button
+                className="btn-secondary btn-sm"
+                onClick={() => setSelectedMetrics(DEFAULT_SELECTED_METRICS)}
+                type="button"
+              >
+                Reset defaults
+              </button>
             </div>
-            {hasNoMetrics ? <p className="error">Select at least one metric.</p> : null}
+            <div className="metric-options">
+              {METRIC_OPTIONS.map((metric) => {
+                const checked = selectedMetrics.includes(metric.value)
+                return (
+                  <label className={checked ? 'metric-choice is-selected' : 'metric-choice'} key={metric.value}>
+                    <input
+                      checked={checked}
+                      onChange={() => toggleMetric(metric.value)}
+                      type="checkbox"
+                    />
+                    <span>{metric.label}</span>
+                  </label>
+                )
+              })}
+            </div>
+            {hasNoMetrics ? <p className="error" style={{ marginTop: 10 }}>Select at least one metric.</p> : null}
           </fieldset>
 
           <fieldset className="metric-fieldset">
-            <legend>Constraints</legend>
-            <p className="small muted">All top-level conditions must hold. Inside an OR group, any condition is enough; inside an AND group, all must hold. Constraint metrics are also evaluated.</p>
-            {constraints.length === 0 && <p className="small muted">{familiarityMode === 'yinyang_bpmn' ? 'The fixed Yin Yang BPMN rule applies automatically. Additional constraints are optional.' : 'No user constraints. Model feasibility checks always apply.'}</p>}
+            <legend>
+              Constraints
+              {constraints.length > 0 ? <span className="chip">{constraints.length} top-level</span> : null}
+            </legend>
+            <p className="small muted" style={{ marginTop: 0 }}>
+              All top-level conditions must hold. Inside an OR group, any condition is enough; inside an AND group, all must hold. Constraint metrics are also evaluated.
+            </p>
+            {constraints.length === 0 && (
+              <p className="small muted" style={{ marginBottom: 4 }}>
+                {familiarityMode === 'yinyang_bpmn'
+                  ? 'The fixed Yin Yang BPMN rule applies automatically. Additional constraints are optional.'
+                  : 'No user constraints. Model feasibility checks always apply.'}
+              </p>
+            )}
             <ConstraintEditor rows={constraints} onChange={setConstraints} metrics={CONSTRAINT_METRIC_OPTIONS} />
           </fieldset>
 
-          <div className="row row-compact">
-            <label>
-              Max evaluations
-              <input
-                min="1"
-                onChange={(event) => setMaxEvaluations(event.target.value)}
-                required
-                step="1"
-                type="number"
-                value={maxEvaluations}
-              />
-            </label>
+          <div className="form-section">
+            <div className="form-section-header">
+              <h3 className="form-section-title">Search Budget</h3>
+              {approxGenerations ? (
+                <span className="chip tabular-nums">~{approxGenerations} generations</span>
+              ) : null}
+            </div>
 
-            <label>
-              Population size
-              <input
-                min="1"
-                onChange={(event) => setPopulationSize(event.target.value)}
-                required
-                step="1"
-                type="number"
-                value={populationSize}
-              />
-            </label>
+            <div className="row row-compact">
+              <label>
+                Max evaluations
+                <input
+                  min="1"
+                  onChange={(event) => setMaxEvaluations(event.target.value)}
+                  required
+                  step="1"
+                  type="number"
+                  value={maxEvaluations}
+                />
+              </label>
+
+              <label>
+                Population size
+                <input
+                  min="1"
+                  onChange={(event) => setPopulationSize(event.target.value)}
+                  required
+                  step="1"
+                  type="number"
+                  value={populationSize}
+                />
+              </label>
+            </div>
           </div>
 
-          <div className="run-form-meta small muted">
-            <span>Detected CPU cores: {HW_CONCURRENCY}</span>
-            <span>{loadingLogs ? 'Scanning logs...' : `${availableLogs.length} logs detected`}</span>
+          {error ? <p className="error" role="alert">{error}</p> : null}
+
+          <div className="run-footer">
+            <div className="run-form-meta">
+              <span className="meta-pill">
+                <span className="meta-pill-dot" aria-hidden="true" />
+                Detected CPU cores: {HW_CONCURRENCY}
+              </span>
+              <span className="meta-pill">
+                {loadingLogs ? 'Scanning logs...' : `${availableLogs.length} logs detected`}
+              </span>
+            </div>
+
+            <button className="btn-primary btn-lg" disabled={submitting || hasNoMetrics} type="submit">
+              {submitting ? 'Launching...' : 'Start optimization'}
+            </button>
           </div>
-
-          {error ? <p className="error">{error}</p> : null}
-
-          <button disabled={submitting || hasNoMetrics} type="submit">
-            {submitting ? 'Launching...' : 'Start optimization'}
-          </button>
         </form>
       </section>
     </main>
