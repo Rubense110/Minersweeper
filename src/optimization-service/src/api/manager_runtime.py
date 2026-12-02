@@ -115,7 +115,6 @@ def run_job(manager: Any, job_id: str) -> None:
             result.get("counts", {}).get("pareto_solutions", 0),
             failed_solutions,
         )
-        publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "completed"})
         publish_event(manager, job_id, "progress", manager.get_progress(job_id))
         publish_event(
             manager,
@@ -126,6 +125,8 @@ def run_job(manager: Any, job_id: str) -> None:
                 "result_summary": result_summary(result),
             },
         )
+        # Live SSE streams close after sending a terminal status.
+        publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "completed"})
     except JobCancelled:
         manager._finalize_cancelled_job(job_id)
     except Exception as exc:

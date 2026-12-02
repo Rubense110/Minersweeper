@@ -4,6 +4,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 import api
+from api.manager import OptimizationJobManager
+from api.manager_runtime import run_job
+from execution_control import ExecutionControl
 
 
 class JobEventStreamTest(unittest.TestCase):
@@ -51,6 +54,29 @@ class JobEventStreamTest(unittest.TestCase):
         self.assertIn('event: result_ready', payload)
         self.listener.get.assert_not_called()
         self.manager.unsubscribe_events.assert_called_once_with('job', self.listener)
+
+    def test_live_completion_delivers_result_ready_before_closing(self):
+        manager = OptimizationJobManager("http://unused", "sqlite://", 5)
+        manager._jobs["job"] = {
+            "job_id": "job",
+            "status": "queued",
+            "request": {"execution_name": "live"},
+            "progress": {"evaluations_done": 0, "max_evaluations": 1},
+            "_control": ExecutionControl(),
+        }
+        result = {"execution_name": "live", "counts": {"all_solutions": 1}, "pareto_evaluation_ids": ["model"]}
+        with patch.dict(api.app.config, optimization_manager=manager):
+            with self.client.get('/optimizations/job/events', buffered=False) as response:
+                with patch("api.manager_runtime.execute_job", return_value=result), patch.object(
+                    manager, "_persist_completed_experiment",
+                ):
+                    run_job(manager, "job")
+                payload = response.get_data(as_text=True)
+        self.assertIn('event: result_ready', payload)
+        self.assertIn('"pareto_evaluation_ids": ["model"]', payload)
+        self.assertIn('"evaluations_done": 1', payload)
+        self.assertTrue(payload.strip().endswith('data: {"job_id": "job", "status": "completed"}'))
+        self.assertNotIn("job", manager._subscribers)
 
     def test_unknown_job_is_404_without_a_subscription(self):
         self.manager.subscribe_events.side_effect = KeyError('missing')

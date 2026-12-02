@@ -16,6 +16,18 @@ SAVE = '''    manager.job_store.save_completed_experiment(
     )'''
 CLEANUP = '''    if cleanup_artifacts:
         _cleanup_persisted_experiment_artifacts(manager, request_data, job_id)'''
+TERMINAL_EVENT = '        publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "completed"})'
+COMPLETION_EVENTS = '''        publish_event(manager, job_id, "progress", manager.get_progress(job_id))
+        publish_event(
+            manager,
+            job_id,
+            "result_ready",
+            {
+                "job_id": job_id,
+                "result_summary": result_summary(result),
+            },
+        )'''
+TERMINAL_COMMENT = "        # Live SSE streams close after sending a terminal status."
 CASES = [
     ("SSE subscription leak", "api/job_routes.py",
      "get_manager().unsubscribe_events(job_id, listener)", "pass",
@@ -32,6 +44,14 @@ CASES = [
     ("Treat a partially imported PM4Py module as ready", "petri.py",
      "    if _PM4PY_READY:\n        return", "    if __import__('sys').modules.get('pm4py') is not None:\n        return",
      "test_petri_serialization.PetriPnmlSerializationTest.test_pm4py_loader_waits_for_initialization_in_another_thread"),
+    ("Release the progress lock before publishing", "api/manager_state.py",
+     '        _enqueue_event(manager, job_id, "progress", public_progress(job))',
+     '        payload = public_progress(job)\n    publish_event(manager, job_id, "progress", payload)',
+     "test_manager_runtime_state.ManagerStateTest.test_subscribers_receive_monotonic_progress_from_concurrent_workers"),
+    ("Close a live event stream before publishing results", "api/manager_runtime.py",
+     f"{COMPLETION_EVENTS}\n{TERMINAL_COMMENT}\n{TERMINAL_EVENT}",
+     f"{TERMINAL_EVENT}\n{COMPLETION_EVENTS}",
+     "test_sse.JobEventStreamTest.test_live_completion_delivers_result_ready_before_closing"),
 ]
 POSTGRES_CASES = [
     ("Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",

@@ -1,4 +1,5 @@
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 import os
 import queue
 import threading
@@ -51,6 +52,42 @@ class ManagerStateTest(unittest.TestCase):
         update_progress(manager, "job-1", 99)
 
         self.assertEqual(10, manager._jobs["job-1"]["progress"]["evaluations_done"])
+
+    def test_subscribers_receive_monotonic_progress_from_concurrent_workers(self):
+        manager = _FakeManager()
+        job_id = "job-1"
+        manager._jobs[job_id] = {"job_id": job_id, "status": "running", "progress": {"max_evaluations": 2}}
+        first_released_lock = threading.Event()
+        second_published = threading.Event()
+        lock = manager._lock
+        main_thread = threading.current_thread()
+        listener = queue.Queue()
+
+        class InterleavedLock:
+            def __enter__(self):
+                lock.acquire()
+
+            def __exit__(self, *_exception):
+                lock.release()
+                if threading.current_thread() is not main_thread and not first_released_lock.is_set():
+                    # The older update must yield immediately after releasing its first lock.
+                    first_released_lock.set()
+                    if not second_published.wait(5):
+                        raise TimeoutError("second update did not publish")
+
+        manager._lock = InterleavedLock()
+        manager._subscribers[job_id] = [listener]
+        with ThreadPoolExecutor(1) as workers:
+            first = workers.submit(update_progress, manager, job_id, 1)
+            try:
+                self.assertTrue(first_released_lock.wait(5))
+                update_progress(manager, job_id, 2)
+            finally:
+                second_published.set()
+            first.result(timeout=5)
+
+        observed = [listener.get_nowait()["data"]["evaluations_done"] for _ in range(2)]
+        self.assertEqual([1, 2], observed)
 
     def test_subscribe_events_includes_result_ready_for_completed_job(self):
         manager = _FakeManager()

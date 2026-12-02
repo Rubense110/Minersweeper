@@ -52,18 +52,18 @@ def update_progress(manager: Any, job_id: str, evaluations_done: int) -> None:
         if max_evaluations > 0:
             next_value = min(next_value, max_evaluations)
         progress["evaluations_done"] = next_value
-        payload = public_progress(job)
-    publish_event(manager, job_id, "progress", payload)
+        _enqueue_event(manager, job_id, "progress", public_progress(job))
 
 
 def publish_event(manager: Any, job_id: str, event_name: str, data: Dict[str, Any]) -> None:
     with manager._lock:
-        subscribers = list(manager._subscribers.get(job_id, []))
-    if not subscribers:
-        return
+        _enqueue_event(manager, job_id, event_name, data)
 
+
+def _enqueue_event(manager: Any, job_id: str, event_name: str, data: Dict[str, Any]) -> None:
+    # Keep a progress snapshot and its delivery ordered under the same manager lock.
     envelope = {"event": event_name, "data": data}
-    for listener in subscribers:
+    for listener in manager._subscribers.get(job_id, ()):
         try:
             listener.put_nowait(envelope)
         except queue.Full:
