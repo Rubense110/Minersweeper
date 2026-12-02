@@ -44,12 +44,14 @@ function parseStoredPetri(petri, finalIndex, compactPlaces, nodeLabels) {
       })
     : []
 
+  const nodeIds = new Set([...placeNodes, ...transitionNodes].map((node) => node.data.id))
+
   const edges = Array.isArray(petri.arcs)
     ? petri.arcs
         .map((item, index) => {
           const source = item?.source
           const target = item?.target
-          if (!source || !target) return null
+          if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) return null
           return {
             data: {
               id: item?.id || `arc-${index + 1}-${source}-${target}`,
@@ -115,8 +117,16 @@ export default function PnmlViewer({
             'background-color': '#ffffff',
             'border-width': 2,
             'border-color': '#334155',
-            'text-valign': 'center',
+            'text-valign': compactPlaces ? 'center' : 'bottom',
             'text-halign': 'center',
+            'text-margin-y': compactPlaces ? 0 : 6,
+            ...(compactPlaces
+              ? {}
+              : {
+                  'text-background-color': '#ffffff',
+                  'text-background-opacity': 0.88,
+                  'text-background-padding': 2,
+                }),
           },
         },
         {
@@ -209,7 +219,7 @@ export default function PnmlViewer({
         cyRef.current = null
       }
     }
-  }, [elements])
+  }, [elements, compactPlaces])
 
   useEffect(() => {
     const cy = cyRef.current
