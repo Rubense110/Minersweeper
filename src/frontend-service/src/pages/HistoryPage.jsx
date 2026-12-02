@@ -147,7 +147,7 @@ export default function HistoryPage() {
                 <strong>Workers:</strong> {item.workers} | <strong>Seed:</strong> {item.seed}
               </p>
               <p>
-                <strong>Solutions:</strong> {item.counts.all_solutions ?? 0} (pareto: {item.counts.pareto_solutions ?? 0})
+                <strong>Solutions:</strong> {item.counts.all_solutions ?? 0} (Pareto: {item.counts.pareto_solutions ?? 0})
               </p>
               <p className="small muted">
                 Start: {toLocalDate(item.createdAt)} | End: {toLocalDate(item.finishedAt)}
@@ -157,7 +157,7 @@ export default function HistoryPage() {
                 <Link className="link-button" to={`/results/${item.id}`}>
                   View Results
                 </Link>
-                {source === 'db' && <Link className="link-button" to={`/experiments/${item.id}/exploration`}>Explorar población</Link>}
+                {source === 'db' && <Link className="link-button" to={`/experiments/${item.id}/exploration`}>Explore Population</Link>}
                 {source === 'jobs' && isCancelableStatus(item.status) ? (
                   <button
                     className="link-button danger"

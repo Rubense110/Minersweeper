@@ -209,5 +209,5 @@ export default function PnmlViewer({ petri = null, selectedFinalIndex = 0, highl
   }
 
   function zoom(factor) { const cy = cyRef.current; if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }) }
-  return <div>{controls && <div className="graph-toolbar"><span>● marking inicial · borde verde: marking final · barra gris: τ</span><div><button type="button" aria-label="Acercar Petri net" onClick={() => zoom(1.4)}>+</button><button type="button" aria-label="Alejar Petri net" onClick={() => zoom(1 / 1.4)}>−</button><button type="button" onClick={() => cyRef.current?.fit(undefined, 18)}>Encajar red</button></div></div>}<div className="pnml-canvas" ref={containerRef} /></div>
+  return <div>{controls && <div className="graph-toolbar"><span>● Initial marking · Green border: final marking · Gray bar: τ</span><div><button type="button" aria-label="Zoom in Petri net" onClick={() => zoom(1.4)}>+</button><button type="button" aria-label="Zoom out Petri net" onClick={() => zoom(1 / 1.4)}>−</button><button type="button" onClick={() => cyRef.current?.fit(undefined, 18)}>Fit net</button></div></div>}<div className="pnml-canvas" ref={containerRef} /></div>
 }

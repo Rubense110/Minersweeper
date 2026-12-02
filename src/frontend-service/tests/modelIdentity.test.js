@@ -15,6 +15,6 @@ test('different full hashes sharing a short prefix remain distinguishable', () =
   assert.equal(modelIdentity(first, 1, [first, first]).shortDigest.length, 10)
 })
 test('legacy models explicitly show a missing digest rather than inventing an identity', () => {
-  assert.equal(modelIdentity({ fingerprint: 'pipeline' }, 4).label, 'Solution #4 (sin digest)')
+  assert.equal(modelIdentity({ fingerprint: 'pipeline' }, 4).label, 'Solution #4 (no digest)')
   assert.equal(modelIdentity({ model_semantic_sha256: 'invalid' }, 5).modelDigest, null)
 })

@@ -82,7 +82,7 @@ export default function ExplorationGraph({ graph, populationSize, modelId, minSu
         readingViewport(cy)
       }).catch(error => {
         if (disposed) return
-        setLayoutError(`No se pudo organizar el flujo: ${error.message}`)
+        setLayoutError(`Could not arrange flow layout: ${error.message}`)
         cy.layout({ name: 'breadthfirst', directed: true, padding: 35 }).run()
         readingViewport(cy)
       }).finally(() => { if (!disposed) { setOrganizing(false); setZoomLevel(cy.zoom()) } })
@@ -115,10 +115,10 @@ export default function ExplorationGraph({ graph, populationSize, modelId, minSu
     }
   }
   return <div className={`exploration-graph-shell${isBpmn ? ' bpmn-graph-shell' : ''}`}>
-    <div className="graph-toolbar"><span role="status">{organizing ? 'Organizando flujo… · ' : ''}{visible.nodes.length} elementos · {visible.edges.length} conexiones{visible.hiddenEdges > 0 ? ` · ${visible.hiddenEdges} conexiones ocultas` : ''}{isBpmn ? ` · ${Math.round(zoomLevel * 100)}%` : ''}</span><div><button type="button" aria-label="Acercar" onClick={() => zoom(1.4)}>+</button><button type="button" aria-label="Alejar" onClick={() => zoom(1 / 1.4)}>−</button>{isBpmn && <button type="button" onClick={() => readingViewport()}>Leer etiquetas</button>}<button type="button" onClick={() => cyRef.current?.fit(undefined, 35)}>{isBpmn ? 'Vista completa' : 'Encajar'}</button><select aria-label="Distribución del grafo" value={layout} onChange={e => setLayout(e.target.value)}>{isBpmn && <><option value="bpmn">Flujo horizontal</option><option value="bpmn-down">Flujo vertical</option></>}<option value="breadthfirst">Por niveles</option><option value="circle">Circular</option><option value="grid">Cuadrícula</option></select></div></div>
-    {isBpmn && <div className="bpmn-node-info">{hovered ? <><strong>{hovered.label || hovered.kind || 'Conexión'}</strong>{showSupport && <span>{hovered.support}/{populationSize} individuos</span>}</> : <span>Arrastra el fondo para recorrer el modelo. Pasa sobre una actividad para leer su nombre completo.</span>}</div>}
+    <div className="graph-toolbar"><span role="status">{organizing ? 'Arranging flow… · ' : ''}{visible.nodes.length} elements · {visible.edges.length} connections{visible.hiddenEdges > 0 ? ` · ${visible.hiddenEdges} hidden connections` : ''}{isBpmn ? ` · ${Math.round(zoomLevel * 100)}%` : ''}</span><div><button type="button" aria-label="Zoom in" onClick={() => zoom(1.4)}>+</button><button type="button" aria-label="Zoom out" onClick={() => zoom(1 / 1.4)}>−</button>{isBpmn && <button type="button" onClick={() => readingViewport()}>Read labels</button>}<button type="button" onClick={() => cyRef.current?.fit(undefined, 35)}>{isBpmn ? 'Fit all' : 'Fit'}</button><select aria-label="Graph layout" value={layout} onChange={e => setLayout(e.target.value)}>{isBpmn && <><option value="bpmn">Horizontal flow</option><option value="bpmn-down">Vertical flow</option></>}<option value="breadthfirst">Hierarchical</option><option value="circle">Circular</option><option value="grid">Grid</option></select></div></div>
+    {isBpmn && <div className="bpmn-node-info">{hovered ? <><strong>{hovered.label || hovered.kind || 'Connection'}</strong>{showSupport && <span>{hovered.support}/{populationSize} individuals</span>}</> : <span>Drag the canvas to pan the model. Hover over an activity to read its full name.</span>}</div>}
     {layoutError && <p role="alert" className="error">{layoutError}</p>}
-    {visible.nodes.length === 0 && <p className="exploration-notice">Ningún elemento cumple este soporte y estos filtros. Reduce el soporte o limpia el foco.</p>}
-    <div className="exploration-canvas" ref={ref} aria-label="Representación estructural interactiva" />
+    {visible.nodes.length === 0 && <p className="exploration-notice">No elements match this support threshold and filters. Lower the support or clear the focus.</p>}
+    <div className="exploration-canvas" ref={ref} aria-label="Interactive structural representation" />
   </div>
 }

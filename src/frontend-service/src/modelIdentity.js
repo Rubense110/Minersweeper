@@ -8,5 +8,5 @@ export function modelIdentity(item, solutionId, population = []) {
     return hash && hash !== digest && hash.startsWith(digest.slice(0, length))
   })) length++
   const shortDigest = digest ? digest.slice(0, length) : null
-  return { modelDigest: digest, shortDigest, label: `Solution #${solutionId} ${shortDigest || '(sin digest)'}` }
+  return { modelDigest: digest, shortDigest, label: `Solution #${solutionId} ${shortDigest || '(no digest)'}` }
 }
