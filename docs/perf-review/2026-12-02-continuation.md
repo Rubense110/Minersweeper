@@ -145,6 +145,17 @@ La caché ahora distingue dispositivo, inodo, tamaño, mtime y ctime. En un fall
 
 La alternativa por SHA, usando el hash que la API ya calcula al empezar, también invalidó correctamente los casos medidos. Usar la identidad del fichero da la misma corrección entre trabajos a los callers directos que reciben una ruta. En BPI 2012, ambos enfoques reutilizaron el resultado del primer trabajo con una consulta caliente de menos de 0,04 ms, además de la lectura de procedencia ya existente. La reparación caliente pasó de unos 6 a 28,5 µs por llamada en el benchmark aislado. La prueba cubre el reemplazo entre trabajos. Para garantizar la procedencia durante un trabajo se necesita vincular Python y ProM a una entrada estable.
 
+## Identidad de trabajos en ProM
+
+La limpieza de ProM retira el identificador de ejecución y rechaza peticiones posteriores para esa identidad. Cuando la API enviaba `execution_name` como identificador, un segundo trabajo con el mismo nombre terminaba cancelado en una JVM caliente. El candidato envía el UUID que ya identifica el trabajo en PostgreSQL para evaluar, recuperar artefactos, cancelar y limpiar. La API y el histórico conservan el nombre visible. El lector inyectado para recuperar experimentos offline sigue consultando los artefactos por su nombre original.
+
+Con ProM y PostgreSQL 16, los cuatro trabajos secuenciales terminaron en la misma JVM. El trabajo con nombre repetido igualó al control en los 12 intentos, todos los miembros de los snapshots, el digest científico y nueve PNML. La sonda concurrente observó dos workers ocupados por trabajos con el mismo nombre en BPI 2012. Al cancelar uno, sus cinco tablas quedaron vacías y el otro terminó con 29 filas entre el experimento, las soluciones, los snapshots y los artefactos. Pasaron 288 pruebas de Python y 14 mutantes.
+
+- [Control anterior con el segundo trabajo cancelado](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/candidate.log)
+- [Paridad secuencial](/home/codexagent/projects/Minersweeper-review-evidence/strict-jobidentity-retry-Sepsis%20Cases%20-%20Event%20Log-petri-101-0-api-job-identity/scientific-comparison.json)
+- [Cancelación concurrente](/home/codexagent/projects/Minersweeper-review-evidence/strict-jobidentity-concurrent-BPI_Challenge_2012-petri-101-0-api-job-identity/concurrent-cancellation.json)
+- [Pruebas con PostgreSQL 16](/home/codexagent/projects/Minersweeper-review-evidence/log-identity/python-ci/api-job-identity)
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)

@@ -264,7 +264,7 @@ class ManagerRuntimeTest(unittest.TestCase):
         self.assertEqual("failed", manager._jobs[job_id]["status"])
         self.assertEqual("delete failed", manager._jobs[job_id]["error"]["message"])
         self.assertIsNone(manager._jobs[job_id]["result"])
-        cleanup.assert_called_once_with(manager, {})
+        cleanup.assert_called_once_with(manager, job_id, {})
         self.assertEqual("error", listener.get_nowait()["event"])
         self.assertEqual({"event": "status_changed", "data": {"job_id": job_id, "status": "failed"}},
                          listener.get_nowait())
@@ -283,16 +283,17 @@ class ManagerRuntimeTest(unittest.TestCase):
 
         client_cls.assert_called_once_with(
             base_url="http://remote-service",
-            experiment_id="exp-1",
+            experiment_id="job-1",
             timeout_seconds=123,
         )
-        client.cancel_experiment.assert_called_once_with(experiment_id="exp-1")
+        client.cancel_experiment.assert_called_once_with(experiment_id="job-1")
 
-    def test_request_java_experiment_cancel_ignores_missing_execution_name(self):
+    def test_request_java_experiment_cancel_ignores_missing_service_url(self):
         manager = _FakeManager()
+        manager.default_service_url = ""
 
         with patch("api.manager_runtime.ProMServiceClient") as client_cls:
-            request_java_experiment_cancel(manager, "job-1", {"service_url": "http://remote-service"})
+            request_java_experiment_cancel(manager, "job-1", {})
 
         client_cls.assert_not_called()
 

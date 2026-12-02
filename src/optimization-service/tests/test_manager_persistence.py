@@ -84,17 +84,18 @@ class ManagerPersistenceTest(unittest.TestCase):
 
         manager.job_store.save_completed_experiment.assert_called_once()
         experiment, _solutions, _members, snapshots = manager.job_store.save_completed_experiment.call_args.args
+        self.assertEqual("exp-1", experiment["experiment_name"])
         self.assertEqual(20, experiment["actual_evaluations"])
         self.assertEqual(3, experiment["optimizer_config"]["n_partitions"])
         self.assertEqual(3, snapshots[0]["cache_hits_since_previous"])
         self.assertNotIn("solutions", snapshots[0])
         client_cls.assert_called_once_with(
             base_url="http://remote-service",
-            experiment_id="exp-1",
+            experiment_id="job-1",
             timeout_seconds=123,
         )
         client.fetch_artifacts.assert_not_called()
-        client.cleanup_experiment.assert_called_once_with(experiment_id="exp-1")
+        client.cleanup_experiment.assert_called_once_with(experiment_id="job-1")
 
     def test_persist_completed_experiment_ignores_cleanup_failures(self):
         manager = _FakeManager()
@@ -118,6 +119,9 @@ class ManagerPersistenceTest(unittest.TestCase):
         with patch("api.manager_persistence.ProMServiceClient") as client:
             client.return_value.fetch_artifacts.return_value = [artifact]
             persist_completed_experiment(manager, "job-1")
+        client.return_value.fetch_artifacts.assert_called_once_with(
+            evaluation_ids=[row["evaluation_id"]], include_pnml=True, experiment_id="job-1",
+        )
         _experiment, solutions, _members, _snapshots = manager.job_store.save_completed_experiment.call_args.args
         self.assertEqual(row["initial_marking"], solutions[0]["initial_marking"])
         self.assertEqual(row["final_markings"], solutions[0]["final_markings"])
@@ -182,6 +186,9 @@ class ManagerPersistenceTest(unittest.TestCase):
             persist_completed_experiment(manager, "job-1", artifact_client=client, cleanup_artifacts=False)
             client_cls.assert_not_called()
         client.cleanup_experiment.assert_not_called()
+        client.fetch_artifacts.assert_called_once_with(
+            evaluation_ids=["eval-1"], include_pnml=True, experiment_id="exp-1",
+        )
 
         _experiment_data, solutions, _snapshots, _snapshot_stats = manager.job_store.save_completed_experiment.call_args.args
         self.assertEqual(3, solutions[0]["model_schema_version"])

@@ -258,8 +258,9 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
                 pipeline_text,
             )
 
+    # ProM closes the experiment namespace on cleanup. Display names can repeat.
     miner = OptimizedProcessMiner(
-        execution_name=config["execution_name"],
+        execution_name=job_id,
         log=config["log_path"],
         metrics=config.get("metrics"),
         service_url=config["service_url"],
@@ -390,30 +391,26 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
 
 
 def request_java_experiment_cancel(manager: Any, job_id: str, request_data: Dict[str, Any]) -> None:
-    _remote_experiment_action(manager, request_data, "cancel_experiment",
-                              "job cancel remote interrupt failed job_id=%s execution=%s", job_id)
+    _remote_experiment_action(manager, job_id, request_data, "cancel_experiment")
 
 
-def cleanup_cancelled_experiment(manager: Any, request_data: Dict[str, Any]) -> None:
-    _remote_experiment_action(manager, request_data, "cleanup_experiment",
-                              "job cancel cleanup failed execution=%s")
+def cleanup_cancelled_experiment(manager: Any, job_id: str, request_data: Dict[str, Any]) -> None:
+    _remote_experiment_action(manager, job_id, request_data, "cleanup_experiment")
 
 
-def _remote_experiment_action(manager, request_data, action, warning, job_id=None):
-    execution_name = str(request_data.get("execution_name") or "").strip()
+def _remote_experiment_action(manager, job_id, request_data, action):
     service_url = str(request_data.get("service_url") or manager.default_service_url).strip()
-    if not execution_name or not service_url:
+    if not service_url:
         return
     client = ProMServiceClient(
         base_url=service_url,
-        experiment_id=execution_name,
+        experiment_id=job_id,
         timeout_seconds=manager.java_service_timeout_seconds,
     )
     try:
-        getattr(client, action)(experiment_id=execution_name)
+        getattr(client, action)(experiment_id=job_id)
     except Exception:
-        context = (job_id, execution_name) if action == "cancel_experiment" else (execution_name,)
-        LOGGER.warning(warning, *context, exc_info=True)
+        LOGGER.warning("ProM experiment action failed job_id=%s action=%s", job_id, action, exc_info=True)
 
 
 def finalize_cancelled_job(manager: Any, job_id: str) -> None:
@@ -431,7 +428,7 @@ def finalize_cancelled_job(manager: Any, job_id: str) -> None:
         try:
             manager.job_store.delete_experiment(job_id)
         finally:
-            cleanup_cancelled_experiment(manager, request_data)
+            cleanup_cancelled_experiment(manager, job_id, request_data)
     except Exception as error:
         _fail_job(manager, job_id, error)
         return

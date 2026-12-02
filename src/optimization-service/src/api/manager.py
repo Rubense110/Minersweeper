@@ -191,8 +191,8 @@ class OptimizationJobManager:
     def _request_java_experiment_cancel(self, job_id: str, request_data: Dict[str, Any]) -> None:
         request_java_experiment_cancel(self, job_id, request_data)
 
-    def _cleanup_cancelled_experiment(self, request_data: Dict[str, Any]) -> None:
-        cleanup_cancelled_experiment(self, request_data)
+    def _cleanup_cancelled_experiment(self, job_id: str, request_data: Dict[str, Any]) -> None:
+        cleanup_cancelled_experiment(self, job_id, request_data)
 
     def _finalize_cancelled_job(self, job_id: str) -> None:
         finalize_cancelled_job(self, job_id)

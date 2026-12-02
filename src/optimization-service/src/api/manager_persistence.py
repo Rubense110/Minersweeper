@@ -12,23 +12,21 @@ from .serialization import _compact_pipeline_for_storage
 
 
 def _cleanup_persisted_experiment_artifacts(manager: Any, request_data: Dict[str, Any], job_id: str) -> None:
-    execution_name = str(request_data.get("execution_name") or "").strip()
     service_url = str(request_data.get("service_url") or manager.default_service_url).strip()
-    if not execution_name or not service_url:
+    if not service_url:
         return
 
     client = ProMServiceClient(
         base_url=service_url,
-        experiment_id=execution_name,
+        experiment_id=job_id,
         timeout_seconds=manager.java_service_timeout_seconds,
     )
     try:
-        client.cleanup_experiment(experiment_id=execution_name)
+        client.cleanup_experiment(experiment_id=job_id)
     except Exception:
         LOGGER.warning(
-            "job artifact cleanup failed job_id=%s execution=%s",
+            "job artifact cleanup failed job_id=%s",
             job_id,
-            execution_name,
             exc_info=True,
         )
 
@@ -79,16 +77,22 @@ def persist_completed_experiment(
 
     artifacts_by_evaluation_id: Dict[str, Dict[str, Any]] = {}
     if evaluation_ids:
-        client = artifact_client if artifact_client is not None else ProMServiceClient(
-            base_url=str(request_data.get("service_url") or manager.default_service_url),
-            experiment_id=str(request_data.get("execution_name") or ""),
-            timeout_seconds=manager.java_service_timeout_seconds,
-        )
+        if artifact_client is None:
+            artifact_experiment_id = job_id
+            client = ProMServiceClient(
+                base_url=str(request_data.get("service_url") or manager.default_service_url),
+                experiment_id=artifact_experiment_id,
+                timeout_seconds=manager.java_service_timeout_seconds,
+            )
+        else:
+            # Offline recovery reads artifacts stored under the original experiment name.
+            artifact_experiment_id = str(request_data.get("execution_name") or "")
+            client = artifact_client
         for offset in range(0, len(evaluation_ids), 16):
             control.raise_if_cancel_requested()
             artifacts = client.fetch_artifacts(
                 evaluation_ids=evaluation_ids[offset:offset + 16], include_pnml=True,
-                experiment_id=str(request_data.get("execution_name") or ""),
+                experiment_id=artifact_experiment_id,
             )
             for artifact in artifacts:
                 evaluation_id = artifact.get("evaluation_id")
