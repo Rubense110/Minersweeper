@@ -132,26 +132,30 @@ def run_job(manager: Any, job_id: str) -> None:
     except Exception as exc:
         if isinstance(exc, (EvaluationTerminationUnconfirmed, ReproducibilityError, EvaluationInfrastructureError)):
             request_java_experiment_cancel(manager, job_id, request_data)
-        with manager._lock:
-            job = manager._jobs.get(job_id)
-            if not job:
-                return
-            job["_runtime_miner"] = None
-            job["status"] = "failed"
-            job["finished_at"] = _utc_now_iso()
-            job["error"] = {
-                "type": type(exc).__name__,
-                "message": str(exc),
-                "traceback": traceback.format_exc(),
-            }
-        publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "failed"})
-        publish_event(
-            manager,
-            job_id,
-            "error",
-            {"job_id": job_id, "message": str(exc), "error_type": type(exc).__name__},
-        )
-        LOGGER.exception("job failed job_id=%s", job_id)
+        _fail_job(manager, job_id, exc)
+
+
+def _fail_job(manager: Any, job_id: str, error: Exception) -> None:
+    with manager._lock:
+        job = manager._jobs.get(job_id)
+        if not job:
+            return
+        job["_runtime_miner"] = None
+        job["status"] = "failed"
+        job["finished_at"] = _utc_now_iso()
+        job["error"] = {
+            "type": type(error).__name__,
+            "message": str(error),
+            "traceback": traceback.format_exc(),
+        }
+    publish_event(
+        manager,
+        job_id,
+        "error",
+        {"job_id": job_id, "message": str(error), "error_type": type(error).__name__},
+    )
+    publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "failed"})
+    LOGGER.exception("job failed job_id=%s", job_id)
 
 
 def _scientific_result_sha256(solutions, include_familiarity):
@@ -419,17 +423,23 @@ def finalize_cancelled_job(manager: Any, job_id: str) -> None:
             return
         request_data = dict(job.get("request") or {})
         job["_runtime_miner"] = None
-        job["status"] = "cancelled"
-        job["finished_at"] = _utc_now_iso()
+        job["status"] = "cancelling"
         job["result"] = None
         job["error"] = None
-        progress_payload = public_progress(job)
 
     try:
-        manager.job_store.delete_experiment(job_id)
-    except Exception:
-        LOGGER.warning("job cancel database cleanup failed job_id=%s", job_id, exc_info=True)
-    cleanup_cancelled_experiment(manager, request_data)
-    publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "cancelled"})
+        try:
+            manager.job_store.delete_experiment(job_id)
+        finally:
+            cleanup_cancelled_experiment(manager, request_data)
+    except Exception as error:
+        _fail_job(manager, job_id, error)
+        return
+
+    with manager._lock:
+        job["status"] = "cancelled"
+        job["finished_at"] = _utc_now_iso()
+        progress_payload = public_progress(job)
     publish_event(manager, job_id, "progress", progress_payload)
+    publish_event(manager, job_id, "status_changed", {"job_id": job_id, "status": "cancelled"})
     LOGGER.info("job cancelled job_id=%s execution=%s", job_id, request_data.get("execution_name"))

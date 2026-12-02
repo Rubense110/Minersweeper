@@ -162,6 +162,7 @@ class ManagerRuntimeTest(unittest.TestCase):
             cleanup.callback(manager.unsubscribe_events, job_id, listener)
 
             persist = manager._persist_completed_experiment
+            delete = manager.job_store.delete_experiment
             committed = {}
 
             def cancel_after_persistence(persisted_job_id):
@@ -171,10 +172,18 @@ class ManagerRuntimeTest(unittest.TestCase):
                     committed["pnml"] = observer.scalar(select(ModelArtifact.payload))["original_pnml"]
                 committed["cancel_status"] = manager.cancel(persisted_job_id)["status"]
 
+            def observe_before_delete(persisted_job_id):
+                committed["status_before_delete"] = manager.get(persisted_job_id)["status"]
+                with observer.begin():
+                    committed["counts_before_delete"] = row_counts()
+                return delete(persisted_job_id)
+
             with patch("api.manager_runtime.execute_job", return_value=result), patch(
                 "api.manager_runtime.ProMServiceClient"
             ), patch("api.manager_persistence.ProMServiceClient") as client, patch.object(
                 manager, "_persist_completed_experiment", side_effect=cancel_after_persistence
+            ), patch.object(
+                manager.job_store, "delete_experiment", side_effect=observe_before_delete
             ):
                 client.return_value.fetch_artifacts.return_value = [artifact]
                 run_job(manager, job_id)
@@ -184,6 +193,8 @@ class ManagerRuntimeTest(unittest.TestCase):
             self.assertEqual({table.__tablename__: 1 for table in tables}, committed["counts"])
             self.assertEqual(solution["original_pnml"], committed["pnml"])
             self.assertEqual("cancelling", committed["cancel_status"])
+            self.assertEqual(committed["counts"], committed.get("counts_before_delete"))
+            self.assertEqual("cancelling", committed.get("status_before_delete"))
             self.assertEqual("cancelled", job["status"])
             self.assertIsNotNone(job["finished_at"])
             self.assertNotIn("result_summary", job)
@@ -239,6 +250,25 @@ class ManagerRuntimeTest(unittest.TestCase):
         manager.job_store.delete_experiment.assert_called_once_with("job-1")
         cleanup_mock.assert_called_once()
         self.assertEqual(2, publish_mock.call_count)
+
+    def test_database_cleanup_failure_does_not_confirm_cancellation(self):
+        manager = _FakeManager()
+        job_id = "job-1"
+        manager._jobs[job_id] = {"job_id": job_id, "status": "cancelling", "result": {"all_solutions": [1]}}
+        listener, _ = subscribe_events(manager, job_id)
+        manager.job_store.delete_experiment.side_effect = RuntimeError("delete failed")
+        with patch("api.manager_runtime.cleanup_cancelled_experiment") as cleanup, \
+             self.assertLogs("optimization_service.jobs", level="ERROR"):
+            finalize_cancelled_job(manager, job_id)
+
+        self.assertEqual("failed", manager._jobs[job_id]["status"])
+        self.assertEqual("delete failed", manager._jobs[job_id]["error"]["message"])
+        self.assertIsNone(manager._jobs[job_id]["result"])
+        cleanup.assert_called_once_with(manager, {})
+        self.assertEqual("error", listener.get_nowait()["event"])
+        self.assertEqual({"event": "status_changed", "data": {"job_id": job_id, "status": "failed"}},
+                         listener.get_nowait())
+        self.assertTrue(listener.empty())
 
     def test_request_java_experiment_cancel_calls_service_when_context_is_complete(self):
         manager = _FakeManager()
