@@ -10,10 +10,48 @@ from typing import Any, Dict, Optional, Tuple
 import xml.etree.ElementTree as ET
 
 
-def _local_name(tag: str) -> str:
-    if not tag:
-        return ""
-    return tag.rsplit("}", 1)[-1]
+class _VariantCounter:
+    def __init__(self):
+        self.stack: list[tuple[str, Optional[str]]] = []
+        self.variant_counts: Dict[Tuple[str, ...], int] = {}
+        self.current_trace: Optional[list[str]] = None
+        self.current_event_name: Optional[str] = None
+        self.total_traces = 0
+        self.top_variant_count = 0
+
+    def start(self, tag: str, attributes: Dict[str, str]) -> None:
+        tag = tag.rsplit("}", 1)[-1]
+        name = None
+        if tag == "trace":
+            self.current_trace = []
+        elif tag == "event":
+            self.current_event_name = None
+        elif tag == "string" and self.stack and self.stack[-1][0] == "event":
+            if attributes.get("key") == "concept:name":
+                name = attributes.get("value") or ""
+        self.stack.append((tag, name))
+
+    def end(self, _tag: str) -> None:
+        tag, name = self.stack.pop()
+        if tag == "string" and name is not None:
+            self.current_event_name = name
+        elif tag == "event":
+            if self.current_trace is not None and self.current_event_name:
+                self.current_trace.append(self.current_event_name)
+            self.current_event_name = None
+        elif tag == "trace":
+            if self.current_trace:
+                self.total_traces += 1
+                variant = tuple(self.current_trace)
+                count = self.variant_counts.get(variant, 0) + 1
+                self.variant_counts[variant] = count
+                self.top_variant_count = max(self.top_variant_count, count)
+            self.current_trace = None
+
+    def close(self) -> Optional[int]:
+        if not self.total_traces:
+            return None
+        return max(1, min(100, ceil(self.top_variant_count * 100.0 / self.total_traces)))
 
 
 @lru_cache(maxsize=32)
@@ -22,48 +60,11 @@ def _variant_filter_min_keep_threshold(log_path: str) -> Optional[int]:
     if not path.exists():
         return None
 
-    total_traces = 0
-    top_variant_count = 0
-    variant_counts: Dict[Tuple[str, ...], int] = {}
-    stack: list[str] = []
-    current_trace: Optional[list[str]] = None
-    current_event_name: Optional[str] = None
-
-    for event, elem in ET.iterparse(str(path), events=("start", "end")):
-        tag = _local_name(elem.tag)
-        if event == "start":
-            stack.append(tag)
-            if tag == "trace":
-                current_trace = []
-            elif tag == "event":
-                current_event_name = None
-            continue
-
-        if tag == "string":
-            parent = stack[-2] if len(stack) >= 2 else ""
-            if parent == "event" and elem.attrib.get("key") == "concept:name":
-                current_event_name = elem.attrib.get("value") or ""
-        elif tag == "event":
-            if current_trace is not None and current_event_name:
-                current_trace.append(current_event_name)
-            current_event_name = None
-        elif tag == "trace":
-            if current_trace:
-                total_traces += 1
-                variant = tuple(current_trace)
-                count = variant_counts.get(variant, 0) + 1
-                variant_counts[variant] = count
-                if count > top_variant_count:
-                    top_variant_count = count
-            current_trace = None
-            elem.clear()
-
-        if stack:
-            stack.pop()
-
-    if total_traces <= 0 or top_variant_count <= 0:
-        return None
-    return max(1, min(100, int(ceil((top_variant_count * 100.0) / total_traces))))
+    parser = ET.XMLParser(target=_VariantCounter())
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            parser.feed(chunk)
+    return parser.close()
 
 
 def adjusted_bounds(

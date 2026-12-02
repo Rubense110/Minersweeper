@@ -55,6 +55,13 @@ CASES = [
     ("Drop path framing from the source fingerprint", "api/provenance.py",
      '        digest.update(b"\\0")\n', '',
      "test_population_snapshot_stats.PopulationSnapshotStatsTest.test_optimizer_source_fingerprint_frames_sorted_paths_and_file_contents"),
+    ("Treat a nested XES attribute as the event name", "preprocessing_constraints.py",
+     'elif tag == "string" and self.stack and self.stack[-1][0] == "event":',
+     'elif tag == "string":',
+     "test_preprocessing_constraints.PreprocessingConstraintsTest.test_variant_bounds_count_direct_event_names_in_trace_order"),
+    ("Accept XML without validating the end of input", "preprocessing_constraints.py",
+     "    return parser.close()", "    return None",
+     "test_preprocessing_constraints.PreprocessingConstraintsTest.test_variant_bounds_reject_truncated_xml_after_a_complete_trace"),
 ]
 POSTGRES_CASES = [
     ("Skip deletion of an experiment committed before cancellation", "api/manager_runtime.py",

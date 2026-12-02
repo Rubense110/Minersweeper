@@ -112,6 +112,29 @@ Se reutiliza `hashlib.file_digest` de Python 3.12 para los XES y el código del 
 
 Las 27 comparaciones PNML y los digests científicos coincidieron en la campaña de aplicación BPI 2012. El pico RSS osciló entre 1.540 y 1.572 MiB en base y 1.537 y 1.558 MiB en candidato. La mejora de asignaciones se atribuye a la fase de hash. Tras este cambio, la suite Python con PostgreSQL 16 ejecutó 284 pruebas y detectó once mutantes.
 
+### Umbral del filtro de variantes
+
+El lector por callbacks de ElementTree cuenta las secuencias de eventos sin construir elementos XML. En 20 muestras aisladas, todos los lectores devolvieron 27 para BPI 2012 y 4 para BPI 2017. Expat directo ahorraba una cantidad similar de RAM, pero fue más lento que los callbacks en las dos parejas de cada XES. Combinar el contador y SHA en la misma lectura también conservó el resultado, aunque acopla dos operaciones cuyos callers pueden omitir una de ellas.
+
+| Fase aislada | `iterparse` | Callbacks |
+| --- | ---: | ---: |
+| BPI 2012 · tiempo | 5,95 y 6,36 s | 4,55 y 4,84 s |
+| BPI 2012 · pico RSS Python | 45,3 y 45,1 MiB | 34,9 y 34,7 MiB |
+| BPI 2017 · tiempo | 36,94 y 37,91 s | 32,26 y 32,47 s |
+| BPI 2017 · pico RSS Python | 145,9 y 145,8 MiB | 75,9 y 75,9 MiB |
+
+La campaña BPI 2012 alternó la rama integrada anterior y el lector candidato con Java 8, un worker, 12 intentos, población 6, semilla 101, 4 GiB de cgroup y 2 GiB de heap. El verificador confirmó 27 comparaciones estrictas de PNML, mismos intentos, snapshots y Pareto, y ningún cambio en los digests.
+
+| Aplicación | Referencia | Callbacks |
+| --- | ---: | ---: |
+| Tiempo | 22,06 y 22,60 s | 20,05 y 19,66 s |
+| CPU Python | 9,22 y 9,32 s | 7,16 y 7,41 s |
+| Pico RSS Python | 194,8 y 194,5 MiB | 185,6 y 185,0 MiB |
+| Tiempo acumulado del umbral | 6,68 y 6,84 s | 4,62 y 4,86 s |
+| Pico sincronizado de los cgroups de aplicación y PostgreSQL | 1.588 y 1.678 MiB | 1.702 y 1.653 MiB |
+
+La mediana de tiempo de aplicación bajó un 11,1 %. El pico conjunto subió en la primera pareja y bajó en la segunda. Las pruebas del lector cubren el orden de los eventos, los atributos anidados, la última etiqueta directa y el rechazo de XES truncados. La suite ejecutó 286 pruebas con PostgreSQL 16 y detectó 13 mutantes, incluidos dos del lector.
+
 ## Artefactos
 
 - [Colab CPU y paridad Heuristics](/home/codexagent/projects/Minersweeper-review-evidence/colab-heuristics)
@@ -128,6 +151,7 @@ Las 27 comparaciones PNML y los digests científicos coincidieron en la campaña
 - [BPI 2012 integrado](/home/codexagent/projects/Minersweeper-review-evidence/consolidatedbpi.log), [Sepsis BPMN integrado](/home/codexagent/projects/Minersweeper-review-evidence/consolidatedbpmn.log), [paridad por campaña](/home/codexagent/projects/Minersweeper-review-evidence/parity-consolidated.jsonl) y [muestras de pico conjunto](/home/codexagent/projects/Minersweeper-review-evidence/cgroup-consolidated.jsonl)
 - [Opciones G1 de Java 8 y logs de GC](/home/codexagent/projects/Minersweeper-review-evidence/colab-g1-java8/results), [fábrica de XES con ficheros](/home/codexagent/projects/Minersweeper-review-evidence/colab-xes-buffered/results)
 - [Lectura de procedencia Python](/home/codexagent/projects/Minersweeper-review-evidence/python-provenance/phase.jsonl), [campaña BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/provenanceapp.log) y [suite final Python](/home/codexagent/projects/Minersweeper-review-evidence/ci-evidence/provenance)
+- [Sonda y muestras del lector XES](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/phase.jsonl), [campaña BPI 2012](/home/codexagent/projects/Minersweeper-review-evidence/varianttargetapp.log), [paridad PNML](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/strict-compare.jsonl) y [suite con PostgreSQL 16](/home/codexagent/projects/Minersweeper-review-evidence/variant-bounds/python-ci/varianttarget)
 
 ## Repetición de campañas
 
@@ -153,4 +177,8 @@ REVIEW_MEMORY=6g REVIEW_HEAP=2g ./run-campaign.sh --tag repeat-consolidatedbpi \
 REVIEW_MEMORY=4g REVIEW_HEAP=1g ./run-campaign.sh --tag repeat-consolidatedbpmn \
   --log 'Sepsis Cases - Event Log.xes' --mode yinyang_bpmn --workers 2 --seed 20261126 \
   --evaluations 12 --population 6 --order baseline fullfinal fullfinal baseline
+
+REVIEW_MEMORY=4g REVIEW_HEAP=2g ./run-campaign.sh --tag repeat-varianttarget \
+  --log BPI_Challenge_2012.xes --workers 1 --seed 101 --evaluations 12 --population 6 \
+  --order provenance varianttarget varianttarget provenance --profile-variant-bounds
 ```

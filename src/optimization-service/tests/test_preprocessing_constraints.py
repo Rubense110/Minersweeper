@@ -1,6 +1,8 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
+from xml.etree import ElementTree
 
 
 import test_support  # Configure isolation before importing application modules.
@@ -66,6 +68,43 @@ class PreprocessingConstraintsTest(unittest.TestCase):
             space = PipelineSearchSpace(log_path=log_path, excluded_miners=("split",))
             key = "preprocessing::variant_filter::param::keep_threshold_vf"
             self.assertEqual(space.variables[space.index_by_key[key]].min_val, 75.0)
+
+    def test_variant_bounds_count_direct_event_names_in_trace_order(self):
+        xes = """<log xmlns="http://www.xes-standard.org/">
+  <trace>
+    <event>
+      <string key="concept:name" value="ignored-alias"/>
+      <string key="concept:name" value="A"/>
+      <list><string key="concept:name" value="ignored-nested-value"/></list>
+    </event>
+    <event><string key="concept:name" value="B"/></event>
+  </trace>
+  <trace>
+    <event><string key="concept:name" value="A"/></event>
+    <event><string key="concept:name" value="B"/></event>
+  </trace>
+  <trace>
+    <event><string key="concept:name" value="B"/></event>
+    <event><string key="concept:name" value="A"/></event>
+  </trace>
+  <trace><event><string key="concept:name"/></event></trace>
+</log>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.xes"
+            path.write_text(xes, encoding="utf-8")
+            bounds = adjusted_bounds("variant_filter", "keep_threshold_vf", (0, 100), str(path))
+            self.assertEqual(bounds, (67.0, 100))
+
+    def test_variant_bounds_reject_truncated_xml_after_a_complete_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "truncated.xes"
+            path.write_text(
+                '<log><trace><event><string key="concept:name" value="A"/>'
+                '</event></trace><trace>',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ElementTree.ParseError):
+                adjusted_bounds("variant_filter", "keep_threshold_vf", (0, 100), str(path))
 
 
 if __name__ == "__main__":
