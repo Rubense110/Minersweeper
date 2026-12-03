@@ -206,6 +206,10 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
             failed = true;
             failureType = effectiveError.getClass().getSimpleName();
             throw effectiveError;
+        } catch (Error error) {
+            failed = true;
+            failureType = error.getClass().getSimpleName();
+            throw error;
         } finally {
             long totalMs = TimingTrace.elapsedMs(evaluationStartNs);
             timing.logSummary(
