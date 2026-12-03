@@ -38,6 +38,10 @@ export async function listLogs() {
   return request('/logs')
 }
 
+export async function getResourceSettings() {
+  return request('/resources')
+}
+
 export async function listOptimizations() {
   return request('/optimizations')
 }

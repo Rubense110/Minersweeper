@@ -1,8 +1,5 @@
 package com.minersweeper.javaservice.evaluation.isolation;
 
-import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.lang.management.ManagementFactory;
 
 /** All budgets belong to the mining service, not to callers or campaign clients. */
 public final class WorkerPoolConfig {
@@ -10,27 +7,77 @@ public final class WorkerPoolConfig {
     public final String heap;
     public final long evaluationMs, graceMs, startupMs, queueMs, killMs;
     public final String workerMain;
+    public final String sizingProfile, sizingReason;
+    public final int effectiveCpus;
+    public final long effectiveMemoryBytes;
+    public final long coordinatorHeapBytes, workerNativeReserveBytes, coordinatorNativeReserveBytes, processMarginBytes;
+    public final long otherServicesReserveBytes;
 
     public WorkerPoolConfig(int workers, String heap, long evaluationMs, long graceMs,
                             long startupMs, long queueMs, long killMs, String workerMain) {
+        this(workers, heap, evaluationMs, graceMs, startupMs, queueMs, killMs, workerMain,
+            "manual", "manual overrides", ResourceSizing.detect().cpus, ResourceSizing.detect().memoryBytes,
+            256L * ResourceSizing.MIB, ResourceSizing.GIB, 512L * ResourceSizing.MIB, 0, 0);
+    }
+
+    public WorkerPoolConfig(int workers, String heap, long evaluationMs, long graceMs,
+                            long startupMs, long queueMs, long killMs, String workerMain,
+                            String sizingProfile, String sizingReason, int effectiveCpus, long effectiveMemoryBytes,
+                            long coordinatorHeapBytes, long workerNativeReserveBytes,
+                            long coordinatorNativeReserveBytes, long processMarginBytes, long otherServicesReserveBytes) {
         if (workers < 1 || workers > 32 || evaluationMs <= 0 || graceMs < 0 || startupMs <= 0 || queueMs <= 0 || killMs <= 0)
             throw new IllegalArgumentException("Invalid process pool limits");
         parseMemory(heap);
         this.workers = workers; this.heap = heap; this.evaluationMs = evaluationMs;
         this.graceMs = graceMs; this.startupMs = startupMs; this.queueMs = queueMs;
         this.killMs = killMs; this.workerMain = workerMain;
+        this.sizingProfile = sizingProfile; this.sizingReason = sizingReason;
+        this.effectiveCpus = effectiveCpus; this.effectiveMemoryBytes = effectiveMemoryBytes;
+        this.coordinatorHeapBytes = coordinatorHeapBytes; this.workerNativeReserveBytes = workerNativeReserveBytes;
+        this.coordinatorNativeReserveBytes = coordinatorNativeReserveBytes; this.processMarginBytes = processMarginBytes;
+        this.otherServicesReserveBytes = otherServicesReserveBytes;
     }
 
     public static WorkerPoolConfig fromEnvironment() {
-        WorkerPoolConfig config = new WorkerPoolConfig(integer("PROM_WORKER_COUNT", 1), env("PROM_WORKER_XMX", "8g"),
+        String workerCountSetting = env("PROM_WORKER_COUNT", "1");
+        String workerHeapSetting = env("PROM_WORKER_XMX", "8g");
+        ResourceSizing.Limits limits = ResourceSizing.detect();
+        long coordinatorHeap = parseMemory(env("PROM_COORDINATOR_XMX", "256m"));
+        long workerNative = parseMemory(env("PROM_WORKER_NATIVE_RESERVE", "1g"));
+        long coordinatorNative = parseMemory(env("PROM_COORDINATOR_NATIVE_RESERVE", "512m"));
+        long otherServicesReserve = limits.memorySource.startsWith("/sys/fs/cgroup/")
+            ? 0 : parseMemory(env("PROM_OTHER_SERVICES_RESERVE", "2g"));
+        boolean autoWorkers = "auto".equalsIgnoreCase(workerCountSetting);
+        boolean autoHeap = "auto".equalsIgnoreCase(workerHeapSetting);
+        ResourceSizing.Choice choice = null;
+        int workerCount;
+        String heap;
+        if (autoWorkers || autoHeap) {
+            choice = ResourceSizing.choose(limits, autoWorkers ? 0 : Integer.parseInt(workerCountSetting),
+                autoHeap ? null : Long.valueOf(parseMemory(workerHeapSetting)), coordinatorHeap, workerNative,
+                coordinatorNative, otherServicesReserve, integer("PROM_MAX_CONCURRENT_EVALUATIONS", 4));
+            workerCount = choice.workers;
+            heap = autoHeap ? choice.heap() : workerHeapSetting;
+        } else {
+            workerCount = Integer.parseInt(workerCountSetting);
+            heap = workerHeapSetting;
+        }
+        String profile = choice == null ? "manual" : ResourceSizing.PROFILE;
+        String reason = choice == null
+            ? "manual overrides; worker, coordinator, shared-service and process reserves checked against effective memory limit"
+            : choice.reason;
+        long processMargin = 256L * ResourceSizing.MIB;
+        WorkerPoolConfig config = new WorkerPoolConfig(workerCount, heap,
             seconds("PROM_EVALUATION_TIMEOUT_SECONDS", 300), seconds("PROM_CANCEL_GRACE_SECONDS", 10),
             seconds("PROM_WORKER_STARTUP_SECONDS", 120), seconds("PROM_WORKER_QUEUE_SECONDS", 30),
-            seconds("PROM_WORKER_KILL_SECONDS", 10), IsolatedWorkerMain.class.getName());
-        long limit = memoryLimit();
-        long budget = config.workers * (parseMemory(config.heap) + parseMemory(env("PROM_WORKER_NATIVE_RESERVE", "1g")))
-            + Runtime.getRuntime().maxMemory();
-        if (limit > 0 && budget > limit)
-            throw new IllegalArgumentException("Worker heaps + native reserves + coordinator heap exceed physical/container memory limit; reduce PROM_WORKER_COUNT or PROM_WORKER_XMX");
+            seconds("PROM_WORKER_KILL_SECONDS", 10), IsolatedWorkerMain.class.getName(), profile, reason,
+            limits.cpus, limits.memoryBytes, coordinatorHeap, workerNative, coordinatorNative,
+            processMargin, otherServicesReserve);
+        long budget = config.workers * (parseMemory(config.heap) + workerNative) + coordinatorHeap + coordinatorNative
+            + otherServicesReserve + processMargin;
+        if (config.effectiveMemoryBytes > 0 && budget > config.effectiveMemoryBytes)
+            throw new IllegalArgumentException("Worker heaps + per-JVM native reserves + coordinator/shared-service reserves exceed "
+                + "effective memory limit; reduce PROM_WORKER_COUNT or PROM_WORKER_XMX");
         return config;
     }
 
@@ -50,16 +97,6 @@ public final class WorkerPoolConfig {
         return result;
     }
 
-    private static long memoryLimit() {
-        long limit = ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getTotalPhysicalMemorySize();
-        for (String path : new String[]{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}) {
-            try {
-                String text = new String(Files.readAllBytes(Paths.get(path)), java.nio.charset.StandardCharsets.UTF_8).trim();
-                if (!"max".equals(text)) { long value = Long.parseLong(text); if (value > 0) limit = Math.min(limit, value); }
-            } catch (Exception ignored) { /* May run outside a memory cgroup. */ }
-        }
-        return limit;
-    }
     private static int integer(String name, int fallback) { return Integer.parseInt(env(name, Integer.toString(fallback))); }
     private static long seconds(String name, int fallback) { return Math.multiplyExact(Long.parseLong(env(name, Integer.toString(fallback))), 1000L); }
     private static String env(String name, String fallback) { String v = System.getenv(name); return v == null || v.trim().isEmpty() ? fallback : v.trim(); }

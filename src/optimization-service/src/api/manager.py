@@ -6,6 +6,7 @@ import secrets
 import threading
 import uuid
 from typing import Any, Dict, List, Tuple
+import requests
 
 from execution_control import ExecutionControl, JobCancelled
 from job_store import JobStore
@@ -60,7 +61,21 @@ class OptimizationJobManager:
         excluded_miners = payload.get("excluded_miners", ["ilp"])
         seed = _normalize_seed(payload.get("seed"))
 
+        worker_mode = str(payload.get("worker_mode") or "manual").strip().lower()
+        if worker_mode not in ("manual", "auto"):
+            raise ValueError("worker_mode must be 'manual' or 'auto'")
         requested_n_workers = payload.get("n_workers", 1)
+        auto_pool = None
+        if worker_mode == "auto":
+            try:
+                response = requests.get(service_url.rstrip("/") + "/health", timeout=5)
+                response.raise_for_status()
+                auto_pool = response.json()
+                if auto_pool.get("mode") != "isolated-jvm-pool-v1":
+                    raise ValueError("unsupported ProM worker pool")
+                requested_n_workers = int(auto_pool["workers"])
+            except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+                raise ValueError("Automatic worker sizing requires ProM resource settings: " + str(error)) from error
         normalized_n_workers = _normalize_n_workers(requested_n_workers)
         discover_cfg = {
             "max_evaluations": int(payload.get("max_evaluations", DEFAULT_MAX_EVALUATIONS)),
@@ -68,6 +83,17 @@ class OptimizationJobManager:
             "requested_population_size": payload.get("population_size", DEFAULT_POPULATION_SIZE),
             "n_partitions": payload.get("n_partitions", DEFAULT_N_PARTITIONS),
             "n_workers": normalized_n_workers,
+            "requested_n_workers": _to_int(requested_n_workers, 1),
+            "worker_mode": worker_mode,
+            "prom_resource_settings": ({
+                key: auto_pool[key] for key in (
+                    "workers", "worker_heap", "effective_cpus", "effective_memory_limit_bytes",
+                    "effective_evaluation_workers",
+                    "sizing_profile", "sizing_profile_certified", "sizing_reason",
+                    "coordinator_heap_bytes", "coordinator_native_reserve_bytes",
+                    "worker_native_reserve_bytes", "other_services_reserve_bytes", "process_memory_margin_bytes",
+                ) if key in auto_pool
+            } if auto_pool else None),
             "seed": seed,
         }
         if normalized_n_workers != _to_int(requested_n_workers, 1):

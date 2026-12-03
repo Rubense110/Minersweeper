@@ -244,6 +244,16 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         }
         result.put("worker_states",states);
         result.put("worker_heap",config.heap); result.put("worker_processors",1);
+        result.put("effective_cpus", config.effectiveCpus);
+        result.put("effective_memory_limit_bytes", config.effectiveMemoryBytes);
+        result.put("sizing_profile", config.sizingProfile);
+        result.put("sizing_profile_certified", false);
+        result.put("sizing_reason", config.sizingReason);
+        result.put("coordinator_heap_bytes", config.coordinatorHeapBytes);
+        result.put("coordinator_native_reserve_bytes", config.coordinatorNativeReserveBytes);
+        result.put("other_services_reserve_bytes", config.otherServicesReserveBytes);
+        result.put("worker_native_reserve_bytes", config.workerNativeReserveBytes);
+        result.put("process_memory_margin_bytes", config.processMarginBytes);
         result.put("cancellation_grace_seconds",config.graceMs/1000.0);
         if (unavailable != null) result.put("error",unavailable);
         return result;

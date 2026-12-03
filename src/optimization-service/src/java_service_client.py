@@ -64,7 +64,13 @@ class ProMServiceClient:
                 raise ValueError("Invalid isolated worker limits")
             self._pipeline_slots = threading.BoundedSemaphore(workers)
             self.timeout_seconds = max(self.timeout_seconds, transport)
-            return {key: limits[key] for key in ("mode", "workers", "http_timeout_seconds", "evaluation_timeout_seconds", "worker_heap", "cancellation_grace_seconds", "worker_processors") if key in limits}
+            return {key: limits[key] for key in (
+                "mode", "workers", "http_timeout_seconds", "evaluation_timeout_seconds", "worker_heap",
+                "cancellation_grace_seconds", "worker_processors", "effective_cpus",
+                "effective_memory_limit_bytes", "sizing_profile", "sizing_profile_certified",
+                "sizing_reason", "coordinator_heap_bytes", "coordinator_native_reserve_bytes",
+                "worker_native_reserve_bytes", "other_services_reserve_bytes", "process_memory_margin_bytes",
+            ) if key in limits}
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
             raise EvaluationInfrastructureError("Cannot negotiate available ProM worker capacity: " + str(error)) from error
 

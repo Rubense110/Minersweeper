@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { createOptimization, listExperiments, listLogs, listOptimizations } from '../api'
+import { createOptimization, getResourceSettings, listExperiments, listLogs, listOptimizations } from '../api'
 import FancySelect from '../components/FancySelect'
 import { parseConstraints } from '../optimizationConstraints'
 import ConstraintEditor from '../components/ConstraintEditor'
@@ -97,6 +97,8 @@ export default function RunPage() {
   const [maxEvaluations, setMaxEvaluations] = useState(DEFAULT_MAX_EVALUATIONS)
   const [populationSize, setPopulationSize] = useState(DEFAULT_POPULATION_SIZE)
   const [nWorkers, setNWorkers] = useState(Math.min(4, HW_CONCURRENCY))
+  const [workerMode, setWorkerMode] = useState('manual')
+  const [resourceSettings, setResourceSettings] = useState(null)
   const [seed, setSeed] = useState('')
   const [conformanceMode, setConformanceMode] = useState('replay-token')
   const [familiarityMode, setFamiliarityMode] = useState('petri')
@@ -136,6 +138,11 @@ export default function RunPage() {
     }
 
     loadLogs()
+    getResourceSettings().then((payload) => {
+      if (active) setResourceSettings(payload)
+    }).catch(() => {
+      if (active) setResourceSettings(null)
+    })
     return () => {
       active = false
     }
@@ -172,7 +179,9 @@ export default function RunPage() {
       if (!parsedPopulationSize) {
         throw new Error('Population size must be an integer greater than or equal to 1')
       }
-      const parsedWorkers = parsePositiveInt(nWorkers)
+      const parsedWorkers = workerMode === 'auto'
+        ? parsePositiveInt(resourceSettings?.effective_evaluation_workers ?? resourceSettings?.workers)
+        : parsePositiveInt(nWorkers)
       if (!parsedWorkers) {
         throw new Error('Workers must be an integer greater than or equal to 1')
       }
@@ -201,6 +210,7 @@ export default function RunPage() {
         population_size: parsedPopulationSize,
         n_partitions: DEFAULT_N_PARTITIONS,
         n_workers: normalizeWorkers(parsedWorkers),
+        worker_mode: workerMode,
         ...(parsedSeed === null ? {} : { seed: parsedSeed }),
         excluded_miners: ['ilp', 'hybrid_ilp'],
       })
@@ -242,6 +252,16 @@ export default function RunPage() {
             </label>
 
             <label>
+              Worker mode
+              <FancySelect
+                ariaLabel="Select worker mode"
+                onChange={setWorkerMode}
+                options={[{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }]}
+                value={workerMode}
+              />
+            </label>
+
+            {workerMode === 'manual' ? <label>
               Workers
               <input
                 min="1"
@@ -251,7 +271,13 @@ export default function RunPage() {
                 type="number"
                 value={nWorkers}
               />
-            </label>
+            </label> : <div className="field-note" role="status">
+              {resourceSettings ? <>
+                <strong>{resourceSettings.effective_evaluation_workers ?? resourceSettings.workers} workers</strong> · {resourceSettings.worker_heap} per JVM<br />
+                {resourceSettings.sizing_reason}<br />
+                Profile: {resourceSettings.sizing_profile}{resourceSettings.sizing_profile_certified ? ' (certified)' : ' (theoretical; not calibrated for this log)'}
+              </> : 'Automatic sizing is unavailable until ProM reports its effective resource budget.'}
+            </div>}
 
             <label>
               Conformance mode

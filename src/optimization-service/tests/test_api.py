@@ -69,6 +69,41 @@ class OptimizationApiTest(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual({"status": "ok"}, response.get_json())
 
+    def test_resources_returns_effective_prom_budget(self):
+        payload = {"mode": "isolated-jvm-pool-v1", "workers": 3, "worker_heap": "1g",
+                   "sizing_profile": "theoretical-conservative-v1", "sizing_profile_certified": False}
+        response = mock.Mock()
+        response.json.return_value = payload
+        response.raise_for_status.return_value = None
+        with mock.patch.dict(os.environ, {"JAVA_SERVICE_URL": "http://prom:7070"}), \
+             mock.patch("api.system_routes.requests.get", return_value=response) as get:
+            result = self.client.get("/resources")
+        self.assertEqual(200, result.status_code)
+        expected = dict(payload, effective_evaluation_workers=3)
+        self.assertEqual(expected, result.get_json())
+        get.assert_called_once_with("http://prom:7070/health", timeout=5)
+
+    def test_auto_worker_request_uses_prom_capacity_and_records_profile(self):
+        limits = {"mode": "isolated-jvm-pool-v1", "workers": 3, "worker_heap": "768m",
+                  "effective_evaluation_workers": 3,
+                  "effective_cpus": 4, "effective_memory_limit_bytes": 6 * 1024**3,
+                  "sizing_profile": "theoretical-conservative-v1", "sizing_profile_certified": False,
+                  "sizing_reason": "memory limit", "coordinator_heap_bytes": 256 * 1024**2,
+                  "coordinator_native_reserve_bytes": 512 * 1024**2,
+                  "worker_native_reserve_bytes": 1024**3, "process_memory_margin_bytes": 256 * 1024**2}
+        response = mock.Mock()
+        response.json.return_value = limits
+        response.raise_for_status.return_value = None
+        with mock.patch("api.manager.JobStore"), mock.patch("api.manager.threading.Thread"), \
+             mock.patch("api.manager.requests.get", return_value=response):
+            manager = OptimizationJobManager("http://prom:7070", "unused", 30)
+            job = manager.submit({"log_path": "dummy.xes", "worker_mode": "auto", "n_workers": 1})
+        discover = job["request"]["discover"]
+        self.assertEqual(3, discover["requested_n_workers"])
+        self.assertEqual("auto", discover["worker_mode"])
+        self.assertEqual(3, discover["n_workers"])
+        self.assertEqual("theoretical-conservative-v1", discover["prom_resource_settings"]["sizing_profile"])
+
     def test_openapi_spec(self):
         response = self.client.get("/openapi.json")
         self.assertEqual(200, response.status_code)

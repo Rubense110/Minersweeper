@@ -209,8 +209,23 @@ The main knobs are:
 
 - `PROM_SERVICE_MEM_LIMIT`: hard memory limit for the Java mining container
 - `PROM_COORDINATOR_XMX`: coordinator maximum heap (default `256m`)
+- `PROM_COORDINATOR_NATIVE_RESERVE`: coordinator and service non-heap reserve (default `512m`)
+- `PROM_OTHER_SERVICES_RESERVE`: host RAM held for the API, database and other services if no cgroup memory limit is visible (default `2g`; ignored when a container limit is detected)
 - `PROM_WORKER_COUNT`: reusable isolated JVMs (default `1`), one active evaluation each
+- `PROM_WORKER_XMX`: worker maximum heap (default `8g`)
 - `PROM_JAVA_XMX`: maximum JVM heap, which should stay below the container limit
+
+Automatic startup sizing is opt-in: set both `PROM_WORKER_COUNT=auto` and
+`PROM_WORKER_XMX=auto`. It reads the effective CPU and memory limits, leaves one
+CPU for the ProM process and HTTP service, reserves coordinator and per-worker
+non-heap memory, and reports the limiting values at `/health`. The conservative
+theoretical profile is not a performance-certified profile for any XES log. The
+profile accounts for the coordinator, each worker JVM's non-heap reserve, other
+host services when needed, and a process margin. Numeric manual overrides are
+preserved but rejected if their combined budget exceeds the detected memory limit. The
+Run page's Automatic worker mode uses the worker count from that same report;
+Manual mode and numeric Compose overrides remain available. Automatic mode is
+not the default until current-reader campaigns establish certified profiles.
 
 Defaults are a 256 MiB coordinator heap, one reusable worker JVM with a 16 MiB
 initial / 8 GiB maximum heap, and a 10 GiB container memory limit with swap disabled. Existing `.env` settings override
@@ -268,7 +283,9 @@ locally for a slot; extra threads do not create extra JVMs. Adjust these variabl
 
 | Variable | Default | Role |
 |---|---:|---|
-| `PROM_WORKER_COUNT` | 1 | Isolated calculation JVMs; one active evaluation per process |
+| `PROM_WORKER_COUNT` | 1 | Isolated calculation JVMs; accepts `auto` with `PROM_WORKER_XMX=auto` |
+| `PROM_WORKER_XMX` | 8g | Maximum heap for each isolated JVM; accepts `auto` with `PROM_WORKER_COUNT=auto` |
+| `PROM_OTHER_SERVICES_RESERVE` | 2g | Shared-host RAM reserve; applied only when no cgroup memory limit is detected |
 | `PROM_EVALUATION_RESERVE_MB` | 512 | Heap headroom signal; not a bound on plugin allocation |
 | `PROM_PREPROCESS_CACHE_MB` | 256 | Estimated retained payload budget for filtered logs; 0 disables this cache |
 | `OPT_MAX_EVALUATION_WORKERS` | 4 | Worker cap for the API and direct optimizer |
