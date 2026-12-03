@@ -8,6 +8,7 @@ public final class WorkerPoolConfig {
     public final long evaluationMs, graceMs, startupMs, queueMs, killMs;
     public final String workerMain;
     public final String sizingProfile, sizingReason;
+    public final boolean adaptiveHeap;
     public final int effectiveCpus;
     public final long effectiveMemoryBytes;
     public final long coordinatorHeapBytes, workerNativeReserveBytes, coordinatorNativeReserveBytes, processMarginBytes;
@@ -17,20 +18,21 @@ public final class WorkerPoolConfig {
                             long startupMs, long queueMs, long killMs, String workerMain) {
         this(workers, heap, evaluationMs, graceMs, startupMs, queueMs, killMs, workerMain,
             "manual", "manual overrides", ResourceSizing.detect().cpus, ResourceSizing.detect().memoryBytes,
-            256L * ResourceSizing.MIB, ResourceSizing.GIB, 512L * ResourceSizing.MIB, 0, 0);
+            256L * ResourceSizing.MIB, ResourceSizing.GIB, 512L * ResourceSizing.MIB, 0, 0, false);
     }
 
     public WorkerPoolConfig(int workers, String heap, long evaluationMs, long graceMs,
                             long startupMs, long queueMs, long killMs, String workerMain,
                             String sizingProfile, String sizingReason, int effectiveCpus, long effectiveMemoryBytes,
                             long coordinatorHeapBytes, long workerNativeReserveBytes,
-                            long coordinatorNativeReserveBytes, long processMarginBytes, long otherServicesReserveBytes) {
+                            long coordinatorNativeReserveBytes, long processMarginBytes, long otherServicesReserveBytes, boolean adaptiveHeap) {
         if (workers < 1 || workers > 32 || evaluationMs <= 0 || graceMs < 0 || startupMs <= 0 || queueMs <= 0 || killMs <= 0)
             throw new IllegalArgumentException("Invalid process pool limits");
         parseMemory(heap);
         this.workers = workers; this.heap = heap; this.evaluationMs = evaluationMs;
         this.graceMs = graceMs; this.startupMs = startupMs; this.queueMs = queueMs;
         this.killMs = killMs; this.workerMain = workerMain;
+        this.adaptiveHeap = adaptiveHeap;
         this.sizingProfile = sizingProfile; this.sizingReason = sizingReason;
         this.effectiveCpus = effectiveCpus; this.effectiveMemoryBytes = effectiveMemoryBytes;
         this.coordinatorHeapBytes = coordinatorHeapBytes; this.workerNativeReserveBytes = workerNativeReserveBytes;
@@ -72,7 +74,7 @@ public final class WorkerPoolConfig {
             seconds("PROM_WORKER_STARTUP_SECONDS", 120), seconds("PROM_WORKER_QUEUE_SECONDS", 30),
             seconds("PROM_WORKER_KILL_SECONDS", 10), IsolatedWorkerMain.class.getName(), profile, reason,
             limits.cpus, limits.memoryBytes, coordinatorHeap, workerNative, coordinatorNative,
-            processMargin, otherServicesReserve);
+            processMargin, otherServicesReserve, autoHeap);
         long budget = config.workers * (parseMemory(config.heap) + workerNative) + coordinatorHeap + coordinatorNative
             + otherServicesReserve + processMargin;
         if (config.effectiveMemoryBytes > 0 && budget > config.effectiveMemoryBytes)

@@ -46,10 +46,12 @@ class OptimizedProcessMiner:
         observation_metrics: Optional[List[str]] = None,
         familiarity_mode: str = "petri",
         xes_profile: XesProfile | None = None,
+        worker_heap_mib: int | None = None,
     ):
         self.execution_name = execution_name
         self.log_path = log
         self.xes_profile = xes_profile
+        self.worker_heap_mib = worker_heap_mib
         self.metrics_list = (
             normalize_metric_names(metrics, allow_bpmn=False)
             if metrics
@@ -107,6 +109,7 @@ class OptimizedProcessMiner:
             conformance_mode=self.conformance_mode,
             excluded_miners=self.excluded_miners,
             log_sha256=self.xes_profile.sha256 if self.xes_profile is not None else None,
+            **({"worker_heap_mib": self.worker_heap_mib} if self.worker_heap_mib is not None else {}),
         )
 
         self.evaluation_pool = self.service_client.configure_pool(self.execution_control)

@@ -97,8 +97,9 @@ export default function RunPage() {
   const [maxEvaluations, setMaxEvaluations] = useState(DEFAULT_MAX_EVALUATIONS)
   const [populationSize, setPopulationSize] = useState(DEFAULT_POPULATION_SIZE)
   const [nWorkers, setNWorkers] = useState(Math.min(4, HW_CONCURRENCY))
-  const [workerMode, setWorkerMode] = useState('manual')
+  const [workerModePreference, setWorkerMode] = useState(null)
   const [resourceSettings, setResourceSettings] = useState(null)
+  const workerMode = workerModePreference ?? (resourceSettings?.adaptive_worker_heap ? 'auto' : 'manual')
   const [seed, setSeed] = useState('')
   const [conformanceMode, setConformanceMode] = useState('replay-token')
   const [familiarityMode, setFamiliarityMode] = useState('petri')
@@ -273,9 +274,10 @@ export default function RunPage() {
               />
             </label> : <div className="field-note" role="status">
               {resourceSettings ? <>
-                <strong>{resourceSettings.effective_evaluation_workers ?? resourceSettings.workers} workers</strong> · {resourceSettings.worker_heap} per JVM<br />
-                {resourceSettings.sizing_reason}<br />
-                Profile: {resourceSettings.sizing_profile}{resourceSettings.sizing_profile_certified ? ' (certified)' : ' (theoretical; not calibrated for this log)'}
+                <strong>Up to {resourceSettings.effective_evaluation_workers ?? resourceSettings.workers} workers</strong>
+                {resourceSettings.adaptive_worker_heap ? <>
+                  {' · '}The app estimates the heap from your log before starting. ProM allows up to {resourceSettings.worker_heap} per worker.
+                </> : <> {' · '}ProM uses a fixed heap of {resourceSettings.worker_heap} per worker.</>}
               </> : 'Automatic sizing is unavailable until ProM reports its effective resource budget.'}
             </div>}
 

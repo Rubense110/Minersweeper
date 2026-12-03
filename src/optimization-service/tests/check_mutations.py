@@ -60,7 +60,7 @@ CASES = [
      'elif tag == "string":',
      "test_preprocessing_constraints.PreprocessingConstraintsTest.test_variant_bounds_count_direct_event_names_in_trace_order"),
     ("Accept XML without validating the end of input", "preprocessing_constraints.py",
-     "    return XesProfile(digest.hexdigest(), parser.close())",
+     "    return XesProfile(digest.hexdigest(), parser.close(), identity[2], counter.total_events, counter.trace_count)",
      "    return XesProfile(digest.hexdigest(), None)",
      "test_preprocessing_constraints.PreprocessingConstraintsTest.test_variant_bounds_reject_truncated_xml_after_a_complete_trace"),
     ("Reuse variant bounds by path alone", "preprocessing_constraints.py",

@@ -8,6 +8,7 @@ public class PipelineRequest {
     public String request_id;
     public String log_path;
     public String log_sha256;
+    public Integer worker_heap_mib;
     public String conformance_mode;
     public PipelineConfig pipeline;
     public List<String> metrics;

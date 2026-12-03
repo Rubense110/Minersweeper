@@ -46,6 +46,40 @@ public class WorkerPoolEvaluatorTest {
         List<?> states=(List<?>)pool.health().get("worker_states");
         return ((Number)((Map<?,?>)states.get(0)).get("pid")).longValue();
     }
+    @Test(timeout = 30000)
+    public void adaptiveHeapReusesMatchingGenerationAndRecyclesOnChange() throws Exception {
+        Path root = temporary.newFolder().toPath();
+        ArtifactStore store = new ArtifactStore(root.resolve("stable").toString());
+        WorkerPoolConfig config = new WorkerPoolConfig(1, "512m", 3000, 40, 5000, 2000, 2000,
+            IsolatedWorkerFixture.class.getName(), "adaptive", "", 4, 0, 0, 0, 0, 0, 0, true);
+        try (WorkerPoolEvaluator pool = new WorkerPoolEvaluator(store, root, root.resolve("workers"), config)) {
+            PipelineRequest first = request("first", "ok");
+            first.worker_heap_mib = 256;
+            pool.evaluate(first);
+            long original = pid(pool);
+
+            PipelineRequest repeated = request("repeated", "ok");
+            repeated.worker_heap_mib = 256;
+            pool.evaluate(repeated);
+            assertEquals(original, pid(pool));
+
+            PipelineRequest tooLarge = request("too-large", "ok");
+            tooLarge.worker_heap_mib = 768;
+            try {
+                pool.evaluate(tooLarge);
+                fail("Expected the configured heap limit to be enforced");
+            } catch (IllegalArgumentException expected) {
+                assertEquals(original, pid(pool));
+            }
+
+            PipelineRequest larger = request("larger", "ok");
+            larger.worker_heap_mib = 512;
+            pool.evaluate(larger);
+            assertNotEquals(original, pid(pool));
+            assertFalse(WorkerProcess.groupAlive(original));
+        }
+    }
+
     @Test(timeout = 30000) public void timeoutKillsWholeSessionAndPreservesOriginalArtifacts() throws Exception {
         Path root=temporary.newFolder().toPath();ArtifactStore store=new ArtifactStore(root.resolve("stable").toString());
         try (WorkerPoolEvaluator pool=new WorkerPoolEvaluator(store,root,root.resolve("workers"),config(1,700))) {

@@ -22,6 +22,7 @@ final class WorkerProcess {
     volatile String generation;
     volatile boolean recovering;
     volatile String lastLogKey;
+    volatile String activeHeap;
     private BufferedWriter commands;
 
     WorkerProcess(WorkerPoolConfig config, Path root, Path logsRoot) {
@@ -29,14 +30,18 @@ final class WorkerProcess {
     }
 
     synchronized void start(BooleanSupplier cancelled) throws Exception {
-        if (process != null && process.isAlive()) return;
+        start(config.heap, cancelled);
+    }
+
+    synchronized void start(String heap, BooleanSupplier cancelled) throws Exception {
+        if (process != null && process.isAlive() && heap.equals(activeHeap)) return;
         if (process != null) stop();
         lastLogKey = null;
         generation = UUID.randomUUID().toString();
         home = Files.createDirectories(root.resolve(generation));
         List<String> command = new ArrayList<String>(Arrays.asList("setsid", "--",
             Paths.get(System.getProperty("java.home"), "bin", "java").toString(),
-            "-Xms16m", "-Xmx"+config.heap, "-XX:+UseG1GC", "-XX:ActiveProcessorCount=1",
+            "-Xms16m", "-Xmx"+heap, "-XX:+UseG1GC", "-XX:ActiveProcessorCount=1",
             "-Djava.library.path="+System.getProperty("java.library.path"),
             "-cp", System.getProperty("java.class.path"), config.workerMain,
             home.toString(), logsRoot.toString()));
@@ -48,6 +53,7 @@ final class WorkerProcess {
         builder.environment().put("PROM_MAX_CONCURRENT_EVALUATIONS", "1");
         builder.environment().put("PROM_EVALUATION_ISOLATION_POLICY", "isolated-jvm-pool-v1");
         process = builder.start();
+        activeHeap = heap;
         try {
             pid = processId(process);
             commands = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
@@ -132,7 +138,7 @@ final class WorkerProcess {
             }
             System.err.println("worker_stopped generation="+generation+" pid="+ownedPid);
             if (commands != null) commands.close();
-            process = null; commands = null; pid = 0;
+            process = null; commands = null; pid = 0; activeHeap = null;
             // Only this generation's uncommitted files; stable artifacts live elsewhere.
             try (java.util.stream.Stream<Path> files = Files.walk(home)) {
                 for (Path path : (Iterable<Path>) files.sorted(java.util.Comparator.reverseOrder())::iterator) {

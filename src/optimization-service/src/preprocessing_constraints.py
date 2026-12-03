@@ -19,14 +19,19 @@ class _VariantCounter:
         self.current_trace: Optional[list[str]] = None
         self.current_event_name: Optional[str] = None
         self.total_traces = 0
+        self.total_events = 0
+        self.trace_count = 0
         self.top_variant_count = 0
 
     def start(self, tag: str, attributes: Dict[str, str]) -> None:
         tag = tag.rsplit("}", 1)[-1]
         name = None
         if tag == "trace":
+            self.trace_count += 1
             self.current_trace = []
         elif tag == "event":
+            if self.current_trace is not None:
+                self.total_events += 1
             self.current_event_name = None
         elif tag == "string" and self.stack and self.stack[-1][0] == "event":
             if attributes.get("key") == "concept:name":
@@ -68,6 +73,9 @@ def _file_identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
 class XesProfile:
     sha256: str
     variant_minimum: int | None
+    size_bytes: int = 0
+    event_count: int = 0
+    trace_count: int = 0
 
 
 def read_xes_profile(log_path: str) -> XesProfile | None:
@@ -83,7 +91,8 @@ def read_xes_profile(log_path: str) -> XesProfile | None:
 def _read_xes_profile(
     path: Path, identity: tuple[int, int, int, int, int],
 ) -> XesProfile:
-    parser = ET.XMLParser(target=_VariantCounter())
+    counter = _VariantCounter()
+    parser = ET.XMLParser(target=counter)
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         if _file_identity(os.fstat(stream.fileno())) != identity:
@@ -93,7 +102,7 @@ def _read_xes_profile(
             parser.feed(chunk)
         if _file_identity(os.fstat(stream.fileno())) != identity:
             raise OSError(f"XES changed while reading variant bounds: {path}")
-    return XesProfile(digest.hexdigest(), parser.close())
+    return XesProfile(digest.hexdigest(), parser.close(), identity[2], counter.total_events, counter.trace_count)
 
 
 def _variant_filter_min_keep_threshold(log_path: str) -> Optional[int]:

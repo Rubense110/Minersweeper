@@ -362,6 +362,12 @@ export default function ResultsPage() {
                 ? job.request.metrics.join(', ')
                 : 'default'}
             </p>
+            {job.worker_resources && <p>
+              <strong>Automatic workers:</strong> {job.worker_resources.workers}
+              {' · '}{job.worker_resources.worker_heap_mib != null
+                ? `${job.worker_resources.worker_heap_mib} MiB`
+                : job.worker_resources.pool_heap} per JVM
+            </p>}
             <p>
               <strong>Seed:</strong> {job.request?.discover?.seed ?? '-'}
             </p>

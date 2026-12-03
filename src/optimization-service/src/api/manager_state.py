@@ -96,6 +96,8 @@ def public_job(job: Dict[str, Any]) -> Dict[str, Any]:
         "request": job["request"],
         "progress": public_progress(job),
     }
+    if job.get("worker_resources"):
+        output["worker_resources"] = job["worker_resources"]
     if job["status"] == "completed":
         result = job.get("result") or {}
         output["result_summary"] = result_summary(result)

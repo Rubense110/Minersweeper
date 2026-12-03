@@ -52,6 +52,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
 
     @Override public EvaluationResult evaluate(PipelineRequest request) throws Exception {
         if (request.request_id == null || request.request_id.trim().isEmpty()) request.request_id = UUID.randomUUID().toString();
+        String heap = requestedHeap(request.worker_heap_mib);
         String key = key(request.experiment_id, request.request_id);
         Task task;
         boolean owner;
@@ -66,7 +67,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         }
         if (!owner) return await(task);
         try {
-            EvaluationResult result = execute(request, task);
+            EvaluationResult result = execute(request, task, heap);
             task.result.complete(result); return result;
         } catch (Exception error) {
             task.result.completeExceptionally(error); throw error;
@@ -80,7 +81,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         }
     }
 
-    private EvaluationResult execute(PipelineRequest request, Task task) throws Exception {
+    private EvaluationResult execute(PipelineRequest request, Task task, String heap) throws Exception {
         if (!admission.tryAcquire()) throw new Unavailable("Isolated evaluation queue is full", null);
         WorkerProcess worker = null;
         boolean reusable = true;
@@ -89,11 +90,11 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
             long deadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.queueMs);
             while (worker == null) {
                 checkAvailable(); checkCancelled(task);
-                worker = pollIdle(logKey);
+                worker = pollIdle(logKey, heap);
                 if (worker == null && System.nanoTime()>=deadline) throw new Unavailable("Isolated evaluator admission timed out", null);
             }
             try {
-                worker.start(() -> task.cancelled || closed);
+                worker.start(heap, () -> task.cancelled || closed);
                 cleanCaches(worker, task);
                 checkCancelled(task);
                 WorkerProtocol.Command command = new WorkerProtocol.Command(); command.request = request;
@@ -156,11 +157,23 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         }
     }
 
-    private WorkerProcess pollIdle(String logKey) throws InterruptedException {
+    private String requestedHeap(Integer mib) {
+        if (mib == null) return config.heap;
+        if (!config.adaptiveHeap || mib < 256 || mib * ResourceSizing.MIB > WorkerPoolConfig.parseMemory(config.heap))
+            throw new IllegalArgumentException("Requested worker heap is outside the adaptive pool budget");
+        return mib + "m";
+    }
+
+    private WorkerProcess pollIdle(String logKey, String heap) throws InterruptedException {
         // Favor a warm worker only when it is available now. Busy workers never delay admission.
         if (config.workers > 1) {
             for (WorkerProcess worker : idle) {
-                if (logKey.equals(worker.lastLogKey) && idle.remove(worker)) return worker;
+                if (heap.equals(worker.activeHeap) && logKey.equals(worker.lastLogKey) && idle.remove(worker)) return worker;
+            }
+        }
+        if (config.adaptiveHeap) {
+            for (WorkerProcess worker : idle) {
+                if (heap.equals(worker.activeHeap) && idle.remove(worker)) return worker;
             }
         }
         return idle.poll(20, TimeUnit.MILLISECONDS);
@@ -172,7 +185,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
             worker.stop();
             replacements.incrementAndGet();
             // Do not resurrect a worker just to satisfy a cancelled experiment.
-            if (!task.cancelled && !closed) worker.start(() -> task.cancelled || closed);
+            if (!config.adaptiveHeap && !task.cancelled && !closed) worker.start(() -> task.cancelled || closed);
         } catch (ExperimentCancelledException cancelled) {
             // Startup already terminated its process before propagating cancellation.
         } catch (Exception error) {
@@ -239,11 +252,13 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         for (WorkerProcess worker : workers) {
             Map<String,Object> state = new LinkedHashMap<String,Object>();
             state.put("generation",worker.generation); state.put("pid",worker.pid);
+            state.put("heap", worker.activeHeap);
             state.put("state",worker.recovering ? "recovering" : (idle.contains(worker) ? "available" : "busy"));
             states.add(state);
         }
         result.put("worker_states",states);
-        result.put("worker_heap",config.heap); result.put("worker_processors",1);
+        result.put("worker_heap",config.heap);
+        result.put("adaptive_worker_heap", config.adaptiveHeap); result.put("worker_processors",1);
         result.put("effective_cpus", config.effectiveCpus);
         result.put("effective_memory_limit_bytes", config.effectiveMemoryBytes);
         result.put("sizing_profile", config.sizingProfile);

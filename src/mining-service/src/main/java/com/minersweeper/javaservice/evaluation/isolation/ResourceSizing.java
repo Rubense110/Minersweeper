@@ -9,7 +9,7 @@ import java.lang.management.ManagementFactory;
 public final class ResourceSizing {
     public static final long MIB = 1024L * 1024L;
     public static final long GIB = 1024L * MIB;
-    public static final String PROFILE = "theoretical-conservative-v1";
+    public static final String PROFILE = "bounded-adaptive-pool-v2";
 
     public static final class Limits {
         public final int cpus;
@@ -95,19 +95,21 @@ public final class ResourceSizing {
             + limits.memoryBytes / MIB + " MiB; coordinator, other-service reserve and process margin require "
             + (coordinatorHeapBytes + coordinatorNativeBytes + otherServicesReserveBytes + processMargin) / MIB + " MiB");
 
-        int cpuWorkers = Math.max(1, limits.cpus - 1); // leave one CPU for ProM, HTTP and the runtime
+        // Keep capacity for coordinator, optimizer, GC and scheduling contention.
+        int cpuWorkers = Math.max(1, limits.cpus / 2);
         int workers = requestedWorkers > 0 ? requestedWorkers : Math.min(Math.min(cpuWorkers, 32), Math.max(1, concurrentEvaluationLimit));
         if (requestedWorkers <= 0 && requestedHeapBytes != null) {
             workers = Math.min(workers, (int)(available / (requestedHeapBytes + workerNativeBytes)));
         } else if (requestedWorkers <= 0) {
-            workers = Math.min(workers, (int)(available / (256L * MIB + workerNativeBytes)));
+            // Reserve room for heavy logs before increasing concurrency.
+            workers = (int)Math.min(workers, Math.max(1L, available / (3L * GIB + workerNativeBytes)));
         }
         if (workers < 1) throw new IllegalArgumentException("Insufficient memory for one worker: detected "
             + limits.memoryBytes / MIB + " MiB; minimum required "
             + (coordinatorHeapBytes + coordinatorNativeBytes + processMargin + workerNativeBytes +
                 otherServicesReserveBytes + (requestedHeapBytes == null ? 256L * MIB : requestedHeapBytes)) / MIB + " MiB");
 
-        long heap = requestedHeapBytes == null ? Math.min(GIB, available / workers - workerNativeBytes) : requestedHeapBytes;
+        long heap = requestedHeapBytes == null ? available / workers - workerNativeBytes : requestedHeapBytes;
         if (heap < 256L * MIB) throw new IllegalArgumentException("Insufficient memory for a 256 MiB worker heap: detected "
             + limits.memoryBytes / MIB + " MiB; minimum required "
             + (coordinatorHeapBytes + coordinatorNativeBytes + otherServicesReserveBytes + processMargin + workerNativeBytes + 256L * MIB) / MIB + " MiB");
@@ -116,7 +118,7 @@ public final class ResourceSizing {
 
         String reason = "workers=" + workers + " limited by "
             + (requestedWorkers > 0 ? "manual override" : (workers == cpuWorkers ? "CPU headroom" : "memory or concurrent-evaluation limit"))
-            + "; heap=" + (heap / MIB) + " MiB " + (requestedHeapBytes != null ? "manual override" : "conservative 1 GiB ceiling")
+            + "; heap=" + (heap / MIB) + " MiB " + (requestedHeapBytes != null ? "manual override" : "adaptive per-slot heap ceiling")
             + "; reserved coordinator heap=" + (coordinatorHeapBytes / MIB) + " MiB, coordinator native="
             + (coordinatorNativeBytes / MIB) + " MiB, worker native=" + (workerNativeBytes / MIB)
             + " MiB each, other services=" + (otherServicesReserveBytes / MIB) + " MiB, process margin="

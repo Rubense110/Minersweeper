@@ -215,17 +215,15 @@ The main knobs are:
 - `PROM_WORKER_XMX`: worker maximum heap (default `8g`)
 - `PROM_JAVA_XMX`: maximum JVM heap, which should stay below the container limit
 
-Automatic startup sizing is opt-in: set both `PROM_WORKER_COUNT=auto` and
-`PROM_WORKER_XMX=auto`. It reads the effective CPU and memory limits, leaves one
-CPU for the ProM process and HTTP service, reserves coordinator and per-worker
-non-heap memory, and reports the limiting values at `/health`. The conservative
-theoretical profile is not a performance-certified profile for any XES log. The
-profile accounts for the coordinator, each worker JVM's non-heap reserve, other
-host services when needed, and a process margin. Numeric manual overrides are
-preserved but rejected if their combined budget exceeds the detected memory limit. The
-Run page's Automatic worker mode uses the worker count from that same report;
-Manual mode and numeric Compose overrides remain available. Automatic mode is
-not the default until current-reader campaigns establish certified profiles.
+Automatic sizing is opt-in. Set `PROM_WORKER_COUNT=auto` and
+`PROM_WORKER_XMX=auto`, and the Run page will offer Automatic workers by default. Manual mode remains available.
+ProM reserves a fixed maximum per pool slot based on the deployment's CPU and
+memory. For token replay, the optimizer estimates a smaller per-job heap from
+XES bytes, events and traces during the existing XES scan. No catalog keyed by
+log name is required. Estimates are provisional and capped by ProM's reserved
+budget. The job reports the chosen limit and concurrency in its optimizer
+configuration. Numeric heap settings keep the pool fixed and manual jobs
+continue to use the configured pool's default heap.
 
 Defaults are a 256 MiB coordinator heap, one reusable worker JVM with a 16 MiB
 initial / 8 GiB maximum heap, and a 10 GiB container memory limit with swap disabled. Existing `.env` settings override

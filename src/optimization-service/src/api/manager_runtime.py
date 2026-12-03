@@ -17,6 +17,7 @@ from pareto import feasible_non_dominated
 from preprocessing_constraints import read_xes_profile
 
 from .common import LOGGER, _utc_now_iso
+from .resource_selection import select_worker_resources
 from .evaluation_trace import append_evaluation_trace
 from .manager_state import publish_event, public_progress, result_summary, update_progress
 from .provenance import configured_revision, optimizer_source_sha256
@@ -199,6 +200,10 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
     }
     event_lock = threading.Lock()
     xes_profile = read_xes_profile(config["log_path"])
+    worker_resources = None
+    if discover.get("worker_mode") == "auto":
+        worker_resources = select_worker_resources(discover, xes_profile, config.get("conformance_mode"))
+    control.raise_if_cancel_requested()
     source_sha256 = optimizer_source_sha256()
 
     def on_evaluation(event: Dict[str, Any]) -> None:
@@ -274,17 +279,21 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         observation_metrics=config.get("observation_metrics"),
         familiarity_mode=config.get("familiarity_mode", "petri"),
         xes_profile=xes_profile,
+        **({"worker_heap_mib": worker_resources["worker_heap_mib"]}
+           if worker_resources and worker_resources["worker_heap_mib"] is not None else {}),
     )
     with manager._lock:
         job = manager._jobs.get(job_id)
         if job is not None:
             job["_runtime_miner"] = miner
+            if worker_resources:
+                job["worker_resources"] = worker_resources
 
     miner.discover(
         max_evaluations=discover["max_evaluations"],
         population_size=discover["population_size"],
         n_partitions=discover["n_partitions"],
-        n_workers=discover["n_workers"],
+        n_workers=worker_resources["workers"] if worker_resources else discover["n_workers"],
         progress_callback=on_evaluation,
     )
     miner.raise_if_cancel_requested()
@@ -319,6 +328,8 @@ def execute_job(manager: Any, job_id: str, config: Dict[str, Any]) -> Dict[str, 
         previous_evaluations = evaluations_done
 
     effective_config = dict(miner.optimizer.effective_config)
+    if worker_resources:
+        effective_config["worker_resources"] = worker_resources
     effective_config.update({
         "max_evaluations": max_evaluations,
         "requested_population_size": discover.get("requested_population_size", discover["population_size"]),

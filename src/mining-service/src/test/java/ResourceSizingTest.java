@@ -10,9 +10,9 @@ public class ResourceSizingTest {
         ResourceSizing.Choice choice = ResourceSizing.choose(limits, 0, null,
             256L * ResourceSizing.MIB, 512L * ResourceSizing.MIB, 512L * ResourceSizing.MIB,
             0, 4);
-        assertEquals(4, choice.workers);
+        assertEquals(1, choice.workers);
         assertTrue(choice.heapBytes >= 256L * ResourceSizing.MIB);
-        assertTrue(choice.heapBytes <= ResourceSizing.GIB);
+        assertEquals(4608L * ResourceSizing.MIB, choice.heapBytes);
         assertTrue(choice.reason.contains("test quota"));
         assertTrue(choice.reason.contains("test cgroup"));
     }

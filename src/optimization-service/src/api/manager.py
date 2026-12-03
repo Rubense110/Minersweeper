@@ -87,7 +87,7 @@ class OptimizationJobManager:
             "worker_mode": worker_mode,
             "prom_resource_settings": ({
                 key: auto_pool[key] for key in (
-                    "workers", "worker_heap", "effective_cpus", "effective_memory_limit_bytes",
+                    "workers", "worker_heap", "adaptive_worker_heap", "effective_cpus", "effective_memory_limit_bytes",
                     "effective_evaluation_workers",
                     "sizing_profile", "sizing_profile_certified", "sizing_reason",
                     "coordinator_heap_bytes", "coordinator_native_reserve_bytes",

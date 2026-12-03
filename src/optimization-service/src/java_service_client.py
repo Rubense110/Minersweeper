@@ -32,6 +32,7 @@ class ProMServiceClient:
         cancel_endpoint_template: str = "/experiments/{experiment_id}/cancel",
         cancel_evaluation_endpoint_template: str = "/experiments/{experiment_id}/evaluations/{request_id}/cancel",
         log_sha256: Optional[str] = None,
+        worker_heap_mib: Optional[int] = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.endpoint = endpoint
@@ -40,6 +41,7 @@ class ProMServiceClient:
         self._execution_control = None
         self.experiment_id = experiment_id
         self.log_sha256 = log_sha256
+        self.worker_heap_mib = worker_heap_mib
         self.conformance_mode = (conformance_mode or "replay-token").strip() or "replay-token"
         self.excluded_miners = tuple(excluded_miners or ())
         self.artifacts_bulk_endpoint = artifacts_bulk_endpoint
@@ -127,6 +129,8 @@ class ProMServiceClient:
             payload["conformance_mode"] = self.conformance_mode
         if self.log_sha256 is not None:
             payload["log_sha256"] = self.log_sha256
+        if self.worker_heap_mib is not None:
+            payload["worker_heap_mib"] = self.worker_heap_mib
         if self.excluded_miners:
             payload["excluded_miners"] = list(self.excluded_miners)
 
