@@ -74,7 +74,8 @@ public final class ResourceSizing {
                 if (!value.isEmpty() && !"max".equals(value)) {
                     long candidate = Long.parseLong(value);
                     if (candidate > 0 && candidate < (1L << 60)) {
-                        if (memory <= 0 || candidate < memory) {
+                        // Container-aware JVMs may already report this cgroup limit.
+                        if (candidate <= memory) {
                             memory = candidate;
                             memorySource = file;
                         }
