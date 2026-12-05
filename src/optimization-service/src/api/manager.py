@@ -58,6 +58,8 @@ class OptimizationJobManager:
         observation_metrics = normalize_metric_names(observations, allow_bpmn=True) if observations else []
         required_metrics = collect_required_metrics(metrics + observation_metrics, constraints)
         conformance_mode = payload.get("conformance_mode") or "replay-token"
+        if isinstance(conformance_mode, str):
+            conformance_mode = conformance_mode.strip().lower() or "replay-token"
         excluded_miners = payload.get("excluded_miners", ["ilp"])
         seed = _normalize_seed(payload.get("seed"))
 

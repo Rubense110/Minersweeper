@@ -97,7 +97,11 @@ class OptimizationApiTest(unittest.TestCase):
         with mock.patch("api.manager.JobStore"), mock.patch("api.manager.threading.Thread"), \
              mock.patch("api.manager.requests.get", return_value=response):
             manager = OptimizationJobManager("http://prom:7070", "unused", 30)
-            job = manager.submit({"log_path": "dummy.xes", "worker_mode": "auto", "n_workers": 1})
+            job = manager.submit({
+                "log_path": "dummy.xes", "worker_mode": "auto", "n_workers": 1,
+                "conformance_mode": "  RePLAY-TOKEN  ",
+            })
+        self.assertEqual("replay-token", job["request"]["conformance_mode"])
         discover = job["request"]["discover"]
         self.assertEqual(3, discover["requested_n_workers"])
         self.assertEqual("auto", discover["worker_mode"])
