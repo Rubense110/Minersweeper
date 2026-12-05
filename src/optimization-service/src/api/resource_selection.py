@@ -8,12 +8,18 @@ from preprocessing_constraints import XesProfile
 MIB = 1024 ** 2
 
 
+def automatic_worker_limit(available_workers: int, effective_cpus: int | None) -> int:
+    if not effective_cpus:
+        return available_workers
+    return min(available_workers, max(1, effective_cpus // 2))
+
+
 def select_worker_resources(
     discover: dict[str, Any], xes: XesProfile | None, conformance_mode: str | None,
 ) -> dict[str, Any]:
     pool = discover["prom_resource_settings"]
-    cpu_limit = max(1, (pool.get("effective_cpus") or 2 * discover["n_workers"]) // 2)
-    max_parallel = min(cpu_limit, discover["n_workers"], discover["max_evaluations"])
+    worker_limit = automatic_worker_limit(discover["n_workers"], pool.get("effective_cpus"))
+    max_parallel = min(worker_limit, discover["max_evaluations"])
     # A null population is derived from the reference directions by NSGA-III.
     population_size = discover["population_size"]
     if population_size is not None:

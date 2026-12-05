@@ -6,7 +6,8 @@ import os
 from flask import Blueprint, jsonify
 import requests
 
-from .common import _list_logs_in_root, _logical_cpu_count, _to_int
+from .common import _list_logs_in_root, _normalize_n_workers
+from .resource_selection import automatic_worker_limit
 
 
 bp = Blueprint("optimization_system", __name__)
@@ -34,9 +35,10 @@ def resource_settings() -> Any:
         payload = response.json()
         if payload.get("mode") != "isolated-jvm-pool-v1":
             raise ValueError("unsupported ProM worker pool")
-        payload["effective_evaluation_workers"] = min(
-            int(payload["workers"]), max(1, _to_int(os.getenv("OPT_MAX_EVALUATION_WORKERS"), 4)),
-            _logical_cpu_count(),
+        available_workers = _normalize_n_workers(int(payload["workers"]))
+        payload["effective_evaluation_workers"] = available_workers
+        payload["automatic_evaluation_workers"] = automatic_worker_limit(
+            available_workers, payload.get("effective_cpus"),
         )
         return jsonify(payload)
     except (requests.RequestException, ValueError, TypeError) as error:

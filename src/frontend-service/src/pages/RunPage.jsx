@@ -100,6 +100,9 @@ export default function RunPage() {
   const [workerModePreference, setWorkerMode] = useState(null)
   const [resourceSettings, setResourceSettings] = useState(null)
   const workerMode = workerModePreference ?? (resourceSettings?.adaptive_worker_heap ? 'auto' : 'manual')
+  const automaticWorkers = resourceSettings?.automatic_evaluation_workers
+    ?? resourceSettings?.effective_evaluation_workers
+    ?? resourceSettings?.workers
   const [seed, setSeed] = useState('')
   const [conformanceMode, setConformanceMode] = useState('replay-token')
   const [familiarityMode, setFamiliarityMode] = useState('petri')
@@ -181,7 +184,7 @@ export default function RunPage() {
         throw new Error('Population size must be an integer greater than or equal to 1')
       }
       const parsedWorkers = workerMode === 'auto'
-        ? parsePositiveInt(resourceSettings?.effective_evaluation_workers ?? resourceSettings?.workers)
+        ? parsePositiveInt(automaticWorkers)
         : parsePositiveInt(nWorkers)
       if (!parsedWorkers) {
         throw new Error('Workers must be an integer greater than or equal to 1')
@@ -274,7 +277,7 @@ export default function RunPage() {
               />
             </label> : <div className="field-note" role="status">
               {resourceSettings ? <>
-                <strong>Up to {resourceSettings.effective_evaluation_workers ?? resourceSettings.workers} workers</strong>
+                <strong>Up to {automaticWorkers} workers</strong>
                 {resourceSettings.adaptive_worker_heap ? <>
                   {' · '}The app estimates the heap from your log before starting. ProM allows up to {resourceSettings.worker_heap} per worker.
                 </> : <> {' · '}ProM uses a fixed heap of {resourceSettings.worker_heap} per worker.</>}

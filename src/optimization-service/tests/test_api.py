@@ -71,15 +71,17 @@ class OptimizationApiTest(unittest.TestCase):
 
     def test_resources_returns_effective_prom_budget(self):
         payload = {"mode": "isolated-jvm-pool-v1", "workers": 3, "worker_heap": "1g",
+                   "effective_cpus": 4,
                    "sizing_profile": "theoretical-conservative-v1", "sizing_profile_certified": False}
         response = mock.Mock()
         response.json.return_value = payload
         response.raise_for_status.return_value = None
-        with mock.patch.dict(os.environ, {"JAVA_SERVICE_URL": "http://prom:7070"}), \
+        with mock.patch.dict(os.environ, {"JAVA_SERVICE_URL": "http://prom:7070", "OPT_MAX_EVALUATION_WORKERS": "4"}), \
+             mock.patch("api.common._logical_cpu_count", return_value=8), \
              mock.patch("api.system_routes.requests.get", return_value=response) as get:
             result = self.client.get("/resources")
         self.assertEqual(200, result.status_code)
-        expected = dict(payload, effective_evaluation_workers=3)
+        expected = dict(payload, effective_evaluation_workers=3, automatic_evaluation_workers=2)
         self.assertEqual(expected, result.get_json())
         get.assert_called_once_with("http://prom:7070/health", timeout=5)
 
