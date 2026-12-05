@@ -13,7 +13,11 @@ def select_worker_resources(
 ) -> dict[str, Any]:
     pool = discover["prom_resource_settings"]
     cpu_limit = max(1, (pool.get("effective_cpus") or 2 * discover["n_workers"]) // 2)
-    max_parallel = min(cpu_limit, discover["n_workers"], discover["population_size"], discover["max_evaluations"])
+    max_parallel = min(cpu_limit, discover["n_workers"], discover["max_evaluations"])
+    # A null population is derived from the reference directions by NSGA-III.
+    population_size = discover["population_size"]
+    if population_size is not None:
+        max_parallel = min(max_parallel, population_size)
     workers = max(1, max_parallel)
     choice = {
         "workers": workers,

@@ -37,6 +37,10 @@ class ResourceSelectionTests(unittest.TestCase):
         self.assertEqual(2, choice["workers"])
         self.assertIsNone(choice["worker_heap_mib"])
 
+    def test_null_population_uses_the_pool_and_evaluation_budget(self):
+        choice = select_worker_resources(self.config(population=None, count=3), None, "replay-token")
+        self.assertEqual(3, choice["workers"])
+
     def test_concurrency_scales_with_the_available_cpus(self):
         config = self.config(workers=16)
         config["prom_resource_settings"]["effective_cpus"] = 16
