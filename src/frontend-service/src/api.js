@@ -1,4 +1,4 @@
-export const API_BASE = (import.meta.env.VITE_OPTIMIZATION_API_URL || 'http://localhost:8080').replace(/\/$/, '')
+const API_BASE = (import.meta.env.VITE_OPTIMIZATION_API_URL || 'http://localhost:8080').replace(/\/$/, '')
 
 async function readJsonResponse(response) {
   const text = await response.text()
@@ -99,14 +99,6 @@ export async function downloadExperimentData(experimentId) {
 
 export async function getOptimization(jobId) {
   return request(`/optimizations/${jobId}`)
-}
-
-export async function getProgress(jobId) {
-  return request(`/optimizations/${jobId}/progress`)
-}
-
-export async function getSolutions(jobId, scope = 'pareto') {
-  return request(`/optimizations/${jobId}/solutions?scope=${encodeURIComponent(scope)}`)
 }
 
 export async function renderPetriImage(payload, format = 'svg', representation = 'petri') {

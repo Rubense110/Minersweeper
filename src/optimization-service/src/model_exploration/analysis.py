@@ -12,7 +12,7 @@ import hashlib
 import json
 import time
 
-from .importing import GRAPH_FIELDS, validate_original
+from .importing import validate_original
 from petri import validate_graph
 
 VERSION = 'structural-exploration-v1.4'

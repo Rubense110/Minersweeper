@@ -4,7 +4,6 @@ import com.minersweeper.javaservice.evaluation.conformance.ConformanceComputatio
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;

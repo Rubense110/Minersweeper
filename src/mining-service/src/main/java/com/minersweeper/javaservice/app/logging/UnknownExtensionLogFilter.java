@@ -1,5 +1,7 @@
 package com.minersweeper.javaservice.app.logging;
 
+import static com.minersweeper.javaservice.evaluation.utils.TextUtils.env;
+
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -74,14 +76,6 @@ public final class UnknownExtensionLogFilter {
             );
             return null;
         }
-    }
-
-    private static String env(String key, String fallback) {
-        String value = System.getenv(key);
-        if (value == null || value.trim().isEmpty()) {
-            return fallback;
-        }
-        return value;
     }
 
     private static boolean parseBooleanEnv(String key, boolean fallback) {

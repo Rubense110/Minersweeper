@@ -563,17 +563,6 @@ class JobStore:
             payload["population_snapshots"] = [self._serialize_population_snapshot(item) for item in snapshots]
             return payload
 
-    def get_experiment_population_snapshots(self, experiment_id: str) -> List[Dict[str, Any]]:
-        with self._session_factory() as session:
-            if session.get(Experiment, experiment_id) is None:
-                raise KeyError(experiment_id)
-            snapshots = session.execute(
-                select(PopulationSnapshot)
-                .where(PopulationSnapshot.experiment_id == experiment_id)
-                .order_by(PopulationSnapshot.snapshot_index.asc())
-            ).scalars().all()
-            return [self._serialize_population_snapshot(item) for item in snapshots]
-
     def get_experiment_solutions(self, experiment_id: str, scope: str = "all") -> List[Dict[str, Any]]:
         with self._session_factory() as session:
             experiment = session.get(Experiment, experiment_id)

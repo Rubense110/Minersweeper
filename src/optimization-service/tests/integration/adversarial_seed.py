@@ -23,7 +23,6 @@ from unittest.mock import patch
 from xml.sax.saxutils import quoteattr
 import xml.etree.ElementTree as ET
 
-import numpy as np
 import requests
 from reproduce_seed import ROOT, start_service, scientific_state, ProcessSamples
 from api.manager_runtime import execute_job

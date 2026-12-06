@@ -2,7 +2,6 @@ package com.minersweeper.javaservice.evaluation;
 
 import com.minersweeper.javaservice.app.logging.TimingTrace;
 import com.minersweeper.javaservice.api.dto.EvaluationResult;
-import com.minersweeper.javaservice.api.dto.ArtifactBulkResponse;
 import com.minersweeper.javaservice.api.dto.PipelineRequest;
 import com.minersweeper.javaservice.artifacts.ArtifactStore;
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceMetricsCalculator;
@@ -30,7 +29,6 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -247,7 +245,7 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
 
     private Exception normalizeCancellationFailure(String experimentId, String requestId, Exception error) {
         if (error instanceof ExperimentCancelledException) {
-            clearInterruptedStatus();
+            Thread.interrupted();
             return error;
         }
         if (!executionRegistry.isCancellationRequested(experimentId, requestId)) {
@@ -256,7 +254,7 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
         if (!Thread.currentThread().isInterrupted() && !isInterruptedFailure(error)) {
             return error;
         }
-        clearInterruptedStatus();
+        Thread.interrupted();
         return new ExperimentCancelledException("experiment '" + experimentId + "' cancelled");
     }
 
@@ -274,10 +272,6 @@ public class PromPipelineEvaluator implements PipelineEvaluator {
             current = current.getCause();
         }
         return false;
-    }
-
-    private static void clearInterruptedStatus() {
-        Thread.interrupted();
     }
 
     private DiscoveryArtifact discoverModel(PluginContext context, XLog log, PipelineRequest request) throws Exception {

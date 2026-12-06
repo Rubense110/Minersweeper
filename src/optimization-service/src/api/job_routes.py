@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
-from .common import _TERMINAL_JOB_STATUSES, _to_bool
+from .common import _TERMINAL_JOB_STATUSES
 from .dependencies import get_manager
 
 

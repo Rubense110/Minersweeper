@@ -10,10 +10,6 @@ INDUCTIVE_PARAMS = parameters({
     'use_multithreading': parameter('bool', default=True, prom_field='MiningParametersAbstract.isUseMultithreading', optimize=False),
 })
 
-INDUCTIVE_COMMON_PARAMS = ["is_debug", "use_multithreading"]
-
-INDUCTIVE_NOISE_PARAMS = ["noise_threshold"]
-
 INDUCTIVE_VARIANTS = [
     VariantSpec(
         'im',

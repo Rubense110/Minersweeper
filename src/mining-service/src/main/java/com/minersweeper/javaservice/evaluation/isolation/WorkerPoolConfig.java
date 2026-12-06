@@ -1,5 +1,6 @@
 package com.minersweeper.javaservice.evaluation.isolation;
 
+import static com.minersweeper.javaservice.evaluation.utils.TextUtils.envTrimmed;
 
 /** All budgets belong to the mining service, not to callers or campaign clients. */
 public final class WorkerPoolConfig {
@@ -41,14 +42,14 @@ public final class WorkerPoolConfig {
     }
 
     public static WorkerPoolConfig fromEnvironment() {
-        String workerCountSetting = env("PROM_WORKER_COUNT", "1");
-        String workerHeapSetting = env("PROM_WORKER_XMX", "8g");
+        String workerCountSetting = envTrimmed("PROM_WORKER_COUNT", "1");
+        String workerHeapSetting = envTrimmed("PROM_WORKER_XMX", "8g");
         ResourceSizing.Limits limits = ResourceSizing.detect();
-        long coordinatorHeap = parseMemory(env("PROM_COORDINATOR_XMX", "256m"));
-        long workerNative = parseMemory(env("PROM_WORKER_NATIVE_RESERVE", "1g"));
-        long coordinatorNative = parseMemory(env("PROM_COORDINATOR_NATIVE_RESERVE", "512m"));
+        long coordinatorHeap = parseMemory(envTrimmed("PROM_COORDINATOR_XMX", "256m"));
+        long workerNative = parseMemory(envTrimmed("PROM_WORKER_NATIVE_RESERVE", "1g"));
+        long coordinatorNative = parseMemory(envTrimmed("PROM_COORDINATOR_NATIVE_RESERVE", "512m"));
         long otherServicesReserve = limits.memorySource.startsWith("/sys/fs/cgroup/")
-            ? 0 : parseMemory(env("PROM_OTHER_SERVICES_RESERVE", "2g"));
+            ? 0 : parseMemory(envTrimmed("PROM_OTHER_SERVICES_RESERVE", "2g"));
         boolean autoWorkers = "auto".equalsIgnoreCase(workerCountSetting);
         boolean autoHeap = "auto".equalsIgnoreCase(workerHeapSetting);
         ResourceSizing.Choice choice = null;
@@ -99,7 +100,6 @@ public final class WorkerPoolConfig {
         return result;
     }
 
-    private static int integer(String name, int fallback) { return Integer.parseInt(env(name, Integer.toString(fallback))); }
-    private static long seconds(String name, int fallback) { return Math.multiplyExact(Long.parseLong(env(name, Integer.toString(fallback))), 1000L); }
-    private static String env(String name, String fallback) { String v = System.getenv(name); return v == null || v.trim().isEmpty() ? fallback : v.trim(); }
+    private static int integer(String name, int fallback) { return Integer.parseInt(envTrimmed(name, Integer.toString(fallback))); }
+    private static long seconds(String name, int fallback) { return Math.multiplyExact(Long.parseLong(envTrimmed(name, Integer.toString(fallback))), 1000L); }
 }

@@ -8,9 +8,8 @@ import uuid
 from typing import Any, Dict, List, Tuple
 import requests
 
-from execution_control import ExecutionControl, JobCancelled
+from execution_control import ExecutionControl
 from job_store import JobStore
-from java_service_client import ProMServiceClient
 from model_selection import select_weighted_model
 from optimization_defaults import DEFAULT_MAX_EVALUATIONS, DEFAULT_N_PARTITIONS, DEFAULT_POPULATION_SIZE, normalize_population_size
 from constraints import collect_required_metrics, normalize_metric_names
@@ -18,8 +17,8 @@ from familiarity import familiarity_constraints, normalize_familiarity_mode
 
 from .common import LOGGER, _logical_cpu_count, _normalize_log_path, _normalize_n_workers, _to_int, _utc_now_iso
 from .manager_persistence import persist_completed_experiment
-from .manager_runtime import cleanup_cancelled_experiment, execute_job, finalize_cancelled_job, request_java_experiment_cancel, run_job
-from .manager_state import publish_event, public_job, public_progress, subscribe_events, unsubscribe_events, update_progress
+from .manager_runtime import finalize_cancelled_job, request_java_experiment_cancel, run_job
+from .manager_state import publish_event, public_job, public_progress, subscribe_events, unsubscribe_events
 from .serialization import _build_experiment_export_archive
 
 
@@ -143,8 +142,8 @@ class OptimizationJobManager:
                 raise ValueError("optimization job queue is full")
             self._jobs[job_id] = job
 
-        self._publish_event(job_id, "status_changed", {"job_id": job_id, "status": "queued"})
-        self._publish_event(job_id, "progress", self._public_progress(job))
+        publish_event(self, job_id, "status_changed", {"job_id": job_id, "status": "queued"})
+        publish_event(self, job_id, "progress", public_progress(job))
 
         worker = threading.Thread(target=self._run_job, args=(job_id,), daemon=True)
         worker.start()
@@ -159,7 +158,7 @@ class OptimizationJobManager:
             discover_cfg["n_workers"],
             discover_cfg["seed"],
         )
-        return self._public_job(job)
+        return public_job(job)
 
     def cancel(self, job_id: str) -> Dict[str, Any]:
         with self._lock:
@@ -171,7 +170,7 @@ class OptimizationJobManager:
             if status in {"completed", "failed"}:
                 raise RuntimeError(f"job '{job_id}' cannot be cancelled from state '{status}'")
             if status == "cancelled":
-                return self._public_job(job)
+                return public_job(job)
 
             control = job["_control"]
             control.request_cancel()
@@ -181,14 +180,14 @@ class OptimizationJobManager:
             if status == "queued":
                 job["status"] = "cancelled"
                 job["finished_at"] = _utc_now_iso()
-                payload = self._public_job(job)
+                payload = public_job(job)
             else:
                 job["status"] = "cancelling"
-                payload = self._public_job(job)
+                payload = public_job(job)
 
         if status == "queued":
-            self._publish_event(job_id, "status_changed", {"job_id": job_id, "status": "cancelled"})
-            self._publish_event(job_id, "progress", self.get_progress(job_id))
+            publish_event(self, job_id, "status_changed", {"job_id": job_id, "status": "cancelled"})
+            publish_event(self, job_id, "progress", self.get_progress(job_id))
             return payload
 
         if runtime_miner is not None:
@@ -197,9 +196,9 @@ class OptimizationJobManager:
             except Exception:
                 LOGGER.warning("job cancel local interrupt failed job_id=%s", job_id, exc_info=True)
 
-        self._request_java_experiment_cancel(job_id, request_data)
-        self._publish_event(job_id, "status_changed", {"job_id": job_id, "status": "cancelling"})
-        self._publish_event(job_id, "progress", self.get_progress(job_id))
+        request_java_experiment_cancel(self, job_id, request_data)
+        publish_event(self, job_id, "status_changed", {"job_id": job_id, "status": "cancelling"})
+        publish_event(self, job_id, "progress", self.get_progress(job_id))
         return payload
 
     def _run_job(self, job_id: str) -> None:
@@ -213,15 +212,6 @@ class OptimizationJobManager:
         finally:
             self._job_slots.release()
 
-    def _execute(self, job_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
-        return execute_job(self, job_id, config)
-
-    def _request_java_experiment_cancel(self, job_id: str, request_data: Dict[str, Any]) -> None:
-        request_java_experiment_cancel(self, job_id, request_data)
-
-    def _cleanup_cancelled_experiment(self, job_id: str, request_data: Dict[str, Any]) -> None:
-        cleanup_cancelled_experiment(self, job_id, request_data)
-
     def _finalize_cancelled_job(self, job_id: str) -> None:
         finalize_cancelled_job(self, job_id)
 
@@ -233,18 +223,18 @@ class OptimizationJobManager:
             job = self._jobs.get(job_id)
             if not job:
                 raise KeyError(job_id)
-            return self._public_job(job)
+            return public_job(job)
 
     def get_progress(self, job_id: str) -> Dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
             if not job:
                 raise KeyError(job_id)
-            return self._public_progress(job)
+            return public_progress(job)
 
     def list_jobs(self) -> List[Dict[str, Any]]:
         with self._lock:
-            items = [self._public_job(job) for job in self._jobs.values()]
+            items = [public_job(job) for job in self._jobs.values()]
         items.sort(key=lambda item: item["created_at"], reverse=True)
         return items
 
@@ -329,20 +319,6 @@ class OptimizationJobManager:
 
     def unsubscribe_events(self, job_id: str, listener: queue.Queue) -> None:
         unsubscribe_events(self, job_id, listener)
-
-    def _update_progress(self, job_id: str, evaluations_done: int) -> None:
-        update_progress(self, job_id, evaluations_done)
-
-    def _publish_event(self, job_id: str, event_name: str, data: Dict[str, Any]) -> None:
-        publish_event(self, job_id, event_name, data)
-
-    @staticmethod
-    def _public_job(job: Dict[str, Any]) -> Dict[str, Any]:
-        return public_job(job)
-
-    @staticmethod
-    def _public_progress(job: Dict[str, Any]) -> Dict[str, Any]:
-        return public_progress(job)
 
 
 def _normalize_metric_names(raw_metrics: Any) -> List[str]:

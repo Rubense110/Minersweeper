@@ -4,8 +4,6 @@ from __future__ import annotations
 from collections import Counter
 
 
-NORMALIZED_VERSION = "bpmn-routing-v2-pm4py-2.7.11.13"
-
 STRUCTURAL_METRICS = (
     "nodes",
     "tasks",

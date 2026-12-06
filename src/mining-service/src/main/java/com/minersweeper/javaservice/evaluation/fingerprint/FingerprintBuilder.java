@@ -5,6 +5,7 @@ import java.util.TreeMap;
 import java.util.List;
 
 import com.minersweeper.javaservice.api.dto.PipelineRequest;
+import static com.minersweeper.javaservice.evaluation.utils.TextUtils.safe;
 
 public class FingerprintBuilder {
     
@@ -58,9 +59,5 @@ public class FingerprintBuilder {
         }
         TreeMap<String, Object> sorted = new TreeMap<String, Object>(map);
         return sorted.toString();
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value.trim();
     }
 }

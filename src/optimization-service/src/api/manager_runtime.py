@@ -12,7 +12,6 @@ from typing import Any, Dict
 
 from execution_control import JobCancelled, EvaluationTerminationUnconfirmed, ReproducibilityError, EvaluationInfrastructureError
 from java_service_client import ProMServiceClient
-from parameters.miners import MINER_CATALOG
 from pareto import feasible_non_dominated
 from preprocessing_constraints import read_xes_profile
 

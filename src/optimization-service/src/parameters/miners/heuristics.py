@@ -34,8 +34,6 @@ HEURISTICS_PARAMS = parameters({
     'check_best_against_l2l': parameter('bool', default=True, prom_field='HeuristicsMinerSettings.checkBestAgainstL2L'),
 })
 
-HEURISTICS_PARAM_NAMES = list(HEURISTICS_PARAMS.keys())
-
 HEURISTICS_VARIANTS = [
     VariantSpec('hm', 'Heuristics Miner', prom_ref='HeuristicsMiner', parameters=list(HEURISTICS_PARAMS)),
     VariantSpec(

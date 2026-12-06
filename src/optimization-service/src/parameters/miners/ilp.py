@@ -28,8 +28,6 @@ ILP_PARAMS = parameters({
     'fitness': parameter('float', bounds=(0.0, 1.0), default=0.0, prom_field='PetriNetVariableFitnessILPModelSettings.fitness'),
 })
 
-ILP_COMMON_PARAMS = ["solver_type", "license_dir"]
-
 ILP_VARIANTS = [
     VariantSpec(
         'petri_net',

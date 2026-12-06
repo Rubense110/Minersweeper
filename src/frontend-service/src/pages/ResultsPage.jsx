@@ -12,9 +12,9 @@ function hasAnyMetric(solution) {
   return solution && solution.metrics && Object.keys(solution.metrics).length > 0
 }
 
-function formatMetricValue(value) {
+function formatMetricValue(value, digits = 6) {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return Number(value.toFixed(6)).toString()
+    return Number(value.toFixed(digits)).toString()
   }
   return String(value)
 }
@@ -147,13 +147,6 @@ function formatRuntime(value) {
     return `${value} ms`
   }
   return '-'
-}
-
-function formatObjectiveValue(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return Number(value.toFixed(8)).toString()
-  }
-  return String(value)
 }
 
 function clampSliderValue(value) {
@@ -541,7 +534,7 @@ export default function ResultsPage() {
                         <p>
                           <strong>Scope:</strong> Pareto front · <strong>Candidates considered:</strong>{' '}
                           {modelSelectionResult.candidate_count ?? 0} · <strong>Scalarized objective:</strong>{' '}
-                          <code>{formatObjectiveValue(modelSelectionResult.scalarized_objective)}</code>
+                          <code>{formatMetricValue(modelSelectionResult.scalarized_objective, 8)}</code>
                         </p>
                         <p>
                           <strong>Normalized weights:</strong>{' '}
@@ -641,7 +634,7 @@ export default function ResultsPage() {
                         {group.uniquePipelines === 1 ? '' : 's'} · best runtime: {formatRuntime(group.best?.runtimeMs)}
                       </div>
                       <div className="small muted mono">
-                        [{group.objectives.map((value) => formatObjectiveValue(value)).join(', ')}]
+                        [{group.objectives.map((value) => formatMetricValue(value, 8)).join(', ')}]
                       </div>
                       {metricEntries.length > 0 ? (
                         <div className="solution-metric-lines">
@@ -671,7 +664,7 @@ export default function ResultsPage() {
 
                     <p className="small muted" style={{ marginTop: 0 }}>
                       <strong>Group objectives:</strong>{' '}
-                      <code>[{selectedGroup.objectives.map((value) => formatObjectiveValue(value)).join(', ')}]</code>
+                      <code>[{selectedGroup.objectives.map((value) => formatMetricValue(value, 8)).join(', ')}]</code>
                     </p>
 
                     <ParetoFrontScatter

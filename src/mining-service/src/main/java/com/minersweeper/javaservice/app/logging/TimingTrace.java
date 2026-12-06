@@ -1,13 +1,15 @@
 package com.minersweeper.javaservice.app.logging;
 
+import static com.minersweeper.javaservice.evaluation.utils.TextUtils.envTrimmed;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class TimingTrace {
-    private static final boolean ENABLED = Boolean.parseBoolean(env("PROM_TIMING_ENABLED", "false"));
-    private static final long SLOW_THRESHOLD_MS = parseLong(env("PROM_TIMING_SLOW_MS", "0"), 0L);
+    private static final boolean ENABLED = Boolean.parseBoolean(envTrimmed("PROM_TIMING_ENABLED", "false"));
+    private static final long SLOW_THRESHOLD_MS = parseLong(envTrimmed("PROM_TIMING_SLOW_MS", "0"), 0L);
     private static final AtomicLong TRACE_SEQUENCE = new AtomicLong(0L);
 
     private final String traceId;
@@ -114,14 +116,6 @@ public final class TimingTrace {
             appendField(line, entry.getKey(), String.valueOf(entry.getValue()));
         }
         System.err.println("[EVAL] " + line.toString());
-    }
-
-    private static String env(String key, String fallback) {
-        String value = System.getenv(key);
-        if (value == null || value.trim().isEmpty()) {
-            return fallback;
-        }
-        return value.trim();
     }
 
     private static long parseLong(String value, long fallback) {

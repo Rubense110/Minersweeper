@@ -8,7 +8,6 @@ import com.minersweeper.javaservice.evaluation.ExperimentExecutionRegistry;
 import com.minersweeper.javaservice.evaluation.PromPipelineEvaluator;
 import java.lang.reflect.Method;
 import java.nio.channels.ClosedByInterruptException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.Test;
 import org.junit.Rule;

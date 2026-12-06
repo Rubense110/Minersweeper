@@ -9,6 +9,7 @@ import zipfile
 from typing import Any, Dict, List
 
 from pareto import feasible_non_dominated_evaluation_ids, is_feasible_solution
+from .common import _to_int_or_none
 
 
 def _compact_pipeline_for_storage(pipeline: Any) -> Dict[str, Any]:
@@ -225,12 +226,3 @@ def _build_experiment_export_archive(
         experiment_name=_safe_filename_part(experiment.get("experiment_name"), "data"),
     )
     return zip_buffer.getvalue(), filename
-
-
-def _to_int_or_none(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None

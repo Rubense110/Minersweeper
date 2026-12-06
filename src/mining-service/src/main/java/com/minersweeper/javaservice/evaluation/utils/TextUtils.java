@@ -15,4 +15,14 @@ public class TextUtils {
         return text.isEmpty() ? fallback : text;
     }
 
+    public static String env(String key, String fallback) {
+        String value = System.getenv(key);
+        return (value == null || value.trim().isEmpty()) ? fallback : value;
+    }
+
+    public static String envTrimmed(String key, String fallback) {
+        String value = System.getenv(key);
+        return (value == null || value.trim().isEmpty()) ? fallback : value.trim();
+    }
+
 }

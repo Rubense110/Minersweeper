@@ -7,7 +7,6 @@ import json
 import math
 import hashlib
 import tempfile
-import unittest
 from unittest.mock import patch
 
 import exploration_fixtures as fixtures

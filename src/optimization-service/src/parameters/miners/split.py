@@ -9,8 +9,6 @@ SPLIT_PARAMS = parameters({
     'eta': parameter('float', bounds=(0.0, 1.0), default=0.5, prom_field='SplitMiner.eta'),
 })
 
-SPLIT_PARAM_NAMES = list(SPLIT_PARAMS.keys())
-
 SPLIT_VARIANTS = [
     VariantSpec('sm', 'Split Miner', prom_ref='SplitMiner', parameters=list(SPLIT_PARAMS)),
 ]

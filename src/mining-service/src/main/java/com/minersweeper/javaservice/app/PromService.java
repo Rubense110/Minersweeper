@@ -5,9 +5,9 @@ import com.minersweeper.javaservice.app.http.PromHttpHandlers;
 import com.minersweeper.javaservice.app.logging.UnknownExtensionLogFilter;
 import com.minersweeper.javaservice.artifacts.ArtifactStore;
 import com.minersweeper.javaservice.evaluation.PipelineEvaluator;
-import com.minersweeper.javaservice.evaluation.PromPipelineEvaluator;
 import com.minersweeper.javaservice.evaluation.isolation.WorkerPoolEvaluator;
 import com.minersweeper.javaservice.evaluation.isolation.WorkerPoolConfig;
+import static com.minersweeper.javaservice.evaluation.utils.TextUtils.env;
 
 import static spark.Spark.get;
 import static spark.Spark.post;
@@ -60,11 +60,6 @@ public class PromService {
         get("/experiments/:experimentId/evaluations/:requestId/status", (req, res) -> HTTP_HANDLERS.handleEvaluationStatus(req, res));
         post("/experiments/:experimentId/evaluations/:requestId/cancel", (req, res) -> HTTP_HANDLERS.handleEvaluationCancel(req, res));
         post("/experiments/:experimentId/cleanup", (req, res) -> HTTP_HANDLERS.handleCleanup(req, res));
-    }
-
-    private static String env(String key, String fallback) {
-        String value = System.getenv(key);
-        return (value == null || value.trim().isEmpty()) ? fallback : value;
     }
 
     private static PipelineEvaluator buildPipelineEvaluator() {

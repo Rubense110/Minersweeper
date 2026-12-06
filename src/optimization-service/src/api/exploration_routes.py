@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import threading
 
 from flask import Blueprint, Response, current_app, jsonify, request

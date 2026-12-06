@@ -1,6 +1,6 @@
 export const CONSTRAINT_OPERATORS = ['<=', '<', '>=', '>', '==']
 export const MAX_CONSTRAINT_DEPTH = 8
-export const MAX_CONSTRAINT_NODES = 256
+const MAX_CONSTRAINT_NODES = 256
 export const newConstraint = () => ({ metric: 'fitness', operator: '>=', value: '' })
 
 export function parseConstraints(rows) {

@@ -65,7 +65,7 @@ public final class PromHttpHandlers {
             response.discovery_metadata = evaluation.discovery_metadata;
             return HttpResponses.respondJson(res, 200, response, mapper);
         } catch (ExperimentCancelledException e) {
-            clearInterruptedStatus();
+            Thread.interrupted();
             return HttpResponses.respondError(res, 409, "experiment_cancelled", HttpResponses.buildErrorMessage(e));
         } catch (com.minersweeper.javaservice.evaluation.isolation.WorkerPoolEvaluator.Unavailable e) {
             ServerErrorLogger.log("evaluation_infrastructure_unavailable", e, verboseExceptions);
@@ -208,10 +208,6 @@ public final class PromHttpHandlers {
         } catch (Exception e) {
             return ParsedPayload.error(HttpResponses.respondError(res, 400, "invalid_json", e.getMessage()));
         }
-    }
-
-    private static void clearInterruptedStatus() {
-        Thread.interrupted();
     }
 
     private static final class ParsedPayload<T> {

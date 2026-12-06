@@ -7,9 +7,7 @@ import os
 from flask import Flask
 from flask_cors import CORS
 
-from model_selection import ModelSelectionUnavailable
-
-from .common import LOGGER, _QuietRequestHandler, _java_service_timeout_seconds, _normalize_log_path
+from .common import _QuietRequestHandler, _java_service_timeout_seconds, _normalize_log_path
 from .experiment_routes import bp as experiment_bp
 from .exploration_routes import bp as exploration_bp
 from .job_routes import bp as job_bp
@@ -50,8 +48,6 @@ def main() -> None:
 
 
 __all__ = [
-    "LOGGER",
-    "ModelSelectionUnavailable",
     "_count_failed_solutions",
     "_normalize_log_path",
     "_serialize_solution",
