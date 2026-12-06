@@ -12,61 +12,133 @@ jobs:
   optimization-tests:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: minersweeper_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d minersweeper_tests"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: "pip"
 
+      - name: Install Graphviz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends graphviz
+
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r src/optimization-service/requirements-test.txt
 
       - name: Run optimization service tests
-        run: python -m unittest discover -s optimization-service/tests -p "test_*.py" -v
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://test:test@localhost:5432/minersweeper_tests
+        run: |
+          coverage run src/optimization-service/tests/run_tests.py --require-postgres
+          coverage report
+          coverage xml
+          coverage html
+
+      - name: Verify critical test oracles on disposable mutants
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://test:test@localhost:5432/minersweeper_tests
+        run: |
+          mkdir -p .out/coverage
+          python src/optimization-service/tests/check_mutations.py > .out/coverage/mutations.json
+
+      - name: Upload Python coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-coverage
+          path: .out/coverage/
 
   java-tests:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "8"
           cache: maven
 
       - name: Install ProM dependencies
-        run: ./install_prom_jars.sh
+        run: ./tools/install_prom_jars.sh
 
       - name: Run Java service tests
-        working-directory: java-service
-        run: mvn -q test
+        working-directory: src/mining-service
+        run: mvn -q -Pcoverage test
+
+      - name: Upload Java coverage and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: java-coverage
+          path: |
+            src/mining-service/target/site/jacoco/
+            src/mining-service/target/surefire-reports/
 
   frontend-build:
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 does not support Ubuntu 26.04 (current ubuntu-latest).
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "20"
 
       - name: Install frontend dependencies
-        working-directory: frontend-service
+        working-directory: src/frontend-service
         run: npm install
 
+      - name: Test frontend helpers with coverage
+        working-directory: src/frontend-service
+        run: |
+          set -o pipefail
+          npm run test:coverage | tee node-coverage.txt
+
+      - name: Install test browser
+        working-directory: src/frontend-service
+        run: npx playwright install --with-deps chromium
+
+      - name: Test React workflows in Chromium
+        working-directory: src/frontend-service
+        run: npm run test:browser
+
+      - name: Upload browser test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-tests
+          path: |
+            src/frontend-service/node-coverage.txt
+            src/frontend-service/playwright-report/
+            src/frontend-service/test-results/
+
       - name: Build frontend
-        working-directory: frontend-service
+        working-directory: src/frontend-service
         run: npm run build
 
   compose-build:
@@ -78,7 +150,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate compose file
         run: docker compose config
