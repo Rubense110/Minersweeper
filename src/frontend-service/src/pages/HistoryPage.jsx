@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isCancelableStatus, toLocalDate } from '../experimentPresentation'
 import { cancelOptimization, deleteExperiment, listExperiments, listOptimizations } from '../api'
@@ -46,6 +46,7 @@ export default function HistoryPage() {
   const [error, setError] = useState('')
   const [cancellingId, setCancellingId] = useState('')
   const [deletingId, setDeletingId] = useState('')
+  const [query, setQuery] = useState('')
 
   useEffect(() => {
     let active = true
@@ -78,6 +79,14 @@ export default function HistoryPage() {
       active = false
     }
   }, [])
+
+  const filteredItems = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    if (!term) return items
+    return items.filter((item) =>
+      `${item.name} ${item.id} ${item.logPath} ${item.metrics.join(' ')} ${item.status}`.toLowerCase().includes(term)
+    )
+  }, [items, query])
 
   async function handleCancel(jobId) {
     setError('')
@@ -119,65 +128,153 @@ export default function HistoryPage() {
 
   return (
     <main className="page">
-      <section className="card">
-        <div className="header-row">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Archive &amp; Active Jobs</p>
           <h2>Experiment History</h2>
-          <p className="small muted">Source: {source === 'db' ? 'database' : 'in-memory jobs'}</p>
+          <p className="page-subtitle">
+            Inspect completed optimizations, monitor active runs, or open a population for structural exploration.
+          </p>
         </div>
+        <div className="inline-actions">
+          <span className="meta-pill">Source: {source === 'db' ? 'database' : 'in-memory jobs'}</span>
+          <Link className="link-button" to="/run">
+            New Experiment
+          </Link>
+        </div>
+      </div>
 
-        {loading ? <p>Loading history...</p> : null}
-        {error ? <p className="error">{error}</p> : null}
-        {!loading && !error && items.length === 0 ? <p>No saved experiments yet.</p> : null}
+      <section className="card">
+        {items.length > 0 ? (
+          <div className="history-toolbar">
+            <input
+              aria-label="Filter experiments"
+              className="history-search"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Filter by name, log, ID, or metric..."
+              type="search"
+              value={query}
+            />
+            <span className="small muted tabular-nums">
+              Showing {filteredItems.length} of {items.length} experiment{items.length === 1 ? '' : 's'}
+            </span>
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div className="live-banner">
+            <span className="spinner" aria-hidden="true" />
+            <span>Loading history...</span>
+          </div>
+        ) : null}
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        {!loading && !error && items.length === 0 ? (
+          <div className="empty-state">
+            <p>No saved experiments yet.</p>
+            <Link className="link-button" to="/run">
+              Start your first experiment
+            </Link>
+          </div>
+        ) : null}
+        {!loading && !error && items.length > 0 && filteredItems.length === 0 ? (
+          <div className="empty-state">
+            <p>No experiments match &ldquo;{query}&rdquo;.</p>
+            <button className="btn-secondary" onClick={() => setQuery('')} type="button">
+              Clear filter
+            </button>
+          </div>
+        ) : null}
 
         <div className="history-grid">
-          {items.map((item) => (
+          {filteredItems.map((item) => (
             <article className="history-card" key={item.id}>
               <div className="header-row">
                 <h3>{item.name}</h3>
                 <span className={`status-pill status-${item.status}`}>{item.status}</span>
               </div>
 
-              <p className="small muted">{item.id}</p>
-              <p><strong>Log:</strong> {item.logPath}</p>
-              <p>
-                <strong>Metrics:</strong> {item.metrics.length ? item.metrics.join(', ') : 'Default'}
-              </p>
-              <p>
-                <strong>Evaluations:</strong> {item.maxEvaluations} | <strong>Population:</strong> {item.populationSize} |{' '}
-                <strong>Workers:</strong> {item.workers} | <strong>Seed:</strong> {item.seed}
-              </p>
-              <p>
-                <strong>Solutions:</strong> {item.counts.all_solutions ?? 0} (pareto: {item.counts.pareto_solutions ?? 0})
-              </p>
-              <p className="small muted">
-                Start: {toLocalDate(item.createdAt)} | End: {toLocalDate(item.finishedAt)}
-              </p>
+              <p className="history-id">{item.id}</p>
 
-              <div className="inline-actions">
-                <Link className="link-button" to={`/results/${item.id}`}>
-                  View Results
-                </Link>
-                {source === 'db' && <Link className="link-button" to={`/experiments/${item.id}/exploration`}>Explorar población</Link>}
-                {source === 'jobs' && isCancelableStatus(item.status) ? (
-                  <button
-                    className="link-button danger"
-                    disabled={cancellingId === item.id}
-                    onClick={() => handleCancel(item.id)}
-                    type="button"
-                  >
-                    {cancellingId === item.id ? 'Cancelling...' : 'Cancel'}
-                  </button>
-                ) : null}
-                {source === 'db' ? (
-                  <button
-                    className="link-button danger"
-                    disabled={deletingId === item.id}
-                    onClick={() => handleDelete(item)}
-                    type="button"
-                  >
-                    {deletingId === item.id ? 'Deleting...' : 'Delete'}
-                  </button>
-                ) : null}
+              <div className="history-meta-list">
+                <p>
+                  <strong className="muted">Log:</strong> <span>{item.logPath}</span>
+                </p>
+                <div className="metric-chip-row" aria-label="Experiment metrics">
+                  {item.metrics.length ? (
+                    item.metrics.map((metric) => (
+                      <span className="chip chip-accent" key={metric}>
+                        {metric}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="chip">Default metrics</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="history-stats-row">
+                <div className="history-stat">
+                  <span className="history-stat-label">Evaluations</span>
+                  <span className="history-stat-val">{item.maxEvaluations}</span>
+                </div>
+                <div className="history-stat">
+                  <span className="history-stat-label">Population</span>
+                  <span className="history-stat-val">{item.populationSize}</span>
+                </div>
+                <div className="history-stat">
+                  <span className="history-stat-label">Workers</span>
+                  <span className="history-stat-val">{item.workers}</span>
+                </div>
+                <div className="history-stat">
+                  <span className="history-stat-label">Seed</span>
+                  <span className="history-stat-val">{item.seed}</span>
+                </div>
+              </div>
+
+              <div className="header-row small">
+                <span className="tabular-nums">
+                  <strong>Solutions:</strong> {item.counts.all_solutions ?? 0}{' '}
+                  <span className="pareto-tag">Pareto: {item.counts.pareto_solutions ?? 0}</span>
+                </span>
+                <span className="muted">
+                  Start: {toLocalDate(item.createdAt)} · End: {toLocalDate(item.finishedAt)}
+                </span>
+              </div>
+
+              <div className="history-card-footer">
+                <div className="inline-actions">
+                  <Link className="link-button btn-sm" to={`/results/${item.id}`}>
+                    View Results
+                  </Link>
+                  {source === 'db' && (
+                    <Link className="link-button secondary btn-sm" to={`/experiments/${item.id}/exploration`}>
+                      Explore Population
+                    </Link>
+                  )}
+                </div>
+
+                <div className="inline-actions">
+                  {source === 'jobs' && isCancelableStatus(item.status) ? (
+                    <button
+                      className="link-button danger btn-sm"
+                      disabled={cancellingId === item.id}
+                      onClick={() => handleCancel(item.id)}
+                      type="button"
+                    >
+                      {cancellingId === item.id ? 'Cancelling...' : 'Cancel'}
+                    </button>
+                  ) : null}
+                  {source === 'db' ? (
+                    <button
+                      className="btn-ghost-danger btn-sm"
+                      disabled={deletingId === item.id}
+                      onClick={() => handleDelete(item)}
+                      type="button"
+                    >
+                      {deletingId === item.id ? 'Deleting...' : 'Delete'}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </article>
           ))}

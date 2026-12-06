@@ -49,21 +49,21 @@ function PipelineSection({ title, node }) {
 
   return (
     <article className="pipeline-card">
-      <p className="small muted">{title}</p>
+      <p className="pipeline-card-title">{title}</p>
       <p>
-        <strong>Variant:</strong> {variant}
+        <strong>Variant:</strong> <code>{variant}</code>
       </p>
       {params.length > 0 ? (
         <ul className="pipeline-param-list">
           {params.map(([key, value]) => (
             <li key={key}>
-              <span>{key}</span>
+              <span className="muted">{key}</span>
               <code>{formatPipelineParamValue(value)}</code>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="small muted">No parameters</p>
+        <p className="small muted" style={{ marginTop: 6 }}>No parameters</p>
       )}
     </article>
   )
@@ -167,10 +167,10 @@ const NO_SOLUTIONS = []
 function useSelection(items, fallbackToFirst = false) {
   const [selectedId, select] = useState('')
   useEffect(() => {
-    select(previous => items.some(item => previous && item.id === previous) ? previous : items[0]?.id || '')
+    select((previous) => (items.some((item) => previous && item.id === previous) ? previous : items[0]?.id || ''))
   }, [items])
   const selected = useMemo(
-    () => items.find(item => item.id === selectedId) || (fallbackToFirst ? items[0] : null) || null,
+    () => items.find((item) => item.id === selectedId) || (fallbackToFirst ? items[0] : null) || null,
     [items, selectedId, fallbackToFirst]
   )
   return [selectedId, select, selected]
@@ -188,6 +188,7 @@ export default function ResultsPage() {
   const [modelSelectionResult, setModelSelectionResult] = useState(null)
   const [modelPetriViewMode, setModelPetriViewMode] = useState('interactive')
   const [modelFinalSelection, setModelFinalSelection] = useState({ solutionId: '', index: 0 })
+  const [copiedDigest, setCopiedDigest] = useState(false)
   const solutionDetailRef = useRef(null)
 
   const solutionGroups = useMemo(() => buildSolutionGroups(solutions), [solutions])
@@ -206,8 +207,12 @@ export default function ResultsPage() {
   }, [modelSelectionResult, solutions])
 
   const selectedFinalIndex = finalSelection.solutionId === selectedSolution?.id ? finalSelection.index : 0
-  const modelSelectedFinalIndex = modelFinalSelection.solutionId === weightedSelectedSolution?.id
-    ? modelFinalSelection.index : 0
+  const modelSelectedFinalIndex =
+    modelFinalSelection.solutionId === weightedSelectedSolution?.id ? modelFinalSelection.index : 0
+
+  useEffect(() => {
+    setCopiedDigest(false)
+  }, [selectedSolution?.id])
 
   useEffect(() => {
     setModelWeights((previous) => {
@@ -241,6 +246,17 @@ export default function ResultsPage() {
     )
   }
 
+  async function handleCopyDigest(digest) {
+    if (!digest || !navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText(digest)
+      setCopiedDigest(true)
+      setTimeout(() => setCopiedDigest(false), 1800)
+    } catch (_error) {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  }
+
   async function handleSelectModel() {
     if (!jobId || preferredMetricOrder.length === 0 || modelSelectionPending) return
 
@@ -266,11 +282,15 @@ export default function ResultsPage() {
   }
 
   const petriImage = usePetriImage(
-    selectedSolution, petriViewMode, selectedFinalIndex,
+    selectedSolution,
+    petriViewMode,
+    selectedFinalIndex,
     'No renderable Petri model for this solution.'
   )
   const modelPetriImage = usePetriImage(
-    weightedSelectedSolution, modelPetriViewMode, modelSelectedFinalIndex,
+    weightedSelectedSolution,
+    modelPetriViewMode,
+    modelSelectedFinalIndex,
     'No renderable Petri model for the selected model.'
   )
 
@@ -314,83 +334,148 @@ export default function ResultsPage() {
 
   return (
     <main className="page">
-      <section className="card">
-        <div className="header-row">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Optimization Report</p>
           <h2>Results Breakdown</h2>
-          <div className="inline-actions">
-            <Link className="link-button" to="/run">
-              New Experiment
-            </Link>
-            <Link className="link-button secondary" to="/history">
-              History
-            </Link>
-            {job?.status === 'completed' ? (
-              <button className="link-button secondary" disabled={downloadPending} onClick={handleDownloadData} type="button">
+          <p className="small muted" style={{ margin: '4px 0 0' }}>
+            ID: <code>{jobId}</code>
+          </p>
+        </div>
+        <div className="inline-actions">
+          <Link className="link-button" to="/run">
+            New Experiment
+          </Link>
+          <Link className="link-button secondary" to="/history">
+            History
+          </Link>
+          {job?.status === 'completed' ? (
+            <>
+              <Link className="link-button secondary" to={`/experiments/${jobId}/exploration`}>
+                Explore Population
+              </Link>
+              <button
+                className="link-button secondary"
+                disabled={downloadPending}
+                onClick={handleDownloadData}
+                type="button"
+              >
                 {downloadPending ? 'Preparing...' : 'Download Data'}
               </button>
-            ) : null}
-            {isCancelableStatus(job?.status) ? (
-              <button className="link-button danger" disabled={cancelPending} onClick={handleCancel} type="button">
-                {cancelPending ? 'Cancelling...' : 'Cancel'}
-              </button>
-            ) : null}
-          </div>
+            </>
+          ) : null}
+          {isCancelableStatus(job?.status) ? (
+            <button
+              className="link-button danger"
+              disabled={cancelPending}
+              onClick={handleCancel}
+              type="button"
+            >
+              {cancelPending ? 'Cancelling...' : 'Cancel'}
+            </button>
+          ) : null}
         </div>
+      </div>
 
-        <p className="small muted">
-          ID: <code>{jobId}</code>
-        </p>
-
+      <section className="card">
         {job ? (
           <div className="status-box">
-            <p>
-              <strong>Status:</strong> {job.status}
-            </p>
-            <p>
-              <strong>Experiment:</strong> {job.request?.execution_name || '-'}
-            </p>
-            <p>
-              <strong>Log:</strong> {job.request?.log_path || '-'}
-            </p>
-            <p>
-              <strong>Start:</strong> {toLocalDate(job.started_at || job.created_at)} | <strong>End:</strong>{' '}
-              {toLocalDate(job.finished_at)}
-            </p>
-            <p>
-              <strong>Metrics:</strong>{' '}
-              {Array.isArray(job.request?.metrics) && job.request.metrics.length
-                ? job.request.metrics.join(', ')
-                : 'default'}
-            </p>
-            {job.worker_resources && <p>
-              <strong>Automatic workers:</strong> {job.worker_resources.workers}
-              {' · '}{job.worker_resources.worker_heap_mib != null
-                ? `${job.worker_resources.worker_heap_mib} MiB`
-                : job.worker_resources.pool_heap} per JVM
-            </p>}
-            <p>
-              <strong>Seed:</strong> {job.request?.discover?.seed ?? '-'}
-            </p>
-
-            <p>
-              <strong>Progress:</strong>{' '}
-              {progress ? `${progress.evaluations_done}/${progress.max_evaluations} (${progress.percentage}%)` : '-'}
-            </p>
-            {progress ? (
-              <div className="progress-bar" aria-label="Optimization progress">
-                <span style={{ width: `${Math.max(0, Math.min(100, progress.percentage || 0))}%` }} />
+            <div className="status-meta-grid">
+              <div className="status-meta-item">
+                <span className="status-meta-label">Status</span>
+                <div>
+                  <span className={`status-pill status-${job.status || 'unknown'}`}>{job.status}</span>
+                </div>
               </div>
-            ) : null}
+              <div className="status-meta-item">
+                <span className="status-meta-label">Experiment</span>
+                <span className="status-meta-value">{job.request?.execution_name || '-'}</span>
+              </div>
+              <div className="status-meta-item">
+                <span className="status-meta-label">Log</span>
+                <span className="status-meta-value">{job.request?.log_path || '-'}</span>
+              </div>
+              <div className="status-meta-item">
+                <span className="status-meta-label">Seed</span>
+                <span className="status-meta-value tabular-nums">{job.request?.discover?.seed ?? '-'}</span>
+              </div>
+              <div className="status-meta-item">
+                <span className="status-meta-label">Timeline</span>
+                <span className="small muted">
+                  Start: {toLocalDate(job.started_at || job.created_at)}
+                  <br />
+                  End: {toLocalDate(job.finished_at)}
+                </span>
+              </div>
+              <div className="status-meta-item">
+                <span className="status-meta-label">Metrics</span>
+                <div className="metric-chip-row">
+                  {Array.isArray(job.request?.metrics) && job.request.metrics.length ? (
+                    job.request.metrics.map((metric) => (
+                      <span className="chip chip-accent" key={metric}>
+                        {metric}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="chip">default</span>
+                  )}
+                </div>
+              </div>
+              {job.worker_resources && (
+                <div className="status-meta-item">
+                  <span className="status-meta-label">Automatic workers</span>
+                  <span className="status-meta-value tabular-nums">
+                    {job.worker_resources.workers}
+                    {' · '}
+                    {job.worker_resources.worker_heap_mib != null
+                      ? `${job.worker_resources.worker_heap_mib} MiB`
+                      : job.worker_resources.pool_heap}{' '}
+                    per JVM
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="progress-header">
+                <strong>Progress</strong>
+                <span className="small muted tabular-nums">
+                  {progress ? `${progress.evaluations_done}/${progress.max_evaluations} (${progress.percentage}%)` : '-'}
+                </span>
+              </div>
+              {progress ? (
+                <div className="progress-bar" aria-label="Optimization progress" style={{ marginTop: 6 }}>
+                  <span style={{ width: `${Math.max(0, Math.min(100, progress.percentage || 0))}%` }} />
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : (
-          <p>Loading experiment details...</p>
+          <div className="live-banner">
+            <span className="spinner" aria-hidden="true" />
+            <span>Loading experiment details...</span>
+          </div>
         )}
 
-        {error ? <p className="error">{error}</p> : null}
+        {error ? <p className="error" role="alert">{error}</p> : null}
 
-        {job?.status === 'running' || job?.status === 'queued' ? <p>Waiting for SSE updates...</p> : null}
-        {job?.status === 'cancelling' ? <p>Cancelling experiment...</p> : null}
-        {job?.status === 'cancelled' ? <p>Experiment cancelled. No results were kept.</p> : null}
+        {job?.status === 'running' || job?.status === 'queued' ? (
+          <div className="live-banner" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>Waiting for SSE updates...</span>
+          </div>
+        ) : null}
+        {job?.status === 'cancelling' ? (
+          <div className="live-banner" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>Cancelling experiment...</span>
+          </div>
+        ) : null}
+        {job?.status === 'cancelled' ? (
+          <div className="live-banner is-cancelled" role="status">
+            <span>Experiment cancelled. No results were kept.</span>
+          </div>
+        ) : null}
 
         {job?.status === 'completed' ? (
           <>
@@ -398,6 +483,9 @@ export default function ResultsPage() {
               <summary className="weighted-selection-summary">
                 <div>
                   <h3>Weighted Model Selection</h3>
+                  <p className="small muted" style={{ marginTop: 2 }}>
+                    Adjust objective weights to rank and pick a single candidate from the Pareto front.
+                  </p>
                 </div>
                 <div className="weighted-selection-summary-meta">
                   {modelSelectionResult?.selected_solution_id ? (
@@ -434,7 +522,12 @@ export default function ResultsPage() {
                     </div>
 
                     <div className="inline-actions">
-                      <button disabled={modelSelectionPending} onClick={handleSelectModel} type="button">
+                      <button
+                        className="btn-primary"
+                        disabled={modelSelectionPending}
+                        onClick={handleSelectModel}
+                        type="button"
+                      >
                         {modelSelectionPending ? 'Submitting...' : 'Submit'}
                       </button>
                       <button className="link-button secondary" onClick={handleResetWeights} type="button">
@@ -442,15 +535,15 @@ export default function ResultsPage() {
                       </button>
                     </div>
 
-                    {modelSelectionError ? <p className="error">{modelSelectionError}</p> : null}
+                    {modelSelectionError ? <p className="error" style={{ marginTop: 12 }}>{modelSelectionError}</p> : null}
                     {modelSelectionResult ? (
-                      <div className="selection-summary small muted">
+                      <div className="status-box small muted" style={{ marginTop: 14 }}>
                         <p>
-                          <strong>Scope:</strong> Pareto front | <strong>Candidates considered:</strong>{' '}
-                          {modelSelectionResult.candidate_count ?? 0} | <strong>Scalarized objective:</strong>{' '}
-                          {formatObjectiveValue(modelSelectionResult.scalarized_objective)}
+                          <strong>Scope:</strong> Pareto front · <strong>Candidates considered:</strong>{' '}
+                          {modelSelectionResult.candidate_count ?? 0} · <strong>Scalarized objective:</strong>{' '}
+                          <code>{formatObjectiveValue(modelSelectionResult.scalarized_objective)}</code>
                         </p>
-                            <p>
+                        <p>
                           <strong>Normalized weights:</strong>{' '}
                           {preferredMetricOrder
                             .map((metric) => {
@@ -467,7 +560,9 @@ export default function ResultsPage() {
                         <div className="header-row">
                           <div>
                             <h4>Selected Model Preview</h4>
-                            <p className="small muted" title={weightedSelectedSolution.modelDigest || undefined}>{weightedSelectedSolution.label}</p>
+                            <p className="small muted mono" title={weightedSelectedSolution.modelDigest || undefined}>
+                              {weightedSelectedSolution.label}
+                            </p>
                           </div>
                         </div>
 
@@ -476,10 +571,16 @@ export default function ResultsPage() {
                           viewMode={modelPetriViewMode}
                           onViewModeChange={setModelPetriViewMode}
                           selectedFinalIndex={modelSelectedFinalIndex}
-                          onSelectFinal={(index) => setModelFinalSelection({ solutionId: weightedSelectedSolution.id, index })}
+                          onSelectFinal={(index) =>
+                            setModelFinalSelection({ solutionId: weightedSelectedSolution.id, index })
+                          }
                           image={modelPetriImage}
                           modeLabel="Selected model visualization mode"
-                          imageAlt={modelPetriViewMode === 'bpmn' ? 'Selected model as BPMN rendered with PM4Py' : 'Selected Petri model rendered with PM4Py'}
+                          imageAlt={
+                            modelPetriViewMode === 'bpmn'
+                              ? 'Selected model as BPMN rendered with PM4Py'
+                              : 'Selected Petri model rendered with PM4Py'
+                          }
                         />
                       </div>
                     ) : null}
@@ -490,15 +591,31 @@ export default function ResultsPage() {
               </div>
             </details>
 
-            <h3>Groups by objectives ({solutionGroups.length})</h3>
-            <div className="header-row">
-              <p className="small muted">
+            <div className="results-section-header">
+              <h3>Groups by objectives ({solutionGroups.length})</h3>
+              <p className="small muted tabular-nums" style={{ margin: 0 }}>
                 Total recorded solutions: {solutions.length} | Showing: {solutions.length}
               </p>
             </div>
-            {solutions.length === 0 ? <p>No solutions recorded for this experiment.</p> : null}
 
-            {(job?.request?.constraints || []).length > 0 && <div className="status-box"><strong>User constraints:</strong> {job.request.constraints.map(c => formatConstraint(c)).join(' · ')}<p className="small muted">A model must pass semantic feasibility and every top-level condition to enter Pareto or final selection. Within OR groups any branch may satisfy the condition.</p></div>}
+            {solutions.length === 0 ? (
+              <div className="empty-state">
+                <p>No solutions recorded for this experiment.</p>
+              </div>
+            ) : null}
+
+            {(job?.request?.constraints || []).length > 0 && (
+              <div className="status-box">
+                <p>
+                  <strong>User constraints:</strong>{' '}
+                  {job.request.constraints.map((c) => formatConstraint(c)).join(' · ')}
+                </p>
+                <p className="small muted">
+                  A model must pass semantic feasibility and every top-level condition to enter Pareto or final selection. Within OR groups any branch may satisfy the condition.
+                </p>
+              </div>
+            )}
+
             <div className="solutions-grid">
               <aside
                 className="solutions-list"
@@ -515,17 +632,19 @@ export default function ResultsPage() {
                     >
                       <div className="header-row">
                         <strong>Group #{index + 1}</strong>
-                        {group.paretoCount > 0 ? <span className="pareto-tag">pareto: {group.paretoCount}</span> : null}
+                        {group.paretoCount > 0 ? (
+                          <span className="pareto-tag">Pareto: {group.paretoCount}</span>
+                        ) : null}
                       </div>
-                      <div className="small muted">
-                        {group.size} solutions | {group.uniquePipelines} pipelines | best runtime:{' '}
-                        {formatRuntime(group.best?.runtimeMs)}
+                      <div className="small muted tabular-nums">
+                        {group.size} solution{group.size === 1 ? '' : 's'} · {group.uniquePipelines} pipeline
+                        {group.uniquePipelines === 1 ? '' : 's'} · best runtime: {formatRuntime(group.best?.runtimeMs)}
                       </div>
-                      <div className="small muted">
-                        Objectives: [{group.objectives.map((value) => formatObjectiveValue(value)).join(', ')}]
+                      <div className="small muted mono">
+                        [{group.objectives.map((value) => formatObjectiveValue(value)).join(', ')}]
                       </div>
                       {metricEntries.length > 0 ? (
-                        <div className="solution-metric-lines small">
+                        <div className="solution-metric-lines">
                           {metricEntries.map(([key, value]) => (
                             <span className="solution-metric-chip" key={key}>
                               {key}: {formatMetricValue(value)}
@@ -541,14 +660,18 @@ export default function ResultsPage() {
               <section className="solution-detail" ref={solutionDetailRef}>
                 {selectedGroup && selectedSolution ? (
                   <>
-                    <h3>Group details</h3>
-                    <p>
-                      <strong>Solutions in group:</strong> {selectedGroup.size} | <strong>Distinct pipelines:</strong>{' '}
-                      {selectedGroup.uniquePipelines} | <strong>Best runtime:</strong> {formatRuntime(selectedGroup.best?.runtimeMs)}
-                    </p>
-                    <p>
+                    <div className="header-row" style={{ marginBottom: 10 }}>
+                      <h3 style={{ margin: 0 }}>Group details</h3>
+                      <span className="small muted tabular-nums">
+                        {selectedGroup.size} solution{selectedGroup.size === 1 ? '' : 's'} ·{' '}
+                        {selectedGroup.uniquePipelines} distinct pipeline{selectedGroup.uniquePipelines === 1 ? '' : 's'} ·
+                        Best runtime: <strong>{formatRuntime(selectedGroup.best?.runtimeMs)}</strong>
+                      </span>
+                    </div>
+
+                    <p className="small muted" style={{ marginTop: 0 }}>
                       <strong>Group objectives:</strong>{' '}
-                      [{selectedGroup.objectives.map((value) => formatObjectiveValue(value)).join(', ')}]
+                      <code>[{selectedGroup.objectives.map((value) => formatObjectiveValue(value)).join(', ')}]</code>
                     </p>
 
                     <ParetoFrontScatter
@@ -566,43 +689,99 @@ export default function ResultsPage() {
                           onClick={() => setSelectedSolutionId(solution.id)}
                           type="button"
                         >
-                          <span title={solution.modelDigest || 'No hay un digest del modelo almacenado.'}>{solution.label}</span>
-                          <span className="small muted">{formatRuntime(solution.runtimeMs)}</span>
+                          <span className="mono" title={solution.modelDigest || 'No stored model digest.'}>
+                            {solution.label}
+                          </span>
+                          <span className="small muted tabular-nums">{formatRuntime(solution.runtimeMs)}</span>
                         </button>
                       ))}
                     </div>
 
-                    <h3>Solution details</h3>
-                    <p><strong>Optimization eligibility:</strong> {selectedSolution.optimizationFeasible ? 'Eligible' : 'Excluded by model validity, evaluation error or user constraints'}</p>
-                    {(job?.request?.constraints || []).length > 0 && <ul className="metric-list">{job.request.constraints.map((constraint, index) => <li key={index}><strong>{formatConstraint(constraint, selectedSolution.metrics, selectedSolution.familiarity)}</strong> · {selectedSolution.constraintValues[index + 1] >= 0 ? 'satisfied' : 'not satisfied'}</li>)}</ul>}
-                    <p><strong>{selectedSolution.label}</strong></p>
-                    <p className="model-digest"><strong>Model digest (SHA-256):</strong>{' '}<code>{selectedSolution.modelDigest || 'No disponible para este modelo.'}</code></p>
-                    <p>
-                      <strong>Model quality:</strong>{' '}
-                      {selectedSolution.modelSchemaVersion === 3
-                        ? (selectedSolution.isFeasible === true ? 'Feasible' : 'Excluded')
-                        : 'Unavailable (no model)'}
-                      {selectedSolution.modelSchemaVersion ? ` (schema v${selectedSolution.modelSchemaVersion})` : ''}
-                    </p>
+                    <div className="header-row" style={{ marginTop: 18 }}>
+                      <h3 style={{ margin: 0 }}>Solution details</h3>
+                      <span className="chip chip-accent mono">{selectedSolution.label}</span>
+                    </div>
+
+                    <div className="solution-meta-cards">
+                      <div className="solution-meta-card">
+                        <span className="status-meta-label">Optimization eligibility</span>
+                        <span className="status-meta-value">
+                          {selectedSolution.optimizationFeasible
+                            ? 'Eligible'
+                            : 'Excluded by model validity, evaluation error or user constraints'}
+                        </span>
+                      </div>
+                      <div className="solution-meta-card">
+                        <span className="status-meta-label">Model quality</span>
+                        <span className="status-meta-value">
+                          {selectedSolution.modelSchemaVersion === 3
+                            ? selectedSolution.isFeasible === true
+                              ? 'Feasible'
+                              : 'Excluded'
+                            : 'Unavailable (no model)'}
+                          {selectedSolution.modelSchemaVersion ? ` (schema v${selectedSolution.modelSchemaVersion})` : ''}
+                        </span>
+                      </div>
+                      <div className="solution-meta-card">
+                        <span className="status-meta-label">Runtime</span>
+                        <span className="status-meta-value tabular-nums">
+                          {selectedSolution.runtimeMs === null ? '-' : `${selectedSolution.runtimeMs} ms`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="digest-row">
+                      <p className="model-digest">
+                        <strong>Model digest (SHA-256):</strong>{' '}
+                        <code>{selectedSolution.modelDigest || 'Not available for this model.'}</code>
+                      </p>
+                      {selectedSolution.modelDigest ? (
+                        <button
+                          className="btn-secondary btn-sm"
+                          onClick={() => handleCopyDigest(selectedSolution.modelDigest)}
+                          type="button"
+                        >
+                          {copiedDigest ? 'Copied' : 'Copy SHA-256'}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {(job?.request?.constraints || []).length > 0 && (
+                      <ul className="constraint-eval-list">
+                        {job.request.constraints.map((constraint, index) => {
+                          const passed = selectedSolution.constraintValues[index + 1] >= 0
+                          return (
+                            <li className={`constraint-eval-item ${passed ? 'is-pass' : 'is-fail'}`} key={index}>
+                              <strong>
+                                {formatConstraint(constraint, selectedSolution.metrics, selectedSolution.familiarity)}
+                              </strong>
+                              <span className={`status-pill ${passed ? 'status-completed' : 'status-failed'}`}>
+                                {passed ? 'satisfied' : 'not satisfied'}
+                              </span>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+
                     {selectedSolution.constraintViolations.length > 0 ? (
                       <p className="quality-violations">
                         <strong>Reasons:</strong> {selectedSolution.constraintViolations.join(', ')}
                       </p>
                     ) : null}
-                    <p>
-                      <strong>Runtime (ms):</strong> {selectedSolution.runtimeMs === null ? '-' : selectedSolution.runtimeMs}
-                    </p>
+
                     <h4>Metrics</h4>
                     {hasAnyMetric(selectedSolution) ? (
-                      <ul className="metric-list">
+                      <ul className="metric-cards-grid">
                         {orderedMetricEntries(selectedSolution.metrics, preferredMetricOrder).map(([key, value]) => (
                           <li key={key}>
-                            <strong>{key}:</strong> {formatMetricValue(value)}
+                            <span className="metric-card-key">{key}</span>
+                            <span className="metric-card-val">{formatMetricValue(value)}</span>
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p>No metrics associated.</p>
+                      <p className="small muted">No metrics associated.</p>
                     )}
 
                     <h4>Pipeline</h4>
@@ -620,7 +799,11 @@ export default function ResultsPage() {
                       onSelectFinal={(index) => setFinalSelection({ solutionId: selectedSolution.id, index })}
                       image={petriImage}
                       modeLabel="Petri model visualization mode"
-                      imageAlt={petriViewMode === 'bpmn' ? 'BPMN model rendered with PM4Py' : 'Petri model rendered with PM4Py'}
+                      imageAlt={
+                        petriViewMode === 'bpmn'
+                          ? 'BPMN model rendered with PM4Py'
+                          : 'Petri model rendered with PM4Py'
+                      }
                     />
 
                     <details className="technical-details">
@@ -640,7 +823,9 @@ export default function ResultsPage() {
                     </details>
                   </>
                 ) : (
-                  <p>Select a group to view details.</p>
+                  <div className="empty-state">
+                    <p>Select a group to view details.</p>
+                  </div>
                 )}
               </section>
             </div>

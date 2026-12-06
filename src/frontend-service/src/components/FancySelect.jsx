@@ -20,11 +20,17 @@ export default function FancySelect({
       setOpen(false)
     }
 
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('touchstart', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('touchstart', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
     }
   }, [])
 
@@ -39,8 +45,7 @@ export default function FancySelect({
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const currentIndex = options.findIndex((item) => item.value === value)
-      const fallback = 0
-      const fromIndex = currentIndex >= 0 ? currentIndex : fallback
+      const fromIndex = currentIndex >= 0 ? currentIndex : 0
       const delta = event.key === 'ArrowDown' ? 1 : -1
       const nextIndex = Math.max(0, Math.min(options.length - 1, fromIndex + delta))
       if (options[nextIndex]) {
@@ -61,7 +66,7 @@ export default function FancySelect({
   }
 
   return (
-    <div className={disabled ? 'fancy-select is-disabled' : 'fancy-select'} ref={rootRef}>
+    <div className={`fancy-select${disabled ? ' is-disabled' : ''}${open ? ' is-open' : ''}`} ref={rootRef}>
       <button
         aria-expanded={open}
         aria-haspopup="listbox"
@@ -72,12 +77,17 @@ export default function FancySelect({
         onKeyDown={handleTriggerKeyDown}
         type="button"
       >
-        <span className={selected ? 'fancy-select-value' : 'fancy-select-placeholder'}>
+        <span className={selected ? 'fancy-select-value' : 'fancy-select-placeholder'} title={selected ? selected.label : placeholder}>
           {selected ? selected.label : placeholder}
         </span>
-        <span aria-hidden="true" className={open ? 'fancy-select-chevron is-open' : 'fancy-select-chevron'}>
-          ▾
-        </span>
+        <svg
+          aria-hidden="true"
+          className={open ? 'fancy-select-chevron is-open' : 'fancy-select-chevron'}
+          viewBox="0 0 16 16"
+          fill="none"
+        >
+          <path d="M4.25 6.25L8 10l3.75-3.75" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
 
       {open && !disabled ? (
@@ -93,7 +103,12 @@ export default function FancySelect({
                 role="option"
                 type="button"
               >
-                {item.label}
+                <span className="fancy-select-option-label">{item.label}</span>
+                {isActive ? (
+                  <svg className="fancy-select-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : null}
               </button>
             )
           })}
