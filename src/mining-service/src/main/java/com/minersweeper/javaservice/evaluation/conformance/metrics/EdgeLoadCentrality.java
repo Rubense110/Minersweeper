@@ -2,16 +2,8 @@ package com.minersweeper.javaservice.evaluation.conformance.metrics;
 
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceComputation;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.ArrayList;
+import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import org.jgrapht.Graph;
-import org.jgrapht.graph.DefaultEdge;
-import org.jgrapht.graph.DirectedMultigraph;
 import org.processmining.models.graphbased.directed.petrinet.Petrinet;
 import org.processmining.models.graphbased.directed.petrinet.PetrinetEdge;
 import org.processmining.models.graphbased.directed.petrinet.PetrinetNode;
@@ -34,28 +26,8 @@ public class EdgeLoadCentrality implements ConformanceMetric {
             return 0.0;
         }
 
-        Graph<PetrinetNode, DefaultEdge> graph = new DirectedMultigraph<PetrinetNode, DefaultEdge>(DefaultEdge.class);
-        final CanonicalNetOrder order = new CanonicalNetOrder(net, null, null);
-        for (Place place : order.places()) {
-            graph.addVertex(place);
-        }
-        for (Transition transition : order.transitions()) {
-            graph.addVertex(transition);
-        }
-        List<PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode>> orderedEdges =
-            new ArrayList<PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode>>(net.getEdges());
-        Collections.sort(orderedEdges, new Comparator<PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode>>() {
-            @Override public int compare(PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode> a,
-                PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode> b) {
-                int from = Integer.compare(order.index(a.getSource()), order.index(b.getSource()));
-                return from != 0 ? from : Integer.compare(order.index(a.getTarget()), order.index(b.getTarget()));
-            }
-        });
-        for (PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode> edge : orderedEdges) {
-            graph.addEdge(edge.getSource(), edge.getTarget());
-        }
-
-        double[] scores = rawDirectedEdgeLoad(graph);
+        CanonicalNetOrder order = new CanonicalNetOrder(net, null, null);
+        double[] scores = rawDirectedEdgeLoad(net, order, edgeCount);
         Arrays.sort(scores);
 
         double totalLoad = 0.0;
@@ -72,59 +44,49 @@ public class EdgeLoadCentrality implements ConformanceMetric {
         return false;
     }
 
-    private double[] rawDirectedEdgeLoad(Graph<PetrinetNode, DefaultEdge> graph) {
-        List<PetrinetNode> vertices = new ArrayList<PetrinetNode>(graph.vertexSet());
-        List<DefaultEdge> edges = new ArrayList<DefaultEdge>(graph.edgeSet());
-        int vertexCount = vertices.size();
-        int edgeCount = edges.size();
+    private double[] rawDirectedEdgeLoad(Petrinet net, CanonicalNetOrder order, int edgeCount) {
+        int vertexCount = net.getPlaces().size() + net.getTransitions().size();
+        // Preserve the graph's original vertex iteration order for double sums.
+        int[] sources = new int[vertexCount];
+        int pos = 0;
+        for (Place place : order.places()) sources[pos++] = order.index(place);
+        for (Transition transition : order.transitions()) sources[pos++] = order.index(transition);
 
-        Map<PetrinetNode, Integer> vertexIndices = new HashMap<PetrinetNode, Integer>(vertexCount);
-        for (int index = 0; index < vertexCount; index++) {
-            vertexIndices.put(vertices.get(index), index);
+        int[] outgoing = new int[vertexCount + 1];
+        int[] incoming = new int[vertexCount + 1];
+        for (PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode> edge : net.getEdges()) {
+            outgoing[order.index(edge.getSource()) + 1]++;
+            incoming[order.index(edge.getTarget()) + 1]++;
         }
-
-        int[] edgeSources = new int[edgeCount];
+        for (int i = 0; i < vertexCount; i++) {
+            outgoing[i + 1] += outgoing[i];
+            incoming[i + 1] += incoming[i];
+        }
+        int[] cursor = Arrays.copyOf(outgoing, vertexCount);
         int[] edgeTargets = new int[edgeCount];
-        int[] outgoingCounts = new int[vertexCount];
-        int[] incomingCounts = new int[vertexCount];
-        for (int edgeIndex = 0; edgeIndex < edgeCount; edgeIndex++) {
-            DefaultEdge edge = edges.get(edgeIndex);
-            int source = vertexIndices.get(graph.getEdgeSource(edge)).intValue();
-            int target = vertexIndices.get(graph.getEdgeTarget(edge)).intValue();
-            edgeSources[edgeIndex] = source;
-            edgeTargets[edgeIndex] = target;
-            outgoingCounts[source]++;
-            incomingCounts[target]++;
+        int[] edgeSources = new int[edgeCount];
+        for (PetrinetEdge<? extends PetrinetNode, ? extends PetrinetNode> edge : net.getEdges()) {
+            int source = order.index(edge.getSource());
+            edgeTargets[cursor[source]++] = order.index(edge.getTarget());
         }
-
-        int[][] outgoingEdges = new int[vertexCount][];
-        int[][] predecessorEdges = new int[vertexCount][];
-        for (int vertex = 0; vertex < vertexCount; vertex++) {
-            outgoingEdges[vertex] = new int[outgoingCounts[vertex]];
-            predecessorEdges[vertex] = new int[incomingCounts[vertex]];
+        for (int i = 0; i < vertexCount; i++) {
+            Arrays.sort(edgeTargets, outgoing[i], outgoing[i + 1]);
+            Arrays.fill(edgeSources, outgoing[i], outgoing[i + 1], i);
         }
-
-        int[] outgoingPositions = new int[vertexCount];
-        for (int edgeIndex = 0; edgeIndex < edgeCount; edgeIndex++) {
-            int source = edgeSources[edgeIndex];
-            outgoingEdges[source][outgoingPositions[source]++] = edgeIndex;
-        }
-
+        int[] predecessorEdges = new int[edgeCount];
         double[] scores = new double[edgeCount];
-        int[] stack = new int[vertexCount];
         int[] queue = new int[vertexCount];
         int[] distance = new int[vertexCount];
-        int[] predecessorCounts = new int[vertexCount];
         double[] pathCounts = new double[vertexCount];
         double[] dependency = new double[vertexCount];
 
-        for (int source = 0; source < vertexCount; source++) {
+        for (int source : sources) {
+            ExecutionChecks.check();
             Arrays.fill(distance, -1);
-            Arrays.fill(predecessorCounts, 0);
+            System.arraycopy(incoming, 0, cursor, 0, vertexCount);
             Arrays.fill(pathCounts, 0.0);
             Arrays.fill(dependency, 0.0);
 
-            int stackSize = 0;
             int queueHead = 0;
             int queueTail = 0;
             distance[source] = 0;
@@ -133,9 +95,7 @@ public class EdgeLoadCentrality implements ConformanceMetric {
 
             while (queueHead < queueTail) {
                 int vertex = queue[queueHead++];
-                stack[stackSize++] = vertex;
-                for (int edgePosition = 0; edgePosition < outgoingEdges[vertex].length; edgePosition++) {
-                    int edgeIndex = outgoingEdges[vertex][edgePosition];
+                for (int edgeIndex = outgoing[vertex]; edgeIndex < outgoing[vertex + 1]; edgeIndex++) {
                     int target = edgeTargets[edgeIndex];
                     if (distance[target] < 0) {
                         distance[target] = distance[vertex] + 1;
@@ -143,19 +103,19 @@ public class EdgeLoadCentrality implements ConformanceMetric {
                     }
                     if (distance[target] == distance[vertex] + 1) {
                         pathCounts[target] += pathCounts[vertex];
-                        predecessorEdges[target][predecessorCounts[target]++] = edgeIndex;
+                        predecessorEdges[cursor[target]++] = edgeIndex;
                     }
                 }
             }
 
-            while (stackSize > 0) {
-                int target = stack[--stackSize];
+            while (queueTail > 0) {
+                int target = queue[--queueTail];
                 double targetPathCount = pathCounts[target];
                 if (targetPathCount == 0.0) {
                     continue;
                 }
-                for (int predecessorPosition = 0; predecessorPosition < predecessorCounts[target]; predecessorPosition++) {
-                    int edgeIndex = predecessorEdges[target][predecessorPosition];
+                for (int i = incoming[target]; i < cursor[target]; i++) {
+                    int edgeIndex = predecessorEdges[i];
                     int predecessor = edgeSources[edgeIndex];
                     double contribution = (pathCounts[predecessor] / targetPathCount) * (1.0 + dependency[target]);
                     scores[edgeIndex] += contribution;

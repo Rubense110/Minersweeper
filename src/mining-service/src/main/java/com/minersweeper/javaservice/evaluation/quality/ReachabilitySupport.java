@@ -92,15 +92,19 @@ public final class ReachabilitySupport {
             return true;
         }
         public int[] fire(int transition, int[] state) {
+            int[] next = new int[state.length];
+            fireInto(transition, state, next);
+            return next;
+        }
+        void fireInto(int transition, int[] state, int[] next) {
             budget.reserve(32L + 4L * state.length);
-            int[] next = state.clone();
+            System.arraycopy(state, 0, next, 0, state.length);
             for (int i = 0; i < consume[transition].length; i += 2) {
                 budget.check(); next[consume[transition][i]] -= consume[transition][i + 1];
             }
             for (int i = 0; i < produce[transition].length; i += 2) {
                 budget.check(); next[produce[transition][i]] = Math.addExact(next[produce[transition][i]], produce[transition][i + 1]);
             }
-            return next;
         }
     }
 }

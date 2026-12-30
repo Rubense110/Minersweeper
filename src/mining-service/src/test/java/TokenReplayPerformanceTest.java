@@ -84,6 +84,56 @@ public class TokenReplayPerformanceTest {
         assertEquals(6L, result.escapingEdges());
     }
 
+    @Test public void precisionSpansMultipleBitsetWordsAndCountsModelOnlyActivities() {
+        Petrinet net = PetrinetFactory.newPetrinet("wide");
+        Place place = net.addPlace("loop");
+        XLog log = factory().createLog();
+        for (int i = 0; i < 70; i++) {
+            Transition t = net.addTransition("A" + i + "+complete");
+            net.addArc(place, t);
+            net.addArc(t, place);
+            if (i < 69) log.add(trace("A" + i));
+        }
+        log.add(trace("A64+complete"));
+        log.add(trace("absent", "A1"));
+        Marking marking = new Marking();
+        marking.add(place);
+        TokenReplayEngine replay = engine(net, marking, marking);
+        TokenReplayPrecisionResult precision = new TokenReplayPrecisionComputation(log, replay, null).compute();
+        assertEquals(143L, precision.prefixCount());
+        assertEquals(141L, precision.replayedPrefixCount());
+        assertEquals(141L * 70, precision.activatedTransitions());
+        assertEquals(141L * 70 - 71L * 69, precision.escapingEdges());
+        TokenReplayResult fitness = new TokenReplayComputation(log, replay, null).compute();
+        assertEquals(70, fitness.fitTraceCount());
+        assertEquals(1, fitness.missing());
+        assertEquals(69, fitness.transitionActivations().size());
+    }
+
+    @Test public void fitnessResetsCountsAndActivationsAcrossWeightedVariants() {
+        Petrinet net = PetrinetFactory.newPetrinet("variants");
+        Place p = net.addPlace("p"), q = net.addPlace("q");
+        Transition a = net.addTransition("A"), tau = net.addTransition("tau");
+        tau.setInvisible(true);
+        net.addArc(p, a); net.addArc(a, q);
+        net.addArc(q, tau); net.addArc(tau, p);
+        Marking marking = new Marking();
+        marking.add(p);
+        XLog log = factory().createLog();
+        log.add(trace("A", "A")); log.add(trace("unknown")); log.add(trace()); log.add(trace("A", "A"));
+        TokenReplayEngine replay = engine(net, marking, marking);
+        TokenReplayResult result = new TokenReplayComputation(log, replay, null).compute();
+        assertEquals(3L, result.fitTraceCount());
+        assertEquals(1L, result.missing());
+        assertEquals(0L, result.remaining());
+        assertEquals(12L, result.consumed());
+        assertEquals(12L, result.produced());
+        assertEquals(Integer.valueOf(4), result.transitionActivations().get(a));
+        assertEquals(Integer.valueOf(4), result.transitionActivations().get(tau));
+        assertEquals(Arrays.asList(Arrays.asList("A", "A"), Arrays.asList("unknown"), Collections.emptyList()),
+            new ArrayList<>(replay.variantsByActivitySequence(log).keySet()));
+    }
+
     @Test public void cacheSharesStatisticsAndSeparatesClassifiers() {
         XLog log = factory().createLog(); log.add(trace("A", "B"));
         XEventClassifier name = new XEventNameClassifier();

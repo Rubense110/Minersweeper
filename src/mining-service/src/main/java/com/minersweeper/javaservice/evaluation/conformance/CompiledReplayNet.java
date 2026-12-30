@@ -38,6 +38,8 @@ public final class CompiledReplayNet {
     final long[] consumedTokens;
     final long[] producedTokens;
     final int[][] hiddenSuccessorIds;
+    final int[] placesWithHiddenSuccessors;
+    final Integer[] hiddenSourceKeys;
     final int[][] targetPlaceIds;
     final String[] transitionRankStrings;
 
@@ -73,6 +75,9 @@ public final class CompiledReplayNet {
             placeIndexes.put(placeArray[i], Integer.valueOf(i));
         }
 
+        hiddenSourceKeys = new Integer[numPlaces];
+        int[] sources = new int[numPlaces];
+        int sourceCount = 0;
         this.hiddenSuccessorIds = new int[numPlaces][];
         for (int p = 0; p < numPlaces; p++) {
             ExecutionChecks.check();
@@ -91,7 +96,12 @@ public final class CompiledReplayNet {
                 ids[i] = transitionIndexes.get(hidden.get(i)).intValue();
             }
             hiddenSuccessorIds[p] = ids;
+            if (ids.length != 0) {
+                sources[sourceCount++] = p;
+                hiddenSourceKeys[p] = p;
+            }
         }
+        placesWithHiddenSuccessors = java.util.Arrays.copyOf(sources, sourceCount);
 
         this.inPlaces = new int[numTransitions][];
         this.inWeights = new int[numTransitions][];

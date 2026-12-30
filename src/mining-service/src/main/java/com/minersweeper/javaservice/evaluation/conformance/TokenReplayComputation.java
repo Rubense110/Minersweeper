@@ -2,6 +2,7 @@ package com.minersweeper.javaservice.evaluation.conformance;
 
 import com.minersweeper.javaservice.app.logging.TimingTrace;
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -57,6 +58,12 @@ public class TokenReplayComputation {
     public TokenReplayComputation(XLog log, Petrinet net, Marking initialMarking,
         List<Marking> finalMarkings, XEventClassifier classifier, TransEvClassMapping mapping,
         TimingTrace timing, CompiledReplayNet compiled) {
+        this(log, net, initialMarking, finalMarkings, classifier, mapping, timing, compiled, null);
+    }
+
+    TokenReplayComputation(XLog log, Petrinet net, Marking initialMarking,
+        List<Marking> finalMarkings, XEventClassifier classifier, TransEvClassMapping mapping,
+        TimingTrace timing, CompiledReplayNet compiled, TokenReplayEngine firstFinalEngine) {
         if (finalMarkings == null || finalMarkings.isEmpty()) {
             throw new IllegalArgumentException("at least one final marking is required");
         }
@@ -65,9 +72,10 @@ public class TokenReplayComputation {
         List<Marking> orderedFinals = new ArrayList<Marking>(finalMarkings);
         Collections.sort(orderedFinals, java.util.Comparator.comparing(compiled.order::markingKey));
         for (Marking fin : orderedFinals) {
-            this.finalEngines.add(new TokenReplayEngine(net, initialMarking, fin, classifier, mapping, compiled));
+            this.finalEngines.add(firstFinalEngine != null && fin == finalMarkings.get(0)
+                ? firstFinalEngine : new TokenReplayEngine(net, initialMarking, fin, classifier, mapping, compiled));
         }
-        this.engine = this.finalEngines.get(0);
+        this.engine = firstFinalEngine == null ? this.finalEngines.get(0) : firstFinalEngine;
         this.timing = timing;
     }
 
@@ -77,17 +85,32 @@ public class TokenReplayComputation {
         }
         long tokenReplayStartNs = TimingTrace.nowNs();
 
-        Map<List<String>, Integer> variants = engine.variantsByActivitySequence(log);
+        // Custom engines can override the public variant source.
+        boolean indexed = engine.getClass() == TokenReplayEngine.class;
+        LogReplayStatistics statistics = indexed ? engine.statistics(log) : null;
+        int[][] candidates = indexed ? engine.candidates(statistics) : null;
+        Iterator<Map.Entry<List<String>, Integer>> custom = indexed ? null
+            : engine.variantsByActivitySequence(log).entrySet().iterator();
+        TokenReplayEngine.IntTraceReplay[] buffers = new TokenReplayEngine.IntTraceReplay[finalEngines.size()];
+        for (int i = 0; i < buffers.length; i++) buffers[i] = finalEngines.get(i).fitnessBuffer();
         CompiledReplayNet compiled = engine.compiled;
         int numTransitions = compiled.numTransitions;
         int[] totalActivations = new int[numTransitions];
         TokenReplayEngine.Counts totals = new TokenReplayEngine.Counts();
         long fitTraces = 0L;
 
-        for (Map.Entry<List<String>, Integer> variant : variants.entrySet()) {
+        for (int variant = 0; indexed ? variant < statistics.variantCounts.length : custom.hasNext(); variant++) {
             ExecutionChecks.check();
-            TokenReplayEngine.IntTraceReplay traceReplay = bestReplayInt(variant.getKey());
-            int multiplicity = variant.getValue().intValue();
+            TokenReplayEngine.IntTraceReplay traceReplay;
+            int multiplicity;
+            if (indexed) {
+                traceReplay = bestReplayInt(statistics.variantActivityIds[variant], candidates, buffers);
+                multiplicity = statistics.variantCounts[variant];
+            } else {
+                Map.Entry<List<String>, Integer> entry = custom.next();
+                traceReplay = engine.replayFitnessTraceInt(entry.getKey());
+                multiplicity = entry.getValue();
+            }
             totals.add(traceReplay.counts, multiplicity);
             if (traceReplay.fit) {
                 fitTraces += multiplicity;
@@ -125,14 +148,13 @@ public class TokenReplayComputation {
         return result;
     }
 
-    private TokenReplayEngine.IntTraceReplay bestReplayInt(List<String> activities) {
-        if (finalEngines.size() == 1) {
-            return finalEngines.get(0).replayFitnessTraceInt(activities);
-        }
+    private TokenReplayEngine.IntTraceReplay bestReplayInt(int[] activities, int[][] candidates,
+        TokenReplayEngine.IntTraceReplay[] buffers) {
         TokenReplayEngine.IntTraceReplay best = null;
         long bestPenalty = Long.MAX_VALUE;
         for (int i = 0, n = finalEngines.size(); i < n; i++) {
-            TokenReplayEngine.IntTraceReplay candidate = finalEngines.get(i).replayFitnessTraceInt(activities);
+            TokenReplayEngine.IntTraceReplay candidate = buffers[i];
+            finalEngines.get(i).replayFitnessInto(candidate, null, activities, candidates);
             long penalty = candidate.counts.missing + candidate.counts.remaining;
             if (best == null || penalty < bestPenalty
                 || (penalty == bestPenalty && candidate.fit && !best.fit)) {

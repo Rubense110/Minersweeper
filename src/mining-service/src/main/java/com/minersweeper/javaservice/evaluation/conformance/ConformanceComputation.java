@@ -217,7 +217,8 @@ public class ConformanceComputation {
             return tokenReplayResult;
         }
         TokenReplayComputation computation = new TokenReplayComputation(
-            log, net, initialMarking, finalMarkings, getClassifier(), getMapping(), timing, getCompiledReplayNet()
+            log, net, initialMarking, finalMarkings, getClassifier(), getMapping(), timing,
+            getCompiledReplayNet(), getTokenReplayEngine()
         );
         tokenReplayResult = computation.compute();
         return tokenReplayResult;

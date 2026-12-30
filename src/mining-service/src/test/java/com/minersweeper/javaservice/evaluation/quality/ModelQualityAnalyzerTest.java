@@ -17,6 +17,29 @@ public class ModelQualityAnalyzerTest {
     private final ModelQualityAnalyzer analyzer = new ModelQualityAnalyzer();
 
     @Test
+    public void cyclicGraphGrowsAndRespectsExactStateLimit() {
+        Petrinet net = PetrinetFactory.newPetrinet("cycle");
+        Place first = net.addPlace("initial"), previous = first;
+        for (int i = 1; i <= 40; i++) {
+            Place next = i == 40 ? first : net.addPlace("p" + i);
+            Transition transition = net.addTransition("A" + i);
+            transition.setInvisible(i == 40);
+            net.addArc(previous, transition);
+            net.addArc(transition, next);
+            previous = next;
+        }
+        ModelQualityAnalyzer.Result exact = new ModelQualityAnalyzer(40, 1, 0)
+            .analyze(net, marked(first), Collections.singletonList(marked(first)));
+        assertEquals(40, exact.exploredStates);
+        assertTrue(exact.violations().isEmpty());
+        ModelQualityAnalyzer.Result limited = new ModelQualityAnalyzer(39, 1, 0)
+            .analyze(net, marked(first), Collections.singletonList(marked(first)));
+        assertEquals(39, limited.exploredStates);
+        assertTrue(limited.inconclusive);
+        assertTrue(limited.defects.isEmpty());
+    }
+
+    @Test
     public void zeroDeadlineKeepsLogicalWorkBoundAndExternalCancellation() {
         com.minersweeper.javaservice.evaluation.quality.ReachabilitySupport.Budget budget =
             new com.minersweeper.javaservice.evaluation.quality.ReachabilitySupport.Budget(0L);

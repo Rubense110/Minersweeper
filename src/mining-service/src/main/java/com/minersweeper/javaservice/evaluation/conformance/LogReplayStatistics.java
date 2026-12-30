@@ -23,19 +23,21 @@ public final class LogReplayStatistics {
     // Identity lookup avoids XLog's mutable and expensive List.hashCode().
     // Values never refer back to the log, so these weak references can expire.
     private static final List<CacheEntry> CACHE = new ArrayList<CacheEntry>();
-    final int[] childStarts;
-    final int[] childNodes;
+    final int[] firstChild, nextSibling;
+    final int[][] variantActivityIds;
+    final int[] variantCounts, normalizedIds;
+    final Map<String, Integer> normalizedLabels;
+    final int maxDepth;
     final int[] nodeActivities;
     final long[] nodeCounts;
     final List<String> activities;
     final XEventClasses eventClasses;
-    final Map<List<String>, Integer> variants;
+    private Map<List<String>, Integer> variants;
     final long prefixCount;
     final long estimatedBytes;
     final int prefixNodes;
 
     private LogReplayStatistics(XLog log, XEventClassifier classifier) {
-        PrefixNode root = new PrefixNode(-1);
         eventClasses = new XEventClasses(classifier);
         Map<String, Integer> symbols = new LinkedHashMap<String, Integer>();
         Map<IntSequence, Integer> counts = new LinkedHashMap<IntSequence, Integer>();
@@ -58,52 +60,49 @@ public final class LogReplayStatistics {
         }
         eventClasses.harmonizeIndices();
         activities = Collections.unmodifiableList(new ArrayList<String>(symbols.keySet()));
-        Map<List<String>, Integer> weighted = new LinkedHashMap<List<String>, Integer>();
+        normalizedIds = new int[activities.size()];
+        Map<String, Integer> labels = new LinkedHashMap<>();
+        for (int i = 0; i < activities.size(); i++) {
+            ExecutionChecks.check();
+            String label = normalize(activities.get(i));
+            normalizedIds[i] = labels.computeIfAbsent(label, ignored -> labels.size());
+        }
+        normalizedLabels = Collections.unmodifiableMap(labels);
+        variantActivityIds = new int[counts.size()][];
+        variantCounts = new int[counts.size()];
+        int variant = 0, depth = 0;
         long prefixes = 0L;
-        long bytes = 128L + 80L * activities.size();
-        int nodes = 1;
+        long bytes = 128L + 160L * activities.size();
+        Trie trie = new Trie();
         for (Map.Entry<IntSequence, Integer> entry : counts.entrySet()) {
             ExecutionChecks.check();
-            final int[] sequence = entry.getKey().ids;
-            weighted.put(Collections.unmodifiableList(new AbstractList<String>() {
-                @Override public String get(int index) { return activities.get(sequence[index]); }
-                @Override public int size() { return sequence.length; }
-            }), entry.getValue());
+            int[] sequence = entry.getKey().ids;
             int multiplicity = entry.getValue();
+            variantActivityIds[variant] = sequence;
+            variantCounts[variant++] = multiplicity;
+            depth = Math.max(depth, sequence.length);
             prefixes += ((long) sequence.length + 1L) * multiplicity;
-            bytes += 112L + 4L * sequence.length;
-            PrefixNode node = root;
-            node.count += multiplicity;
+            bytes += 120L + 4L * sequence.length;
+            int node = 0;
+            trie.count[node] += multiplicity;
             for (int symbol : sequence) {
                 ExecutionChecks.check();
-                PrefixNode child = node.children.get(symbol);
-                if (child == null) {
-                    child = new PrefixNode(symbol); node.children.put(symbol, child); nodes++;
-                }
-                child.count += multiplicity;
-                node = child;
+                node = trie.child(node, symbol);
+                trie.count[node] += multiplicity;
             }
         }
-        // Flatten the builder into four contiguous primitive arrays. Most trie
-        // nodes have one child; retaining a LinkedHashMap per node is wasteful.
-        childStarts = new int[nodes + 1]; childNodes = new int[nodes - 1];
-        nodeActivities = new int[nodes]; nodeCounts = new long[nodes];
-        List<PrefixNode> ordered = new ArrayList<PrefixNode>(nodes);
-        ordered.add(root);
-        int edge = 0;
-        for (int index = 0; index < nodes; index++) {
-            ExecutionChecks.check();
-            PrefixNode node = ordered.get(index);
-            nodeActivities[index] = node.activity; nodeCounts[index] = node.count;
-            childStarts[index] = edge;
-            for (PrefixNode child : node.children.values()) {
-                ExecutionChecks.check();
-                childNodes[edge++] = ordered.size(); ordered.add(child);
-            }
-        }
-        childStarts[nodes] = edge;
-        variants = Collections.unmodifiableMap(weighted);
-        prefixCount = prefixes; prefixNodes = nodes; estimatedBytes = bytes + 24L * nodes;
+        maxDepth = depth;
+        firstChild = trie.first;
+        nextSibling = trie.next;
+        nodeActivities = trie.activity;
+        nodeCounts = trie.count;
+        prefixCount = prefixes;
+        prefixNodes = trie.size;
+        estimatedBytes = bytes + 20L * firstChild.length;
+    }
+
+    static String normalize(String label) {
+        return label.endsWith("+complete") ? label.substring(0, label.length() - "+complete".length()) : label;
     }
 
     public XEventClasses eventClasses() { return eventClasses; }
@@ -137,15 +136,50 @@ public final class LogReplayStatistics {
     public static synchronized void evict(XLog log) {
         CACHE.removeIf(entry -> entry.log.get() == null || entry.log.get() == log);
     }
-    public Map<List<String>, Integer> variants() { return variants; }
+    public synchronized Map<List<String>, Integer> variants() {
+        if (variants == null) {
+            Map<List<String>, Integer> weighted = new LinkedHashMap<>();
+            for (int i = 0; i < variantCounts.length; i++) {
+                ExecutionChecks.check();
+                final int[] sequence = variantActivityIds[i];
+                weighted.put(Collections.unmodifiableList(new AbstractList<String>() {
+                    @Override public String get(int index) { return activities.get(sequence[index]); }
+                    @Override public int size() { return sequence.length; }
+                }), variantCounts[i]);
+            }
+            variants = Collections.unmodifiableMap(weighted);
+        }
+        return variants;
+    }
     public int prefixNodeCount() { return prefixNodes; }
 
-    static final class PrefixNode {
-        final int activity;
-        long count;
-        final Map<Integer, PrefixNode> children = new LinkedHashMap<Integer, PrefixNode>();
-        PrefixNode(int activity) { this.activity = activity; }
+    // Zero denotes both the root and the end of a sibling chain. Append to
+    // preserve first-seen child order for callers that override prefix replay.
+    private static final class Trie {
+        int size = 1;
+        int[] first = new int[16], next = new int[16], activity = new int[16];
+        long[] count = new long[16];
+
+        int child(int parent, int symbol) {
+            int last = 0;
+            for (int node = first[parent]; node != 0; node = next[node]) {
+                if (activity[node] == symbol) return node;
+                last = node;
+            }
+            if (size == first.length) {
+                int capacity = size + size / 2;
+                first = Arrays.copyOf(first, capacity);
+                next = Arrays.copyOf(next, capacity);
+                activity = Arrays.copyOf(activity, capacity);
+                count = Arrays.copyOf(count, capacity);
+            }
+            if (last == 0) first[parent] = size;
+            else next[last] = size;
+            activity[size] = symbol;
+            return size++;
+        }
     }
+
     private static final class IntSequence {
         final int[] ids;
         final int hash;
