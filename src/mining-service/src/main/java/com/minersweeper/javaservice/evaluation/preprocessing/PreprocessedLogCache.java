@@ -1,6 +1,8 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
+import com.minersweeper.javaservice.evaluation.io.PackedLogSubsetView;
 import java.io.*;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
@@ -251,6 +253,15 @@ final class PreprocessedLogCache {
             long metaBytes = metadataBytes(output, limit);
             long baseBytes = metaBytes + 64L + 4L * outSize;
 
+            if (output instanceof PackedLogSubsetView && ((PackedLogSubsetView) output).baseLog() == source) {
+                ExecutionChecks.check();
+                if (baseBytes > limit) {
+                    return new Snapshot(output, null, null, baseBytes);
+                }
+                XLog metadata = copyMetadata(output, factory);
+                return new Snapshot(metadata, ((PackedLogSubsetView) output).copyTraceIndices(), null, baseBytes);
+            }
+
             for (int i = 0; i < outSize; i++) {
                 if ((i & 255) == 0) ExecutionChecks.check();
                 XTrace trace = output.get(i);
@@ -313,6 +324,9 @@ final class PreprocessedLogCache {
             if (sourceTraces == null) {
                 output.addAll(log);
                 return output;
+            }
+            if (customTraces == null && source instanceof PackedLogAccess) {
+                return new PackedLogSubsetView(source, sourceTraces, output);
             }
             for (int i = 0, n = sourceTraces.length; i < n; i++) {
                 if ((i & 4095) == 0) ExecutionChecks.check();

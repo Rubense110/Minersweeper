@@ -1,8 +1,9 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
-import java.util.HashMap;
-import java.util.Map;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
+import com.minersweeper.javaservice.evaluation.io.PackedLogSubsetView;
+import gnu.trove.map.hash.TIntObjectHashMap;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.extension.XExtension;
 import org.deckfour.xes.factory.XFactory;
@@ -47,7 +48,7 @@ final class MatrixFilter {
         }
 
         // Map chCount -> frequency row [0..A-1 next counts, A start count, A+1 end count, A+2 len, A+3 total]
-        Map<Integer, int[]> rows = new HashMap<Integer, int[]>();
+        TIntObjectHashMap<int[]> rows = new TIntObjectHashMap<int[]>();
         for (int len = 1; len <= kLength; len++) {
             for (int v = 0; v < indexed.variantSequences.length; v++) {
                 ExecutionChecks.check();
@@ -59,12 +60,11 @@ final class MatrixFilter {
                 int mult = indexed.variantCounts[v];
                 for (int i = 0; i < limit; i++) {
                     int ch = IndexedActivityLog.chCount(seq, i, len, powA);
-                    Integer key = Integer.valueOf(ch);
-                    int[] row = rows.get(key);
+                    int[] row = rows.get(ch);
                     if (row == null) {
                         row = new int[activitiesSize + 4];
                         row[activitiesSize + 2] = len;
-                        rows.put(key, row);
+                        rows.put(ch, row);
                     }
                     // limit = seq.length - len - 1 guarantees i + len < seq.length - 1
                     row[seq[i + len]] += mult;
@@ -98,7 +98,7 @@ final class MatrixFilter {
                 int limit = seq.length - len - 1;
                 for (int i = 0; i < limit; i++) {
                     int ch = IndexedActivityLog.chCount(seq, i, len, powA);
-                    int[] row = rows.get(Integer.valueOf(ch));
+                    int[] row = rows.get(ch);
                     float normalizer = row[activitiesSize + 3];
                     float pNext = (float) ((row[seq[i + len]] * 1.0) / normalizer);
                     if (pNext < adjustedThreshold) {
@@ -123,6 +123,21 @@ final class MatrixFilter {
             outputLog.getExtensions().add(extension);
         }
         outputLog.setAttributes(inputLog.getAttributes());
+        if (inputLog instanceof PackedLogAccess) {
+            int kept = 0;
+            for (int v = 0; v < keepVariant.length; v++) {
+                if (keepVariant[v]) kept += indexed.variantCounts[v];
+            }
+            int[] traceIndices = new int[kept];
+            int outPos = 0;
+            for (int t = 0; t < logSize; t++) {
+                ExecutionChecks.check();
+                if (keepVariant[indexed.traceVariants[t]]) {
+                    traceIndices[outPos++] = t;
+                }
+            }
+            return new PackedLogSubsetView(inputLog, traceIndices, outputLog);
+        }
         for (int t = 0; t < logSize; t++) {
             ExecutionChecks.check();
             if (keepVariant[indexed.traceVariants[t]]) {

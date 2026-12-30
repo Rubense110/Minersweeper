@@ -10,6 +10,7 @@ import com.minersweeper.javaservice.evaluation.discovery.miners.InductiveMinerDi
 import com.minersweeper.javaservice.evaluation.discovery.miners.SplitMinerDiscoverer;
 import com.minersweeper.javaservice.evaluation.io.LogLoader;
 import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
+import com.minersweeper.javaservice.evaluation.io.PackedLogSubsetView;
 import com.minersweeper.javaservice.evaluation.preprocessing.PreprocessingPipeline;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
 import com.minersweeper.javaservice.api.dto.PipelineRequest;
@@ -138,6 +139,95 @@ public class PackedFastPathParityTest {
                 String rHash = new CanonicalNetOrder(rArt.getNet(), rArt.getInitialMarking(), rArt.getFinalMarkings()).semanticHash();
                 String pHash = new CanonicalNetOrder(pArt.getNet(), pArt.getInitialMarking(), pArt.getFinalMarkings()).semanticHash();
                 assertEquals("Miner parity for " + variant, rHash, pHash);
+            }
+        }
+    }
+
+    @Test
+    public void variantAndMatrixFiltersReturnPackedLogSubsetViewWithFullDiscoveryAndReplayParity() throws Exception {
+        Path file = Files.write(folder.newFile("subset-parity.xes").toPath(), BPI17_STYLE_XES.getBytes(StandardCharsets.UTF_8));
+        XLog raw = new LogLoader(folder.getRoot().toPath(), false).loadLog(file.toFile());
+        XLog packed = new LogLoader(folder.getRoot().toPath(), true).loadLog(file.toFile());
+        assertTrue(packed instanceof PackedLogAccess);
+
+        PreprocessingPipeline pipeline = new PreprocessingPipeline(16L * 1024 * 1024);
+        try (ManagedCLIContext ctx = new ManagedCLIContext()) {
+            PipelineRequest vfReq = new PipelineRequest();
+            vfReq.experiment_id = "subset-vf";
+            vfReq.pipeline = new PipelineRequest.PipelineConfig();
+            vfReq.pipeline.preprocessing = new PipelineRequest.PreprocessingConfig();
+            vfReq.pipeline.preprocessing.key = "variant_filter";
+            vfReq.pipeline.preprocessing.parameters = Collections.<String, Object>singletonMap("keep_threshold_vf", 70);
+
+            XLog rawVf = pipeline.applyForDiscovery(ctx.plugin(), raw, vfReq).log();
+            PreprocessingPipeline.Access packedVfMiss = pipeline.applyForDiscovery(ctx.plugin(), packed, vfReq);
+            PreprocessingPipeline.Access packedVfHit = pipeline.applyForDiscovery(ctx.plugin(), packed, vfReq);
+            assertEquals("miss", packedVfMiss.cacheStatus());
+            assertEquals("hit", packedVfHit.cacheStatus());
+            assertTrue("variant_filter should return PackedLogSubsetView on miss", packedVfMiss.log() instanceof PackedLogSubsetView);
+            assertTrue("variant_filter should return PackedLogSubsetView on hit", packedVfHit.log() instanceof PackedLogSubsetView);
+            XLog packedVf = packedVfHit.log();
+            assertEquals(rawVf.size(), packedVf.size());
+            assertEquals(traceSignatures(rawVf), traceSignatures(packedVf));
+
+            // Matrix filter also preserves PackedLogSubsetView
+            PipelineRequest mfReq = new PipelineRequest();
+            mfReq.experiment_id = "subset-mf";
+            mfReq.pipeline = new PipelineRequest.PipelineConfig();
+            mfReq.pipeline.preprocessing = new PipelineRequest.PreprocessingConfig();
+            mfReq.pipeline.preprocessing.key = "matrix_filter";
+            Map<String, Object> mfParams = new LinkedHashMap<>();
+            mfParams.put("subsequence_length_mf", 2);
+            mfParams.put("probability_of_removal_mf", 0.15);
+            mfReq.pipeline.preprocessing.parameters = mfParams;
+            XLog rawMf = pipeline.applyForDiscovery(ctx.plugin(), raw, mfReq).log();
+            XLog packedMf = pipeline.applyForDiscovery(ctx.plugin(), packed, mfReq).log();
+            assertTrue("matrix_filter should return PackedLogSubsetView", packedMf instanceof PackedLogSubsetView);
+            assertEquals(traceSignatures(rawMf), traceSignatures(packedMf));
+
+            // LogReplayStatistics parity on PackedLogSubsetView
+            XEventNameClassifier classifier = new XEventNameClassifier();
+            LogReplayStatistics rawStats = LogReplayStatistics.forLog(rawVf, classifier);
+            LogReplayStatistics packedStats = LogReplayStatistics.forLog(packedVf, classifier);
+            assertEquals(rawStats.variants(), packedStats.variants());
+            assertEquals(rawStats.prefixNodeCount(), packedStats.prefixNodeCount());
+            assertEquals(classSummary(rawStats.eventClasses()), classSummary(packedStats.eventClasses()));
+
+            // Discovery parity on PackedLogSubsetView across all miners
+            boolean hasColt;
+            try {
+                Class.forName("cern.colt.matrix.DoubleFactory2D");
+                hasColt = true;
+            } catch (ClassNotFoundException missing) {
+                hasColt = false;
+            }
+            DiscoveryArtifactFactory factory = new DiscoveryArtifactFactory();
+            List<Object[]> cases = new ArrayList<>();
+            cases.add(new Object[] { new InductiveMinerDiscoverer(factory, null), "Inductive Miner - infrequent (IMf)" });
+            cases.add(new Object[] { new InductiveMinerDiscoverer(factory, null), "Inductive Miner - infrequent & life cycle (IMflc)" });
+            if (hasColt) {
+                cases.add(new Object[] { new HeuristicsMinerDiscoverer(factory), "Heuristics Miner" });
+                cases.add(new Object[] { new HeuristicsMinerDiscoverer(factory), "Flexible Heuristics Miner" });
+            }
+            cases.add(new Object[] { new AlphaMinerDiscoverer(factory), "Alpha" });
+            cases.add(new Object[] { new AlphaMinerDiscoverer(factory), "Alpha+" });
+            cases.add(new Object[] { new AlphaMinerDiscoverer(factory), "AlphaR" });
+            cases.add(new Object[] { new SplitMinerDiscoverer(factory), "Split Miner" });
+            for (Object[] c : cases) {
+                MinerDiscoverer miner = (MinerDiscoverer) c[0];
+                String variant = (String) c[1];
+                PipelineRequest req = new PipelineRequest();
+                req.experiment_id = "subset-disc-" + variant;
+                req.pipeline = new PipelineRequest.PipelineConfig();
+                req.pipeline.miner = new PipelineRequest.MinerConfig();
+                req.pipeline.miner.key = miner.key();
+                req.pipeline.miner.variant = variant;
+                req.pipeline.miner.parameters = Collections.emptyMap();
+                DiscoveryArtifact rArt = miner.discover(ctx.plugin(), rawVf, req);
+                DiscoveryArtifact pArt = miner.discover(ctx.plugin(), packedVf, req);
+                String rHash = new CanonicalNetOrder(rArt.getNet(), rArt.getInitialMarking(), rArt.getFinalMarkings()).semanticHash();
+                String pHash = new CanonicalNetOrder(pArt.getNet(), pArt.getInitialMarking(), pArt.getFinalMarkings()).semanticHash();
+                assertEquals("Subset discovery parity for " + variant, rHash, pHash);
             }
         }
     }

@@ -44,7 +44,7 @@ public final class PackedXes {
         Files.createDirectories(dir);
         // When expected SHA-256 is given and no cached .pxes exists yet, build() verifies
         // the exact parsed bytes in a single pass instead of hashing the source twice.
-        if (expected != null) {
+        if (isSha256Hex(expected)) {
             Path expectedFile = dir.resolve(expected + ".pxes");
             if (!Files.exists(expectedFile)) {
                 synchronized (LOCKS[expected.hashCode() & 63]) {
@@ -106,6 +106,45 @@ public final class PackedXes {
         }
     }
 
+    private static boolean isSha256Hex(String value) {
+        if (value == null || value.length() != 64) return false;
+        for (int i = 0; i < 64; i++) {
+            char c = value.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
+    }
+
+    private static final class SourceReadException extends IOException {
+        SourceReadException(IOException cause) { super(cause); }
+    }
+
+    private static InputStream openSource(Path source) throws ReproducibilityException {
+        try {
+            InputStream raw = Files.newInputStream(source);
+            return new FilterInputStream(raw) {
+                @Override public int read() throws IOException {
+                    try { return super.read(); }
+                    catch (IOException error) { throw new SourceReadException(error); }
+                }
+                @Override public int read(byte[] b, int off, int len) throws IOException {
+                    try { return super.read(b, off, len); }
+                    catch (IOException error) { throw new SourceReadException(error); }
+                }
+                @Override public long skip(long n) throws IOException {
+                    try { return super.skip(n); }
+                    catch (IOException error) { throw new SourceReadException(error); }
+                }
+                @Override public void close() throws IOException {
+                    try { super.close(); }
+                    catch (IOException error) { throw new SourceReadException(error); }
+                }
+            };
+        } catch (IOException error) {
+            throw unreadable(error);
+        }
+    }
+
     private static ReproducibilityException unreadable(IOException error) {
         ReproducibilityException failure = new ReproducibilityException("REPRODUCIBILITY_XES_UNREADABLE");
         failure.initCause(error);
@@ -124,10 +163,10 @@ public final class PackedXes {
             index = new TraceEncoder(encoder, traceWriter, eventWriter);
             if (fast) {
                 MessageDigest sha = MessageDigest.getInstance("SHA-256");
-                try (InputStream input = new DigestInputStream(Files.newInputStream(source), sha)) {
+                try (InputStream input = new DigestInputStream(openSource(source), sha)) {
                     log = new FastXesXmlParser().compile(input, index);
-                } catch (IOException error) {
-                    throw unreadable(error);
+                } catch (SourceReadException error) {
+                    throw unreadable((IOException) error.getCause());
                 }
                 if (!digest.equals(hex(sha.digest()))) throw new ReproducibilityException("REPRODUCIBILITY_XES_MISMATCH");
             } else {
@@ -205,7 +244,7 @@ public final class PackedXes {
         void event(XAttributeMap attrs) throws IOException {
             XAttribute name = attrs.get("concept:name"), transition = attrs.get("lifecycle:transition");
             event(encoder.write(attrs.values()), name == null ? null : name.toString(),
-                transition == null ? null : transition.toString());
+                transition instanceof XAttributeLiteral ? ((XAttributeLiteral) transition).getValue() : null);
         }
 
         void event(long row, String name, String transition) throws IOException {

@@ -2,13 +2,25 @@ package com.minersweeper.javaservice.evaluation.io;
 
 import com.minersweeper.javaservice.evaluation.ReproducibilityException;
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
+import org.deckfour.xes.classification.XEventAttributeClassifier;
+import org.deckfour.xes.classification.XEventClassifier;
+import org.deckfour.xes.classification.XEventNameClassifier;
+import org.deckfour.xes.extension.XExtension;
+import org.deckfour.xes.extension.std.XConceptExtension;
+import org.deckfour.xes.extension.std.XLifecycleExtension;
 import org.deckfour.xes.extension.std.XLifecycleExtension.StandardModel;
+import org.deckfour.xes.factory.XFactoryRegistry;
+import org.deckfour.xes.info.XLogInfoFactory;
+import org.deckfour.xes.in.XesXmlParser;
 import org.deckfour.xes.model.*;
+import org.deckfour.xes.model.impl.XAttributeImpl;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -136,5 +148,391 @@ public class PackedXesTest {
             assertEquals(0x10203040, map.getInt(offset));
             assertEquals(0x1020304050607080L, map.getLong(offset));
         }
+    }
+
+    private static String sha256Hex(Path file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update(Files.readAllBytes(file));
+        StringBuilder sb = new StringBuilder(64);
+        for (byte b : md.digest()) sb.append(String.format("%02x", b & 255));
+        return sb.toString();
+    }
+
+    private static byte[] withChecksum(byte[] payload) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update(payload);
+        byte[] trailer = md.digest();
+        byte[] full = Arrays.copyOf(payload, payload.length + 32);
+        System.arraycopy(trailer, 0, full, payload.length, 32);
+        return full;
+    }
+
+    private static byte[] buildMinimalHeaderPayload(int magic, String digest, String extUri, int traces, long events, long attrSize) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.writeInt(magic);
+        out.writeUTF(digest);
+        if (extUri == null) {
+            out.writeInt(0);
+        } else {
+            out.writeInt(1);
+            byte[] u = extUri.getBytes(StandardCharsets.UTF_8);
+            out.writeInt(u.length);
+            out.write(u);
+        }
+        out.writeInt(0); // classifiers
+        out.writeLong(0); // logRow
+        out.writeLong(0); // traceGlobals
+        out.writeLong(0); // eventGlobals
+        out.writeInt(0); // activities
+        out.writeInt(0); // schemas
+        out.writeInt(traces);
+        out.writeLong(events);
+        out.writeLong(attrSize);
+        // Ensure payload length >= 70
+        while (baos.size() < 80) out.writeByte(0);
+        out.flush();
+        return baos.toByteArray();
+    }
+
+    @Test public void visitorExtensionsEqualsAndBounds() throws Exception {
+        Path file = source("<log><extension prefix='concept' uri='http://www.xes-standard.org/concept.xesext'/>"
+            + "<classifier name='Activity' keys='concept:name'/>"
+            + "<string key='concept:name' value='mylog'/>"
+            + "<trace><string key='concept:name' value='t1'/>"
+            + "<event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='complete'/></event>"
+            + "<event><string key='plain' value='v'/></event></trace></log>");
+        XLog log = open(file);
+
+        // accept(XVisitor) with precondition() == false
+        XVisitor skipped = new XVisitor() {
+            @Override public boolean precondition() { return false; }
+        };
+        assertFalse(log.accept(skipped));
+
+        // accept(XVisitor) on log, trace, event
+        final List<String> visited = new ArrayList<>();
+        XVisitor recorder = new XVisitor() {
+            @Override public void init(XLog l) { visited.add("init"); }
+            @Override public void visitLogPre(XLog l) { visited.add("logPre"); }
+            @Override public void visitLogPost(XLog l) { visited.add("logPost"); }
+            @Override public void visitExtensionPre(XExtension ext, XLog l) { visited.add("ext:" + ext.getPrefix()); }
+            @Override public void visitClassifierPre(XEventClassifier c, XLog l) { visited.add("cls:" + c.name()); }
+            @Override public void visitTracePre(XTrace t, XLog l) { visited.add("tracePre"); }
+            @Override public void visitTracePost(XTrace t, XLog l) { visited.add("tracePost"); }
+            @Override public void visitEventPre(XEvent e, XTrace t) { visited.add("eventPre"); }
+            @Override public void visitEventPost(XEvent e, XTrace t) { visited.add("eventPost"); }
+            @Override public void visitAttributePre(XAttribute a, XAttributable p) { visited.add("attr:" + a.getKey()); }
+        };
+        assertTrue(log.accept(recorder));
+        assertTrue(visited.contains("init"));
+        assertTrue(visited.contains("logPre"));
+        assertTrue(visited.contains("logPost"));
+        assertTrue(visited.contains("ext:concept"));
+        assertTrue(visited.contains("cls:Activity"));
+        assertTrue(visited.contains("tracePre"));
+        assertTrue(visited.contains("tracePost"));
+        assertTrue(visited.contains("eventPre"));
+        assertTrue(visited.contains("eventPost"));
+        assertTrue(visited.contains("attr:concept:name"));
+        assertTrue(visited.contains("attr:plain"));
+
+        // getExtensions() on trace and event
+        XTrace trace = log.get(0);
+        assertEquals(Collections.singleton(XConceptExtension.instance()), trace.getExtensions());
+        XEvent e0 = trace.get(0);
+        XEvent e1 = trace.get(1);
+        assertEquals(new HashSet<>(Arrays.asList(XConceptExtension.instance(), XLifecycleExtension.instance())), e0.getExtensions());
+        assertTrue(e1.getExtensions().isEmpty());
+
+        // PackedEvent.equals / hashCode / clone / hasAttributes / setAttributes
+        assertEquals(e0, e0);
+        assertEquals(e0, trace.get(0));
+        assertEquals(e0.hashCode(), trace.get(0).hashCode());
+        assertNotEquals(e0, e1);
+        assertNotEquals(e0, "not-an-event");
+        XEvent clonedEvent = (XEvent) e0.clone();
+        assertEquals("A", clonedEvent.getAttributes().get("concept:name").toString());
+        assertTrue(e0.hasAttributes());
+        assertTrue(trace.hasAttributes());
+        assertTrue(log.hasAttributes());
+
+        // setInfo / getInfo
+        XEventClassifier cls = new XEventNameClassifier();
+        assertNull(log.getInfo(cls));
+        log.setInfo(cls, XLogInfoFactory.createLogInfo(log, cls));
+        assertNotNull(log.getInfo(cls));
+
+        // PackedAttributes containsKey / get miss / iterator exhaustion
+        assertTrue(e0.getAttributes().containsKey("concept:name"));
+        assertFalse(e0.getAttributes().containsKey("missing"));
+        assertNull(e0.getAttributes().get("missing"));
+        Iterator<Map.Entry<String, XAttribute>> it = e1.getAttributes().entrySet().iterator();
+        assertTrue(it.hasNext());
+        assertEquals("plain", it.next().getKey());
+        assertFalse(it.hasNext());
+        try { it.next(); fail(); } catch (NoSuchElementException expected) {}
+
+        // Unsupported mutators and bounds checks
+        try { log.setAttributes(null); fail(); } catch (UnsupportedOperationException expected) {}
+        try { trace.setAttributes(null); fail(); } catch (UnsupportedOperationException expected) {}
+        try { trace.insertOrdered(e0); fail(); } catch (UnsupportedOperationException expected) {}
+        try { e0.setAttributes(null); fail(); } catch (UnsupportedOperationException expected) {}
+        PackedLogAccess access = (PackedLogAccess) log;
+        try { access.eventCount(-1); fail(); } catch (IndexOutOfBoundsException expected) {}
+        try { access.eventCount(1); fail(); } catch (IndexOutOfBoundsException expected) {}
+        try { access.eventActivityId(0, -1); fail(); } catch (IndexOutOfBoundsException expected) {}
+        try { access.eventActivityId(0, 2); fail(); } catch (IndexOutOfBoundsException expected) {}
+        try { trace.get(-1); fail(); } catch (IndexOutOfBoundsException expected) {}
+        try { trace.get(2); fail(); } catch (IndexOutOfBoundsException expected) {}
+
+        // Field.equals and Field.of error
+        PackedXes.Field f1 = new PackedXes.Field("k", "ext", 0);
+        PackedXes.Field f2 = new PackedXes.Field("k", "ext", 0);
+        assertEquals(f1, f2);
+        assertEquals(f1.hashCode(), f2.hashCode());
+        assertNotEquals(f1, "not-a-field");
+        assertNotEquals(f1, new PackedXes.Field("k", "ext", 1));
+        assertNotEquals(f1, new PackedXes.Field("other", "ext", 0));
+        assertNotEquals(f1, new PackedXes.Field("k", "other", 0));
+        try {
+            PackedXes.Field.of(new XAttributeImpl("bad", null) {});
+            fail();
+        } catch (IOException expected) {}
+    }
+
+    @Test public void corruptHeaderChecksTriggerRecovery() throws Exception {
+        Path file = source("<log><trace><event><string key='concept:name' value='A'/></event></trace></log>");
+        String digest = sha256Hex(file);
+        Path cacheDir = folder.newFolder("corrupt-cache").toPath();
+        Path pxes = cacheDir.resolve(digest + ".pxes");
+
+        byte[][] corruptPayloads = new byte[][] {
+            buildMinimalHeaderPayload(0x12345678, digest, null, 0, 0, 0), // bad magic
+            buildMinimalHeaderPayload(0x4d535833, "0000000000000000000000000000000000000000000000000000000000000000", null, 0, 0, 0), // wrong digest in header
+            buildMinimalHeaderPayload(0x4d535833, digest, "http://example.com/unknown.xesext", 0, 0, 0), // unknown ext
+            buildMinimalHeaderPayload(0x4d535833, digest, null, -1, 0, 0), // negative traces
+            buildMinimalHeaderPayload(0x4d535833, digest, null, 0, -1, 0), // negative events
+            buildMinimalHeaderPayload(0x4d535833, digest, null, 0, 0, -1), // negative attrSize
+            buildMinimalHeaderPayload(0x4d535833, digest, null, 0, 0, 100000L), // strings > data.length
+        };
+        for (byte[] payload : corruptPayloads) {
+            Files.write(pxes, withChecksum(payload));
+            XLog recovered = PackedXes.open(file, digest, cacheDir);
+            assertEquals(1, recovered.size());
+            assertEquals("A", ((PackedLogAccess) recovered).activityName(0));
+        }
+    }
+
+    @Test public void nonLiteralLifecycleTransitionReturnsMinusOne() throws Exception {
+        Path file = source("<log><trace><event>"
+            + "<string key='concept:name' value='A'/>"
+            + "<int key='lifecycle:transition' value='1'/>"
+            + "</event><event>"
+            + "<string key='concept:name' value='B'/>"
+            + "<boolean key='lifecycle:transition' value='true'/>"
+            + "</event></trace></log>");
+        XLog log = open(file);
+        PackedLogAccess access = (PackedLogAccess) log;
+        assertEquals(2, access.eventCount(0));
+        assertEquals(-1, access.eventLifecycleOrdinal(0, 0));
+        assertEquals(-1, access.eventLifecycleOrdinal(0, 1));
+        assertTrue(log.get(0).get(0).getAttributes().get("lifecycle:transition") instanceof XAttributeDiscrete);
+        assertTrue(log.get(0).get(1).getAttributes().get("lifecycle:transition") instanceof XAttributeBoolean);
+    }
+
+    @Test public void extensionUnknownUriFallsBackToPrefix() throws Exception {
+        String xml = "<log>"
+            + "<extension name='CustomConcept' prefix='concept' uri='http://example.com/custom-concept.xesext'/>"
+            + "<extension name='Unknown' prefix='no_such_prefix' uri='http://example.com/none.xesext'/>"
+            + "<trace><event><string key='concept:name' value='A'/></event></trace></log>";
+        Path file = source(xml);
+        XLog packed = open(file);
+        assertEquals(Collections.singleton(XConceptExtension.instance()), packed.getExtensions());
+
+        // Missing uri with known prefix also resolves via prefix, matching OpenXES.
+        String noUriXml = "<log><extension name='Concept' prefix='concept'/>"
+            + "<trace><event><string key='concept:name' value='A'/></event></trace></log>";
+        Path noUriFile = Files.write(folder.newFile("no-uri-ext.xes").toPath(), noUriXml.getBytes(StandardCharsets.UTF_8));
+        XLog packedNoUri = open(noUriFile);
+        XLog rawNoUri = new XesXmlParser().parse(new ByteArrayInputStream(noUriXml.getBytes(StandardCharsets.UTF_8))).get(0);
+        assertEquals(rawNoUri.getExtensions(), packedNoUri.getExtensions());
+        assertTrue(packedNoUri.getExtensions().contains(XConceptExtension.instance()));
+    }
+
+    @Test public void classifierBeforeGlobalEventAttributeWithSpaceMatchesOpenXes() throws Exception {
+        String classifierFirst = "<log>"
+            + "<classifier name='Spaced' keys='has space'/>"
+            + "<global scope='event'><string key='has space' value='default'/></global>"
+            + "<trace><event><string key='has space' value='v1'/><string key='concept:name' value='A'/></event></trace></log>";
+        Path file1 = source(classifierFirst);
+        XLog packed1 = open(file1);
+        XLog raw1 = new XesXmlParser().parse(new ByteArrayInputStream(classifierFirst.getBytes(StandardCharsets.UTF_8))).get(0);
+        assertEquals(raw1.getClassifiers().size(), packed1.getClassifiers().size());
+        assertArrayEquals(
+            raw1.getClassifiers().get(0).getDefiningAttributeKeys(),
+            packed1.getClassifiers().get(0).getDefiningAttributeKeys()
+        );
+
+        String globalFirst = "<log>"
+            + "<global scope='event'><string key='has space' value='default'/></global>"
+            + "<classifier name='Spaced' keys='has space'/>"
+            + "<trace><event><string key='has space' value='v1'/><string key='concept:name' value='A'/></event></trace></log>";
+        Path file2 = Files.write(folder.newFile("global-first.xes").toPath(), globalFirst.getBytes(StandardCharsets.UTF_8));
+        XLog packed2 = open(file2);
+        XLog raw2 = new XesXmlParser().parse(new ByteArrayInputStream(globalFirst.getBytes(StandardCharsets.UTF_8))).get(0);
+        assertArrayEquals(
+            raw2.getClassifiers().get(0).getDefiningAttributeKeys(),
+            packed2.getClassifiers().get(0).getDefiningAttributeKeys()
+        );
+        assertArrayEquals(new String[] { "has space" }, packed2.getClassifiers().get(0).getDefiningAttributeKeys());
+    }
+
+    @Test public void singlePassMismatchInvalidExpectedAndConcurrentUncachedOpen() throws Exception {
+        Path cacheDir = folder.newFolder("single-pass-cache").toPath();
+        String wrongHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        // 1. Valid fast-compilable XML with wrong 64-hex expected -> single-pass MISMATCH
+        Path validFile = Files.write(folder.newFile("valid.xes").toPath(),
+            "<log><trace><event><string key='concept:name' value='A'/></event></trace></log>".getBytes(StandardCharsets.UTF_8));
+        try {
+            PackedXes.open(validFile, wrongHex, cacheDir);
+            fail("Expected REPRODUCIBILITY_XES_MISMATCH");
+        } catch (ReproducibilityException expected) {
+            assertEquals("REPRODUCIBILITY_XES_MISMATCH", expected.code);
+        }
+        assertFalse(Files.exists(cacheDir.resolve(wrongHex + ".pxes")));
+
+        // 2. Invalid XML with wrong 64-hex expected -> fallback single-pass MISMATCH
+        Path invalidXml = Files.write(folder.newFile("invalid.xes").toPath(),
+            "<not-a-valid-xes".getBytes(StandardCharsets.UTF_8));
+        try {
+            PackedXes.open(invalidXml, wrongHex, cacheDir);
+            fail("Expected REPRODUCIBILITY_XES_MISMATCH");
+        } catch (ReproducibilityException expected) {
+            assertEquals("REPRODUCIBILITY_XES_MISMATCH", expected.code);
+        }
+
+        // 3. Malformed / path-traversal expected strings -> fall through to MISMATCH without touching dir.resolve(expected...)
+        for (String badExpected : new String[] { "../escape", "SHORT", wrongHex.toUpperCase(Locale.ROOT), "" }) {
+            try {
+                PackedXes.open(validFile, badExpected, cacheDir);
+                fail("Expected REPRODUCIBILITY_XES_MISMATCH for " + badExpected);
+            } catch (ReproducibilityException expected) {
+                assertEquals("REPRODUCIBILITY_XES_MISMATCH", expected.code);
+            }
+            assertFalse(Files.exists(cacheDir.resolve("escape.lock")));
+        }
+
+        // 4. Unreadable source with valid 64-hex expected -> UNREADABLE
+        Path missing = cacheDir.resolve("does-not-exist.xes");
+        try {
+            PackedXes.open(missing, wrongHex, cacheDir);
+            fail("Expected REPRODUCIBILITY_XES_UNREADABLE");
+        } catch (ReproducibilityException expected) {
+            assertEquals("REPRODUCIBILITY_XES_UNREADABLE", expected.code);
+        }
+
+        // 5. Unsupported extension -> IllegalArgumentException
+        Path badExt = Files.write(folder.newFile("log.txt").toPath(), "hi".getBytes(StandardCharsets.UTF_8));
+        try {
+            PackedXes.open(badExt, null, cacheDir);
+            fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException expected) {}
+
+        // 6. Concurrent uncached open() with matching expected SHA-256
+        String actualDigest = sha256Hex(validFile);
+        Path concurrentCache = folder.newFolder("concurrent-expected").toPath();
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        CountDownLatch ready = new CountDownLatch(4);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<XLog>> futures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    return PackedXes.open(validFile, actualDigest, concurrentCache);
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            go.countDown();
+            for (Future<XLog> f : futures) {
+                XLog loaded = f.get(15, TimeUnit.SECONDS);
+                assertEquals(1, loaded.size());
+                assertEquals("A", ((PackedLogAccess) loaded).activityName(0));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        // Cached hit with expected SHA-256
+        assertEquals(1, PackedXes.open(validFile, actualDigest, concurrentCache).size());
+    }
+
+    @Test public void mappingStringAcrossChunkBoundariesAndEof() throws Exception {
+        Path file = folder.newFile("chunks.bin").toPath();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        byte[] text = "0123456789abcdefghijklmnopqrstuvwxyz".getBytes(StandardCharsets.UTF_8);
+        out.writeInt(text.length);
+        out.write(text);
+        out.flush();
+        Files.write(file, baos.toByteArray());
+        try (FileChannel channel = FileChannel.open(file)) {
+            PackedXes.Mapping map = new PackedXes.Mapping(channel, channel.size(), 4); // 16-byte chunks
+            assertEquals("0123456789abcdefghijklmnopqrstuvwxyz", map.nextString());
+            assertEquals(-1, map.read());
+        }
+    }
+
+    @Test public void packedLogSubsetViewFlattensClonesAndAcceptsVisitor() throws Exception {
+        Path file = source("<log><extension prefix='concept' uri='http://www.xes-standard.org/concept.xesext'/>"
+            + "<global scope='trace'><string key='concept:name' value='t'/></global>"
+            + "<global scope='event'><string key='concept:name' value='e'/></global>"
+            + "<classifier name='Activity' keys='concept:name'/>"
+            + "<string key='concept:name' value='root'/>"
+            + "<trace><string key='concept:name' value='t0'/><event><string key='concept:name' value='A'/></event></trace>"
+            + "<trace><string key='concept:name' value='t1'/><event><string key='concept:name' value='B'/></event></trace>"
+            + "<trace><string key='concept:name' value='t2'/><event><string key='concept:name' value='C'/></event></trace></log>");
+        XLog packed = open(file);
+        XLog meta1 = XFactoryRegistry.instance().currentDefault().createLog((XAttributeMap) packed.getAttributes().clone());
+        meta1.getExtensions().addAll(packed.getExtensions());
+        meta1.getClassifiers().add(new XEventNameClassifier());
+        meta1.getClassifiers().add(new XEventAttributeClassifier("Custom", "concept:name"));
+        meta1.getGlobalTraceAttributes().addAll(packed.getGlobalTraceAttributes());
+        meta1.getGlobalEventAttributes().addAll(packed.getGlobalEventAttributes());
+
+        PackedLogSubsetView v1 = new PackedLogSubsetView(packed, new int[] { 2, 0 }, meta1);
+        assertSame(packed, v1.baseLog());
+        assertArrayEquals(new int[] { 2, 0 }, v1.copyTraceIndices());
+        assertEquals(2, v1.size());
+        assertEquals(2, v1.traceCount());
+        assertEquals("C", v1.activityName(v1.eventActivityId(0, 0)));
+        assertEquals("A", v1.activityName(v1.eventActivityId(1, 0)));
+
+        // Chained view flattens directly onto baseLog
+        XLog meta2 = XFactoryRegistry.instance().currentDefault().createLog((XAttributeMap) meta1.getAttributes().clone());
+        PackedLogSubsetView v2 = new PackedLogSubsetView(v1, new int[] { 1 }, meta2);
+        assertSame(packed, v2.baseLog());
+        assertArrayEquals(new int[] { 0 }, v2.copyTraceIndices());
+        assertEquals("A", v2.activityName(v2.eventActivityId(0, 0)));
+
+        // Clone is independent
+        XLog cloned = (XLog) v1.clone();
+        assertEquals(2, cloned.size());
+        assertEquals("t2", cloned.get(0).getAttributes().get("concept:name").toString());
+        cloned.clear();
+        assertEquals(2, v1.size());
+
+        // Visitor
+        assertFalse(v1.accept(new XVisitor() { @Override public boolean precondition() { return false; } }));
+        final int[] tracesSeen = { 0 };
+        assertTrue(v1.accept(new XVisitor() { @Override public void visitTracePre(XTrace t, XLog l) { tracesSeen[0]++; } }));
+        assertEquals(2, tracesSeen[0]);
+
+        // Guard invalid args
+        try { new PackedLogSubsetView(cloned, new int[0], meta1); fail(); } catch (IllegalArgumentException expected) {}
+        try { new PackedLogSubsetView(packed, null, meta1); fail(); } catch (IllegalArgumentException expected) {}
+        try { new PackedLogSubsetView(packed, new int[0], null); fail(); } catch (IllegalArgumentException expected) {}
     }
 }

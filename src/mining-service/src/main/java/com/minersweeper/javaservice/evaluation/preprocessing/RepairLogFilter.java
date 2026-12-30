@@ -4,11 +4,10 @@ import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import gnu.trove.iterator.TIntIntIterator;
 import gnu.trove.list.array.TIntArrayList;
 import gnu.trove.map.hash.TIntIntHashMap;
+import gnu.trove.map.hash.TIntObjectHashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.extension.XExtension;
 import org.deckfour.xes.extension.std.XConceptExtension;
@@ -64,7 +63,7 @@ final class RepairLogFilter {
         // Sparse counts: per context, map chCount -> count; plus dense summaryCount[ctx]
         int[] summaryCount = new int[numContexts];
         TIntIntHashMap[] contextCounts = new TIntIntHashMap[numContexts];
-        Map<Integer, int[]> patternActivities = new HashMap<Integer, int[]>();
+        TIntObjectHashMap<int[]> patternActivities = new TIntObjectHashMap<int[]>();
         TIntIntHashMap patternLength = new TIntIntHashMap();
         patternLength.put(0, 0);
 
@@ -95,11 +94,10 @@ final class RepairLogFilter {
                 int limit = seq.length - subLen;
                 for (int i = 0; i <= limit; i++) {
                     int ch = IndexedActivityLog.chCount(seq, i, subLen, powA);
-                    Integer chKey = Integer.valueOf(ch);
-                    if (!patternActivities.containsKey(chKey)) {
+                    if (!patternActivities.containsKey(ch)) {
                         int[] sub = new int[subLen];
                         System.arraycopy(seq, i, sub, 0, subLen);
-                        patternActivities.put(chKey, sub);
+                        patternActivities.put(ch, sub);
                     }
                     patternLength.put(ch, subLen);
 
@@ -232,7 +230,7 @@ final class RepairLogFilter {
         int[] summaryCount,
         TIntIntHashMap[] contextCounts,
         int[][] bestReplacement,
-        Map<Integer, int[]> patternActivities
+        TIntObjectHashMap<int[]> patternActivities
     ) {
         int[] seq = initialSeq;
         List<EditOp> edits = null;
@@ -271,7 +269,7 @@ final class RepairLogFilter {
                     if (bestIndex == ch || bestIndex == -1) {
                         continue;
                     }
-                    int[] similarSub = patternActivities.get(Integer.valueOf(bestIndex));
+                    int[] similarSub = patternActivities.get(bestIndex);
                     if (edits == null) {
                         edits = new ArrayList<EditOp>(4);
                     }

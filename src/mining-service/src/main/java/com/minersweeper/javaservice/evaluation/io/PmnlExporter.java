@@ -21,6 +21,8 @@ import org.processmining.models.semantics.petrinet.Marking;
 
 /** Writes ordinary weighted Petri nets without mutating labels or relying on ProM's XML escaping. */
 public final class PmnlExporter {
+    private static final XMLOutputFactory XML_OUTPUT_FACTORY = XMLOutputFactory.newFactory();
+
     /** Graph-only export; accepting semantics are supplied explicitly by DiscoveryArtifactFactory. */
     public String exportPnml(PluginContext context, Petrinet net) throws Exception {
         return exportPnml(context, net, null, Collections.<Marking>emptyList());
@@ -47,7 +49,7 @@ public final class PmnlExporter {
         }
 
         StringWriter output = new StringWriter();
-        XMLStreamWriter xml = XMLOutputFactory.newFactory().createXMLStreamWriter(output);
+        XMLStreamWriter xml = XML_OUTPUT_FACTORY.createXMLStreamWriter(output);
         try {
             xml.writeStartDocument("UTF-8", "1.0");
             xml.writeStartElement("pnml");

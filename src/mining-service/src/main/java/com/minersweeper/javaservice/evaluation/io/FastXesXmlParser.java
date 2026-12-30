@@ -182,7 +182,12 @@ final class FastXesXmlParser extends XesXmlParser {
             advance();
             while (!tag.equals("trace") && !tag.equals("/log")) {
                 if (tag.equals("extension")) {
-                    XExtension ext = XExtensionManager.instance().getByUri(URI.create(require("uri")));
+                    String uri = fields.get("uri");
+                    XExtension ext = uri == null ? null : XExtensionManager.instance().getByUri(URI.create(uri));
+                    if (ext == null) {
+                        String prefix = fields.get("prefix");
+                        if (prefix != null) ext = XExtensionManager.instance().getByPrefix(prefix);
+                    }
                     if (ext != null) log.getExtensions().add(ext);
                     if (!empty) {
                         advance();
@@ -213,7 +218,14 @@ final class FastXesXmlParser extends XesXmlParser {
                             advance();
                             if (!tag.equals("/" + childTag)) throw new UnsupportedXml();
                         }
-                        (scope.equals("trace") ? log.getGlobalTraceAttributes() : log.getGlobalEventAttributes()).add(child);
+                        if (scope.equals("trace")) {
+                            log.getGlobalTraceAttributes().add(child);
+                        } else {
+                            if (!log.getClassifiers().isEmpty() && child.getKey().indexOf(' ') >= 0) {
+                                throw new UnsupportedXml();
+                            }
+                            log.getGlobalEventAttributes().add(child);
+                        }
                         advance();
                     }
                     advance();

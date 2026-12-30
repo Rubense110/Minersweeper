@@ -2,6 +2,7 @@ package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
 import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
+import com.minersweeper.javaservice.evaluation.io.PackedLogSubsetView;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,6 +41,15 @@ final class VariantFilter {
         // Keep global attribute declarations too; the dependency inadvertently dropped them.
         output.getGlobalTraceAttributes().addAll(source.getGlobalTraceAttributes());
         output.getGlobalEventAttributes().addAll(source.getGlobalEventAttributes());
+        if (source instanceof PackedLogAccess) {
+            int[] traceIndices = new int[count];
+            int outPos = 0;
+            for (int i = 0; i < source.size(); i++) {
+                ExecutionChecks.check();
+                if (selected[statistics.traceVariants[i]]) traceIndices[outPos++] = i;
+            }
+            return new PackedLogSubsetView(source, traceIndices, output);
+        }
         for (int i = 0; i < source.size(); i++) {
             ExecutionChecks.check();
             if (selected[statistics.traceVariants[i]]) output.add(source.get(i));
