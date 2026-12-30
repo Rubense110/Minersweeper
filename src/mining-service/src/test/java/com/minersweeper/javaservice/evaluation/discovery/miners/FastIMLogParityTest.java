@@ -172,9 +172,6 @@ public class FastIMLogParityTest {
     @Test
     public void directLifecycleSummaryMatchesOverlappingAndUnmatchedEvents() {
         XFactory factory = XFactoryRegistry.instance().currentDefault();
-        XEventClassifier classifier = new XEventNameClassifier();
-        XLifeCycleClassifier lifecycle = new LifeCycleClassifier();
-        IMLog2IMLogInfoLifeCycle reference = new IMLog2IMLogInfoLifeCycle();
         Random random = new Random(7914L);
         String[] transitions = {"start", "complete", "suspend"};
         for (int trial = 0; trial < 25; trial++) {
@@ -191,24 +188,61 @@ public class FastIMLogParityTest {
                 }
                 source.add(trace);
             }
-            IMLogInfo expected = reference.createLogInfo(new IMLogImpl(source, classifier, lifecycle));
-            IMLogInfo actual = FastIMLogInfo.withLifecycleFallback(reference)
-                .createLogInfo(new FastIMLog(source, classifier, lifecycle));
-            Assert.assertEquals(expected.getNumberOfTraces(), actual.getNumberOfTraces());
-            Assert.assertEquals(expected.getNumberOfEvents(), actual.getNumberOfEvents());
-            Assert.assertEquals(expected.getNumberOfActivityInstances(), actual.getNumberOfActivityInstances());
-            IntDfg a = expected.getDfg(), b = actual.getDfg();
-            Assert.assertEquals(a.getNumberOfEmptyTraces(), b.getNumberOfEmptyTraces());
-            Assert.assertEquals(a.getActivities(), b.getActivities());
-            Assert.assertEquals(a.getStartActivities(), b.getStartActivities());
-            Assert.assertEquals(a.getEndActivities(), b.getEndActivities());
-            assertSameGraph(a.getDirectlyFollowsGraph(), b.getDirectlyFollowsGraph());
-            assertSameGraph(a.getConcurrencyGraph(), b.getConcurrencyGraph());
+            assertLifecycleSummary(source);
         }
+    }
+
+    static XLog lifecycleCases() {
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XLog log = factory.createLog();
+        for (String sequence : new String[]{"", "A:start", "A:complete", "B:schedule",
+                "A:start A:start A:complete A:complete",
+                "A:start B:start A:complete B:complete",
+                "A:schedule A:start A:suspend B:withdraw A:resume A:complete B:complete",
+                "A:start B:start C:start B:complete C:complete A:complete C:start C:complete",
+                "C:complete A:start B:ate_abort C:complete B:complete A:complete"}) {
+            XTrace trace = factory.createTrace();
+            for (String token : sequence.split(" ")) {
+                if (token.isEmpty()) continue;
+                XEvent event = factory.createEvent();
+                XConceptExtension.instance().assignName(event, token.substring(0, 1));
+                XLifecycleExtension.instance().assignTransition(event, token.substring(2));
+                trace.add(event);
+            }
+            log.add(trace);
+        }
+        return log;
+    }
+
+    static void assertLifecycleSummary(XLog source) {
+        XEventClassifier classifier = new XEventNameClassifier();
+        XLifeCycleClassifier lifecycle = new LifeCycleClassifier();
+        IMLog2IMLogInfoLifeCycle reference = new IMLog2IMLogInfoLifeCycle();
+        IMLogInfo expected = reference.createLogInfo(new IMLogImpl(source, classifier, lifecycle));
+        IMLogInfo actual = FastIMLogInfo.withLifecycleFallback(reference)
+            .createLogInfo(new FastIMLog(source, classifier, lifecycle));
+        Assert.assertEquals(expected.getNumberOfTraces(), actual.getNumberOfTraces());
+        Assert.assertEquals(expected.getNumberOfEvents(), actual.getNumberOfEvents());
+        Assert.assertEquals(expected.getNumberOfActivityInstances(), actual.getNumberOfActivityInstances());
+        IntDfg a = expected.getDfg(), b = actual.getDfg();
+        Assert.assertEquals(a.getNumberOfEmptyTraces(), b.getNumberOfEmptyTraces());
+        Assert.assertEquals(a.getActivities(), b.getActivities());
+        Assert.assertEquals(a.getStartActivities(), b.getStartActivities());
+        Assert.assertEquals(a.getEndActivities(), b.getEndActivities());
+        assertSameGraph(a.getDirectlyFollowsGraph(), b.getDirectlyFollowsGraph());
+        assertSameGraph(a.getConcurrencyGraph(), b.getConcurrencyGraph());
     }
 
     private static void assertSameGraph(IntGraph expected, IntGraph actual) {
         Assert.assertArrayEquals(expected.getNodes(), actual.getNodes());
+        java.util.Iterator<Long> edges = actual.getEdges().iterator();
+        for (long edge : expected.getEdges()) {
+            Assert.assertTrue(edges.hasNext());
+            long other = edges.next();
+            Assert.assertEquals(expected.getEdgeSource(edge), actual.getEdgeSource(other));
+            Assert.assertEquals(expected.getEdgeTarget(edge), actual.getEdgeTarget(other));
+        }
+        Assert.assertFalse(edges.hasNext());
         for (int from : expected.getNodes()) {
             for (int to : expected.getNodes()) {
                 Assert.assertEquals(expected.containsEdge(from, to), actual.containsEdge(from, to));

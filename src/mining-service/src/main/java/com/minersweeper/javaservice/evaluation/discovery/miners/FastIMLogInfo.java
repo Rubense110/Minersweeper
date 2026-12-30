@@ -1,7 +1,6 @@
 package com.minersweeper.javaservice.evaluation.discovery.miners;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
-import gnu.trove.list.array.TIntArrayList;
 import gnu.trove.map.TIntObjectMap;
 import gnu.trove.map.hash.TIntIntHashMap;
 import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier.Transition;
@@ -13,7 +12,7 @@ import org.processmining.plugins.inductiveminer2.loginfo.IMLogInfo;
 import org.processmining.plugins.inductiveminer2.logs.IMLog;
 import org.processmining.plugins.inductiveminer2.logs.IMLogImpl;
 
-/** Log info for the activity-only and partial-trace variants. */
+/** Log info for the activity-only, lifecycle and partial-trace variants. */
 final class FastIMLogInfo {
     private final IntDfg dfg = new IntDfgImpl();
     private final TIntIntHashMap distances = IMLogInfo.createEmptyMinimumSelfDistancesMap();
@@ -62,7 +61,10 @@ final class FastIMLogInfo {
         final IntDfg dfg = new IntDfgImpl();
         final int[] lastStart;
         final int[] startTrace;
-        final TIntArrayList completions = new TIntArrayList();
+        final int[] completions;
+        final int[] openCount;
+        final int[] active;
+        final int[] activeIndex;
         long events;
         long instances;
         int trace;
@@ -70,6 +72,10 @@ final class FastIMLogInfo {
         Lifecycle(int activities) {
             lastStart = new int[activities];
             startTrace = new int[activities];
+            completions = new int[activities];
+            openCount = new int[activities];
+            active = new int[activities];
+            activeIndex = new int[activities];
         }
 
         void addTrace(long[] row, int offset, int length, boolean startReliable, boolean endReliable) {
@@ -85,58 +91,78 @@ final class FastIMLogInfo {
                 addCompleteTrace(row, offset, end);
                 return;
             }
-            completions.clear();
-            MultiIntSet directlyFollowsOpen = new MultiIntSet();
-            MultiIntSet explicitOpen = new MultiIntSet();
-            MultiIntSet endedSinceStart = new MultiIntSet();
+            int oldest = 0, next = 0, pending = 0;
+            int activeSize = 0;
+            int endFrom = offset;
             boolean activityCompleted = false;
-            int lastClosedStart = offset;
             for (int i = offset; i < end; i++) {
                 ExecutionChecks.check();
                 int activity = IMLogImpl.getActivityIndex(row[i]);
                 Transition lifecycle = FastIMLog.lifecycleTransition(row[i]);
                 boolean start = lifecycle == Transition.start;
                 boolean complete = lifecycle == Transition.complete;
-                boolean startsInstance = start || !directlyFollowsOpen.contains(activity);
 
-                dfg.touchActivity(activity);
-                if (startsInstance) {
-                    // ProM scans backwards until it sees a start paired with a
-                    // complete already seen in the scan. Visit only completes.
-                    for (int j = completions.size() - 1; j >= 0 && completions.get(j) >= lastClosedStart; j--) {
+                if (startTrace[activity] == 0) dfg.touchActivity(activity);
+                // ProM removes ALL directly-follows opens on completion, including
+                // implicit opens from other transitions. Only membership matters.
+                if (start || startTrace[activity] != trace) {
+                    int cursor = next;
+                    for (int remaining = pending; remaining > 0; remaining--) {
                         ExecutionChecks.check();
-                        dfg.getDirectlyFollowsGraph().addEdge(IMLogImpl.getActivityIndex(row[completions.get(j)]), activity, 1);
+                        if (cursor == 0) cursor = completions.length;
+                        int previous = IMLogImpl.getActivityIndex(row[completions[--cursor]]);
+                        dfg.getDirectlyFollowsGraph().addEdge(previous, activity, 1);
                     }
                     startTrace[activity] = trace;
                     lastStart[activity] = i;
-                    if (!complete) directlyFollowsOpen.add(activity);
                 }
                 if (start) {
-                    explicitOpen.add(activity);
+                    if (openCount[activity]++ == 0) {
+                        activeIndex[activity] = activeSize;
+                        active[activeSize++] = activity;
+                    }
                     if (!activityCompleted) dfg.getStartActivities().add(activity, 1);
-                    endedSinceStart.clear();
+                    endFrom = i + 1;
                 } else if (complete) {
                     instances++;
-                    dfg.addActivity(activity);
-                    completions.add(i);
-                    if (!startsInstance) directlyFollowsOpen.remove(activity);
-                    if (startTrace[activity] == trace) lastClosedStart = Math.max(lastClosedStart, lastStart[activity]);
+                    dfg.getActivities().add(activity);
+                    startTrace[activity] = -1; // Seen, but closed.
+                    // walkBack stops at the latest closed start. Evict once, in
+                    // order. A repeated completion always has a newer start, so
+                    // at most one completion per activity survives in the ring.
+                    while (pending > 0 && completions[oldest] < lastStart[activity]) {
+                        if (++oldest == completions.length) oldest = 0;
+                        pending--;
+                    }
+                    completions[next] = i;
+                    if (++next == completions.length) next = 0;
+                    pending++;
 
-                    if (explicitOpen.contains(activity)) {
-                        explicitOpen.remove(activity, 1);
-                    } else {
+                    // Parallelism counts explicit starts and closes one at a time.
+                    if (openCount[activity] == 0) {
                         if (!activityCompleted) dfg.getStartActivities().add(activity, 1);
-                        endedSinceStart.clear();
+                        endFrom = i;
+                    } else if (--openCount[activity] == 0) {
+                        int slot = activeIndex[activity];
+                        int moved = active[--activeSize];
+                        active[slot] = moved;
+                        activeIndex[moved] = slot;
                     }
-                    for (int parallel : explicitOpen) {
+                    for (int j = 0; j < activeSize; j++) {
                         ExecutionChecks.check();
-                        dfg.getConcurrencyGraph().addEdge(activity, parallel, explicitOpen.getCardinalityOf(parallel));
+                        int parallel = active[j];
+                        dfg.getConcurrencyGraph().addEdge(activity, parallel, openCount[parallel]);
                     }
-                    endedSinceStart.add(activity);
                     activityCompleted = true;
                 }
             }
-            dfg.getEndActivities().addAll(endedSinceStart);
+            for (int j = 0; j < activeSize; j++) openCount[active[j]] = 0;
+            // Only completions since the last explicit or unmatched start survive.
+            for (int i = endFrom; i < end; i++) {
+                if (FastIMLog.lifecycleTransition(row[i]) == Transition.complete) {
+                    dfg.getEndActivities().add(IMLogImpl.getActivityIndex(row[i]));
+                }
+            }
         }
 
         private static boolean allComplete(long[] row, int offset, int end) {
@@ -155,12 +181,15 @@ final class FastIMLogInfo {
             for (int i = offset; i < end; i++) {
                 ExecutionChecks.check();
                 int activity = IMLogImpl.getActivityIndex(row[i]);
-                dfg.touchActivity(activity);
+                if (startTrace[activity] == 0) {
+                    dfg.touchActivity(activity);
+                    startTrace[activity] = -1;
+                }
                 if (previous >= 0) {
                     ExecutionChecks.check();
                     dfg.getDirectlyFollowsGraph().addEdge(previous, activity, 1);
                 }
-                dfg.addActivity(activity);
+                dfg.getActivities().add(activity);
                 if (previous < 0) dfg.getStartActivities().add(activity, 1);
                 previous = activity;
             }
@@ -182,11 +211,13 @@ final class FastIMLogInfo {
         int previous = -1;
         for (int i = offset, end = offset + length; i < end; i++) {
             int activity = IMLogImpl.getActivityIndex(row[i]);
-            dfg.addActivity(activity);
+            if (seenInTrace[activity] == 0) dfg.touchActivity(activity);
+            dfg.getActivities().add(activity);
             if (seenInTrace[activity] == count) {
                 int last = lastPositions[activity];
                 int distance = i - last;
-                int previousDistance = distances.containsKey(activity) ? distances.get(activity) : Integer.MAX_VALUE;
+                int previousDistance = distances.get(activity);
+                if (previousDistance == distances.getNoEntryValue()) previousDistance = Integer.MAX_VALUE;
                 if (distance <= previousDistance) {
                     if (distance < previousDistance) {
                         distances.put(activity, distance);

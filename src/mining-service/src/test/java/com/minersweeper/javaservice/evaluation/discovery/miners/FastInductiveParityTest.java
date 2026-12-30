@@ -74,6 +74,45 @@ public class FastInductiveParityTest {
         return InductiveMinerPlugin.minePetriNet(input, params, cancel);
     }
 
+    private static void compareLifecycle(XLog source) throws Exception {
+        FastIMLogParityTest.assertLifecycleSummary(source);
+        for (int v = 2; v <= 3; v++) {
+            AcceptingPetriNet expected = mine(source, v, .2f, false, NEVER);
+            AcceptingPetriNet actual = mine(source, v, .2f, true, NEVER);
+            Assert.assertEquals(LABELS[v], FastIMLogParityTest.semanticHash(expected),
+                    FastIMLogParityTest.semanticHash(actual));
+        }
+    }
+
+    @Test public void mixedLifecycle() throws Exception {
+        compareLifecycle(FastIMLogParityTest.lifecycleCases());
+    }
+
+    @Test public void fullLifecycleLogs() throws Exception {
+        for (String name : new String[]{"Sepsis Cases - Event Log.xes", INCIDENTS, BPI12}) {
+            compareLifecycle(load(name));
+        }
+    }
+
+    @Test public void lifecycleBenchmark() throws Exception {
+        Assume.assumeTrue(Boolean.getBoolean("im.benchmark"));
+        XLog source = load(BPI12);
+        com.sun.management.ThreadMXBean bean = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long thread = Thread.currentThread().getId();
+        for (int round = -2; round < 5; round++) {
+            for (int v = 2; v <= 3; v++) {
+                long bytes = bean.getThreadAllocatedBytes(thread);
+                long start = System.nanoTime();
+                AcceptingPetriNet net = mine(source, v, .2f, true, NEVER);
+                long elapsed = System.nanoTime() - start;
+                long allocated = bean.getThreadAllocatedBytes(thread) - bytes;
+                Assert.assertNotNull(net);
+                System.out.printf("%s round %d %.1f ms %.3f MiB%n", LABELS[v], round,
+                        elapsed / 1e6, allocated / 1048576d);
+            }
+        }
+    }
+
     private static void compare(String name, XLog source) throws Exception {
         for (int v = 0; v < LABELS.length; v++) {
             AcceptingPetriNet expected = null;
