@@ -19,18 +19,18 @@ import org.deckfour.xes.model.XTrace;
 import org.deckfour.xes.model.XVisitor;
 
 /** Trace-subset view over a read-only PackedLogAccess XLog, preserving allocation-free access across trace filters. */
-public final class PackedLogSubsetView extends AbstractList<XTrace> implements XLog, PackedLogAccess, RandomAccess {
+public final class PackedLogSubsetView extends PackedView {
     private final XLog baseLog;
     private final PackedLogAccess baseAccess;
     private final int[] traceIndices;
-    private final XLog meta;
 
     public PackedLogSubsetView(XLog base, int[] traceIndices, XLog metadataShell) {
+        super(metadataShell);
         if (!(base instanceof PackedLogAccess)) {
             throw new IllegalArgumentException("PackedLogSubsetView requires a PackedLogAccess base log");
         }
-        if (traceIndices == null || metadataShell == null) {
-            throw new IllegalArgumentException("traceIndices and metadataShell must not be null");
+        if (traceIndices == null) {
+            throw new IllegalArgumentException("traceIndices must not be null");
         }
         if (base instanceof PackedLogSubsetView) {
             PackedLogSubsetView parent = (PackedLogSubsetView) base;
@@ -46,7 +46,6 @@ public final class PackedLogSubsetView extends AbstractList<XTrace> implements X
             this.baseAccess = (PackedLogAccess) base;
             this.traceIndices = traceIndices;
         }
-        this.meta = metadataShell;
     }
 
     public XLog baseLog() {
@@ -65,7 +64,24 @@ public final class PackedLogSubsetView extends AbstractList<XTrace> implements X
     @Override public int activityCount() { return baseAccess.activityCount(); }
     @Override public String activityName(int activityId) { return baseAccess.activityName(activityId); }
     @Override public int eventActivityId(int trace, int event) { return baseAccess.eventActivityId(traceIndices[trace], event); }
+    @Override public int eventLifecycleNameId(int t, int e) { return baseAccess.eventLifecycleNameId(traceIndices[t], e); }
+    @Override public XExtension eventConceptExtension(int t, int e) {
+        return baseAccess.eventConceptExtension(traceIndices[t], e);
+    }
+    @Override public int lifecycleNameCount() { return baseAccess.lifecycleNameCount(); }
+    @Override public String lifecycleName(int id) { return baseAccess.lifecycleName(id); }
     @Override public int eventLifecycleOrdinal(int trace, int event) { return baseAccess.eventLifecycleOrdinal(traceIndices[trace], event); }
+
+}
+
+/** Shared XLog shell for immutable packed trace and event selections. */
+abstract class PackedView extends AbstractList<XTrace> implements XLog, PackedLogAccess, RandomAccess {
+    private final XLog meta;
+
+    PackedView(XLog meta) {
+        if (meta == null) throw new IllegalArgumentException("metadataShell must not be null");
+        this.meta = meta;
+    }
 
     @Override public XAttributeMap getAttributes() { return meta.getAttributes(); }
     @Override public void setAttributes(XAttributeMap attributes) { meta.setAttributes(attributes); }
@@ -90,8 +106,8 @@ public final class PackedLogSubsetView extends AbstractList<XTrace> implements X
         for (XAttribute attr : meta.getGlobalEventAttributes()) {
             copy.getGlobalEventAttributes().add((XAttribute) attr.clone());
         }
-        for (int i = 0; i < traceIndices.length; i++) {
-            copy.add((XTrace) baseLog.get(traceIndices[i]).clone());
+        for (XTrace trace : this) {
+            copy.add((XTrace) trace.clone());
         }
         return copy;
     }

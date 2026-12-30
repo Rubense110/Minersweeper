@@ -1,5 +1,6 @@
 package com.minersweeper.javaservice.evaluation;
 
+import com.minersweeper.javaservice.api.dto.PipelineRequest;
 import com.minersweeper.javaservice.evaluation.conformance.LogReplayStatistics;
 import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifact;
 import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifactFactory;
@@ -9,11 +10,11 @@ import com.minersweeper.javaservice.evaluation.discovery.miners.HeuristicsMinerD
 import com.minersweeper.javaservice.evaluation.discovery.miners.InductiveMinerDiscoverer;
 import com.minersweeper.javaservice.evaluation.discovery.miners.SplitMinerDiscoverer;
 import com.minersweeper.javaservice.evaluation.io.LogLoader;
+import com.minersweeper.javaservice.evaluation.io.PackedDerivedLogView;
 import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import com.minersweeper.javaservice.evaluation.io.PackedLogSubsetView;
 import com.minersweeper.javaservice.evaluation.preprocessing.PreprocessingPipeline;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
-import com.minersweeper.javaservice.api.dto.PipelineRequest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,9 +24,14 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventNameClassifier;
+import org.deckfour.xes.extension.std.XLifecycleExtension.StandardModel;
+import org.deckfour.xes.model.XAttribute;
+import org.deckfour.xes.model.XAttributeMap;
 import org.deckfour.xes.model.XLog;
+import org.deckfour.xes.model.XTrace;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -34,6 +40,157 @@ import static org.junit.Assert.*;
 /** Verifies exact parity across PackedLogAccess zero-wrapper fast paths and non-self-closing XES tags. */
 public class PackedFastPathParityTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
+
+    @Test public void differentialSepsis() throws Exception {
+        differentialFile("Sepsis Cases - Event Log.xes");
+    }
+
+    @Test public void differentialBpi2012() throws Exception {
+        differentialFile("BPI_Challenge_2012.xes");
+    }
+
+    private void differentialFile(String name) throws Exception {
+        Path path = java.nio.file.Paths.get("/event_logs", name);
+        org.junit.Assume.assumeTrue(Files.isRegularFile(path));
+        differential(path, filterRequest("repair_log_filter"), filterRequest("projection_filter"));
+    }
+
+    @Test public void differentialSyntheticEditsAndChainedProjection() throws Exception {
+        StringBuilder xml = new StringBuilder("<log><string key='title' value='edits'/>");
+        for (String sequence : Arrays.asList("ABC", "ABC", "ABC", "ABC", "ABC", "ABC", "ABC",
+                "ABC", "ABC", "ABC", "AC", "AXC", "ABXC")) {
+            xml.append("<trace>");
+            for (int i = 0; i < sequence.length(); i++) {
+                xml.append("<event><string key='concept:name' value='").append(sequence.charAt(i))
+                    .append("'/><int key='position' value='").append(i)
+                    .append("'/><string key='lifecycle:transition' value='")
+                    .append(i == 1 ? " START " : "complete").append("'/></event>");
+            }
+            xml.append("</trace>");
+        }
+        Path path = Files.write(folder.newFile("edits.xes").toPath(),
+            xml.append("</log>").toString().getBytes(StandardCharsets.UTF_8));
+        PipelineRequest repair = filterRequest("repair_log_filter");
+        PipelineRequest projection = filterRequest("projection_filter");
+        PipelineRequest both = filterRequest("repair_log_filter");
+        both.pipeline.preprocessings = Arrays.asList(repair.pipeline.preprocessing, projection.pipeline.preprocessing);
+        differential(path, repair, projection, both);
+        XLog packed = new LogLoader(path.getParent(), true).loadLog(path.toFile());
+        XLog edited = new PreprocessingPipeline(0).applyForDiscovery(null, packed, repair).log();
+        assertEquals(3, edited.get(10).size());
+        assertEquals("B", edited.get(10).get(1).getAttributes().get("concept:name").toString());
+        assertEquals(edited.get(10).get(1).getID(), edited.get(10).get(1).getID());
+        XLog copy = (XLog) edited.clone();
+        copy.get(10).get(1).getAttributes().clear();
+        assertTrue(edited.get(10).get(1).hasAttributes());
+        int[] visited = {0};
+        edited.accept(new org.deckfour.xes.model.XVisitor() {
+            @Override public void visitEventPre(org.deckfour.xes.model.XEvent event, XTrace trace) { visited[0]++; }
+        });
+        assertEquals(edited.stream().mapToInt(XTrace::size).sum(), visited[0]);
+    }
+
+    @Test public void differentialMissingKeysAndRawTransitions() throws Exception {
+        String xml = "<log><trace/><trace><event/><event><string key='lifecycle:transition' value='START'/></event>"
+            + "<event><string key='concept:name' value='A'/></event>"
+            + "<event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='start'/></event>"
+            + "<event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='START'/></event>"
+            + "<event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='START'/></event>"
+            + "</trace></log>";
+        Path path = Files.write(folder.newFile("missing.xes").toPath(), xml.getBytes(StandardCharsets.UTF_8));
+        PipelineRequest all = filterRequest("projection_filter");
+        all.pipeline.preprocessing.parameters.put("keep_threshold_p", 100);
+        differential(path, filterRequest("projection_filter"), all);
+    }
+
+    // OpenXES lazy attribute maps use identity equality.
+    private static void assertAttributes(XAttributeMap expected, XAttributeMap actual) {
+        assertEquals(expected.size(), actual.size());
+        for (XAttribute original : expected.values()) {
+            XAttribute value = actual.get(original.getKey());
+            assertNotNull(original.getKey(), value);
+            assertEquals(original.getClass(), value.getClass());
+            assertEquals(original.getExtension(), value.getExtension());
+            assertEquals(original.toString(), value.toString());
+            assertEquals(original.hasAttributes(), value.hasAttributes());
+            if (original.hasAttributes()) assertAttributes(original.getAttributes(), value.getAttributes());
+        }
+    }
+
+    private static void differential(Path path, PipelineRequest... requests) throws Exception {
+        XLog packed = new LogLoader(path.getParent(), true).loadLog(path.toFile());
+        XLog raw = new LogLoader(path.getParent(), false).loadLog(path.toFile());
+        PreprocessingPipeline pipeline = new PreprocessingPipeline(32L << 20);
+        for (PipelineRequest request : requests) {
+            XLog expected = new PreprocessingPipeline(0).applyForDiscovery(null, raw, request).log();
+            PreprocessingPipeline.Access first = pipeline.applyForDiscovery(null, packed, request);
+            assertEquals("miss", first.cacheStatus());
+            assertTrue(first.log() instanceof PackedDerivedLogView);
+            first.log().getAttributes().clear();
+            first.log().getClassifiers().clear();
+            PreprocessingPipeline.Access second = pipeline.applyForDiscovery(null, packed, request);
+            assertEquals("hit", second.cacheStatus());
+            XLog actual = second.log();
+            assertNotSame(first.log(), actual);
+            assertTrue(actual instanceof PackedDerivedLogView);
+            assertAttributes(expected.getAttributes(), actual.getAttributes());
+            assertEquals(expected.getClassifiers(), actual.getClassifiers());
+            assertEquals(expected.getExtensions(), actual.getExtensions());
+            assertEquals(expected.getGlobalEventAttributes(), actual.getGlobalEventAttributes());
+            assertEquals(expected.getGlobalTraceAttributes(), actual.getGlobalTraceAttributes());
+            PackedLogAccess access = (PackedLogAccess) actual;
+            assertEquals(expected.size(), access.traceCount());
+            for (int t = 0; t < expected.size(); t++) {
+                XTrace original = expected.get(t), result = actual.get(t);
+                assertAttributes(original.getAttributes(), result.getAttributes());
+                assertEquals(original.size(), access.eventCount(t));
+                assertEquals(original.size(), result.size());
+                for (int e = 0; e < original.size(); e++) {
+                    XAttributeMap attrs = original.get(e).getAttributes();
+                    assertAttributes(attrs, result.get(e).getAttributes());
+                    int a = access.eventActivityId(t, e), l = access.eventLifecycleNameId(t, e);
+                    assertEquals(Objects.toString(attrs.get("concept:name"), null), a < 0 ? null : access.activityName(a));
+                    String lifecycle = Objects.toString(attrs.get("lifecycle:transition"), null);
+                    assertEquals(lifecycle, l < 0 ? null : access.lifecycleName(l));
+                    assertEquals(lifecycle == null ? -1 : StandardModel.decode(lifecycle).ordinal(),
+                        access.eventLifecycleOrdinal(t, e));
+                }
+            }
+        }
+    }
+    private static PipelineRequest filterRequest(String key) {
+        PipelineRequest request = new PipelineRequest();
+        request.pipeline = new PipelineRequest.PipelineConfig();
+        request.pipeline.preprocessing = new PipelineRequest.PreprocessingConfig();
+        request.pipeline.preprocessing.key = key;
+        request.pipeline.preprocessing.parameters = new LinkedHashMap<>();
+        return request;
+    }
+
+    @Test public void benchmarkPackedBpi2012() throws Exception {
+        Path path = java.nio.file.Paths.get("/event_logs/BPI_Challenge_2012.xes");
+        org.junit.Assume.assumeTrue(Files.exists(path));
+        LogLoader loader = new LogLoader(path.getParent(), true);
+        loader.loadLog(path.toFile());
+        for (int i = 0; i < 4; i++) {
+            long start = System.nanoTime();
+            XLog packed = loader.loadLog(path.toFile());
+            System.out.printf("warm open %.2f ms%n", (System.nanoTime() - start) / 1e6);
+            for (String key : Arrays.asList("repair_log_filter", "projection_filter")) {
+                PreprocessingPipeline pipeline = new PreprocessingPipeline(32L << 20);
+                PipelineRequest request = filterRequest(key);
+                for (int j = 0; j < 2; j++) {
+                    start = System.nanoTime();
+                    PreprocessingPipeline.Access result = pipeline.applyForDiscovery(null, packed, request);
+                    System.out.printf("%s %s %.2f ms %d traces%n", key, result.cacheStatus(),
+                        (System.nanoTime() - start) / 1e6, result.log().size());
+                    assertEquals(j == 0 ? "miss" : "hit", result.cacheStatus());
+                    if (j == 1) System.out.printf("%s selection %d bytes%n", key,
+                        ((PackedDerivedLogView) result.log()).estimatedBytes());
+                }
+            }
+        }
+    }
 
     private static final String BPI17_STYLE_XES =
         "<?xml version=\"1.0\" ?><log xes.version=\"1849.2016\" xes.features=\"nested-attributes\">"

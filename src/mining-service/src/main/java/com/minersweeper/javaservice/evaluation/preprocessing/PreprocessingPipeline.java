@@ -1,8 +1,12 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.api.dto.PipelineRequest;
+import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedDerivedLogView;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import com.minersweeper.javaservice.evaluation.utils.ParameterReader;
 import com.minersweeper.javaservice.evaluation.utils.TextUtils;
+import gnu.trove.map.hash.TLongObjectHashMap;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -164,8 +168,13 @@ public final class PreprocessingPipeline {
                 }
             }
         }
-        XEventClasses eventClasses = new XEventClasses(XLogInfoImpl.STANDARD_CLASSIFIER);
-        eventClasses.register(inputLog);
+        XEventClasses eventClasses;
+        if (inputLog instanceof PackedLogAccess) {
+            eventClasses = new PackedClasses((PackedLogAccess) inputLog);
+        } else {
+            eventClasses = new XEventClasses(XLogInfoImpl.STANDARD_CLASSIFIER);
+            eventClasses.register(inputLog);
+        }
         eventClasses.harmonizeIndices();
         synchronized (projectionClassesCache) {
             projectionClassesCache.removeIf(entry -> entry.source.get() == null);
@@ -181,13 +190,16 @@ public final class PreprocessingPipeline {
             0,
             100
         );
-        if (inputLog.isEmpty()) {
-            return (XLog) inputLog.clone();
-        }
-
         // Projection uses only the standard event classes and their frequencies.
         XEventClasses eventClasses = standardEventClasses(inputLog, experiment);
         if (eventClasses.getClasses().isEmpty()) {
+            if (inputLog instanceof PackedLogAccess) {
+                int[] traces = new int[inputLog.size()];
+                Arrays.setAll(traces, i -> i);
+                return new PackedDerivedLogView(inputLog,
+                    new PackedDerivedLogView.Selection(traces, new int[traces.length][], null, null, null),
+                    PreprocessedLogCache.copyMetadata(inputLog, XFactoryRegistry.instance().currentDefault()));
+            }
             return (XLog) inputLog.clone();
         }
 
@@ -211,8 +223,12 @@ public final class PreprocessingPipeline {
         XLog output = Toolbox.initializeLog(inputLog);
         XFactory factory = XFactoryRegistry.instance().currentDefault();
         boolean allClassesChosen = chosen.size() == eventClasses.size();
+        if (eventClasses instanceof PackedClasses) {
+            return ((PackedClasses) eventClasses).project(inputLog, chosen, allClassesChosen,
+                PreprocessedLogCache.copyMetadata(output, factory));
+        }
         for (int t = 0, tn = inputLog.size(); t < tn; t++) {
-            if ((t & 255) == 0) com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
+            if ((t & 255) == 0) ExecutionChecks.check();
             XTrace trace = inputLog.get(t);
             int n = trace.size();
             if (n == 0) continue;
@@ -222,7 +238,7 @@ public final class PreprocessingPipeline {
             }
             int firstDropped = -1;
             for (int e = 0; e < n; e++) {
-                if ((e & 255) == 0) com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
+                if ((e & 255) == 0) ExecutionChecks.check();
                 XEvent event = trace.get(e);
                 String classId = XLogInfoImpl.STANDARD_CLASSIFIER.getClassIdentity(event);
                 String key = classId != null ? classId : eventClasses.getClassOf(event).toString();
@@ -240,7 +256,7 @@ public final class PreprocessingPipeline {
                 selected.add(trace.get(e));
             }
             for (int e = firstDropped + 1; e < n; e++) {
-                if ((e & 255) == 0) com.minersweeper.javaservice.evaluation.ExecutionChecks.check();
+                if ((e & 255) == 0) ExecutionChecks.check();
                 XEvent event = trace.get(e);
                 String classId = XLogInfoImpl.STANDARD_CLASSIFIER.getClassIdentity(event);
                 String key = classId != null ? classId : eventClasses.getClassOf(event).toString();
@@ -249,6 +265,66 @@ public final class PreprocessingPipeline {
             if (!selected.isEmpty()) output.add(selected);
         }
         return output;
+    }
+
+    private static final class PackedClasses extends XEventClasses {
+        // Only observed pairs are retained. The projection cache holds a weak log key.
+        private final TLongObjectHashMap<String> identities = new TLongObjectHashMap<>();
+
+        PackedClasses(PackedLogAccess log) {
+            super(XLogInfoImpl.STANDARD_CLASSIFIER);
+            for (int t = 0; t < log.traceCount(); t++) {
+                ExecutionChecks.check();
+                for (int e = 0, n = log.eventCount(t); e < n; e++) {
+                    if ((e & 255) == 0) ExecutionChecks.check();
+                    long key = pair(log, t, e);
+                    String identity = identities.get(key);
+                    if (identity == null) {
+                        int a = (int) (key >> 32), l = (int) key;
+                        // OpenXES always includes the separator, even for absent keys.
+                        identity = (a < 0 ? "" : log.activityName(a)) + "+" + (l < 0 ? "" : log.lifecycleName(l));
+                        identities.put(key, identity);
+                    }
+                    register(identity);
+                }
+            }
+        }
+
+        private static long pair(PackedLogAccess log, int t, int e) {
+            return ((long) log.eventActivityId(t, e) << 32) | (log.eventLifecycleNameId(t, e) & 0xffffffffL);
+        }
+
+        XLog project(XLog source, Set<String> chosen, boolean all, XLog metadata) {
+            PackedLogAccess log = (PackedLogAccess) source;
+            int[] traces = new int[source.size()];
+            int[][] refs = new int[source.size()][];
+            int count = 0;
+            for (int t = 0; t < traces.length; t++) {
+                ExecutionChecks.check();
+                int n = log.eventCount(t);
+                if (n == 0) continue;
+                int[] row = null;
+                int kept = 0;
+                if (!all) {
+                    for (int e = 0; e < n; e++) {
+                        if ((e & 255) == 0) ExecutionChecks.check();
+                        if (chosen.contains(identities.get(pair(log, t, e)))) {
+                            if (row != null) row[kept] = e;
+                            kept++;
+                        } else if (row == null) {
+                            row = new int[n];
+                            for (int i = 0; i < e; i++) row[i] = i;
+                        }
+                    }
+                    if (kept == 0) continue;
+                }
+                traces[count] = t;
+                if (row != null) refs[count] = Arrays.copyOf(row, kept);
+                count++;
+            }
+            return new PackedDerivedLogView(source, new PackedDerivedLogView.Selection(
+                Arrays.copyOf(traces, count), Arrays.copyOf(refs, count), null, null, null), metadata);
+        }
     }
 
     private XLog applyVariantFilter(XLog sourceLog, PipelineRequest.PreprocessingConfig preprocessing, String experiment) {
@@ -325,7 +401,8 @@ public final class PreprocessingPipeline {
         }
         for (XEventClassifier classifier : sourceLog.getClassifiers()) {
             if (!filteredLog.getClassifiers().contains(classifier)) {
-                filteredLog.getClassifiers().add(classifier);
+                filteredLog.getClassifiers().add(filteredLog instanceof PackedDerivedLogView
+                    ? PreprocessedLogCache.copyClassifier(classifier) : classifier);
             }
         }
         if (addDefaultNameClassifier && filteredLog.getClassifiers().isEmpty()) {

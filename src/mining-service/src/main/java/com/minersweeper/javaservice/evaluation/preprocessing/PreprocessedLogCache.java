@@ -1,6 +1,7 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedDerivedLogView;
 import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import com.minersweeper.javaservice.evaluation.io.PackedLogSubsetView;
 import java.io.*;
@@ -193,7 +194,7 @@ final class PreprocessedLogCache {
         return copied;
     }
 
-    private static XLog copyMetadata(XLog source, XFactory factory) {
+    static XLog copyMetadata(XLog source, XFactory factory) {
         XLog output = factory.createLog((XAttributeMap) source.getAttributes().clone());
         output.getExtensions().addAll(source.getExtensions());
         for (XEventClassifier classifier : source.getClassifiers()) output.getClassifiers().add(copyClassifier(classifier));
@@ -202,7 +203,7 @@ final class PreprocessedLogCache {
         return output;
     }
 
-    private static XEventClassifier copyClassifier(XEventClassifier classifier) {
+    static XEventClassifier copyClassifier(XEventClassifier classifier) {
         // Classifiers have mutable names and key arrays. Fast-path standard concrete types.
         Class<?> type = classifier.getClass();
         if (type == XEventNameClassifier.class) {
@@ -230,8 +231,15 @@ final class PreprocessedLogCache {
         final int[] sourceTraces;
         final XTrace[] customTraces;
         final long bytes;
+        final Deque<PackedDerivedLogView.Selection> selections;
 
         Snapshot(XLog log, int[] sourceTraces, XTrace[] customTraces, long bytes) {
+            this(log, sourceTraces, customTraces, bytes, null);
+        }
+
+        Snapshot(XLog log, int[] sourceTraces, XTrace[] customTraces, long bytes,
+                 Deque<PackedDerivedLogView.Selection> selections) {
+            this.selections = selections;
             this.log = log;
             this.sourceTraces = sourceTraces;
             this.customTraces = customTraces;
@@ -239,6 +247,31 @@ final class PreprocessedLogCache {
         }
 
         static Snapshot create(XLog source, XLog output, long limit, PreprocessedLogCache owner, String experiment) {
+            if (output instanceof PackedDerivedLogView || (output instanceof PackedLogSubsetView
+                    && ((PackedLogSubsetView) output).baseLog() != source)) {
+                Deque<PackedDerivedLogView.Selection> chain = new ArrayDeque<>();
+                XLog current = output;
+                long bytes = metadataBytes(output, limit);
+                while (current != source) {
+                    ExecutionChecks.check();
+                    if (current instanceof PackedDerivedLogView) {
+                        PackedDerivedLogView view = (PackedDerivedLogView) current;
+                        chain.addFirst(view.selection());
+                        bytes += view.estimatedBytes();
+                        current = view.baseLog();
+                    } else if (current instanceof PackedLogSubsetView) {
+                        PackedLogSubsetView subset = (PackedLogSubsetView) current;
+                        chain.addFirst(new PackedDerivedLogView.Selection(subset.copyTraceIndices(),
+                            new int[subset.size()][], null, null, null));
+                        bytes += chain.getFirst().estimatedBytes();
+                        current = subset.baseLog();
+                    } else break;
+                }
+                if (current == source && !chain.isEmpty()) {
+                    XLog metadata = copyMetadata(output, XFactoryRegistry.instance().currentDefault());
+                    return new Snapshot(metadata, null, null, bytes, chain);
+                }
+            }
             // Whole original traces are represented by indices. Modified traces are retained in customTraces
             // so partially modified logs (RepairLogFilter, ProjectionFilter) do not pin unmodified events.
             int srcSize = source.size();
@@ -309,6 +342,7 @@ final class PreprocessedLogCache {
 
         XLog copy(XLog source) {
             XFactory factory = XFactoryRegistry.instance().currentDefault();
+            if (selections != null) return PreprocessedLogCache.copy(shallowCopy(source));
             if (sourceTraces == null) return PreprocessedLogCache.copy(log);
             XLog output = copyMetadata(log, factory);
             for (int position : sourceTraces) {
@@ -321,6 +355,13 @@ final class PreprocessedLogCache {
         XLog shallowCopy(XLog source) {
             XFactory factory = XFactoryRegistry.instance().currentDefault();
             XLog output = copyMetadata(log, factory);
+            if (selections != null) {
+                XLog result = source;
+                for (PackedDerivedLogView.Selection selection : selections) {
+                    result = new PackedDerivedLogView(result, selection, output);
+                }
+                return result;
+            }
             if (sourceTraces == null) {
                 output.addAll(log);
                 return output;
@@ -340,6 +381,7 @@ final class PreprocessedLogCache {
     /** Conservative payload estimate, not an RSS cap; stop as soon as the entry is too large. */
     static long estimateBytes(XLog log, long limit) {
         long bytes = metadataBytes(log, limit);
+        if (log instanceof PackedDerivedLogView) return bytes + ((PackedDerivedLogView) log).estimatedBytes();
         if (bytes > limit) return bytes;
         for (XTrace trace : log) {
             ExecutionChecks.check();

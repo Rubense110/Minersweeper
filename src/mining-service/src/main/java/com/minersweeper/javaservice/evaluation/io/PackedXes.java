@@ -21,12 +21,13 @@ import org.deckfour.xes.model.*;
 import org.deckfour.xes.classification.XEventAttributeClassifier;
 import org.deckfour.xes.extension.std.XLifecycleExtension.StandardModel;
 import java.nio.MappedByteBuffer;
-import java.security.DigestOutputStream;
+import java.util.zip.CheckedOutputStream;
+import java.util.zip.CRC32;
 import java.security.DigestInputStream;
 
-/** Immutable file layout: header, trace index, event index, rows, UTF-8 pool, SHA-256. */
+/** Immutable file layout: header, trace index, event index, rows, UTF-8 pool, CRC32 and its complement. */
 public final class PackedXes {
-    private static final int MAGIC = 0x4d535833;
+    private static final int MAGIC = 0x4d535834;
     private static final Object[] LOCKS = new Object[64];
     static { Arrays.setAll(LOCKS, i -> new Object()); }
 
@@ -72,7 +73,7 @@ public final class PackedXes {
         }
         String digest;
         try {
-            digest = hex(sha(source));
+            digest = sha(source);
         } catch (IOException error) {
             throw unreadable(error);
         }
@@ -177,9 +178,9 @@ public final class PackedXes {
             eventGlobals = encoder.write(log.getGlobalEventAttributes());
         }
         Path complete = temp.resolve("complete");
-        MessageDigest checksum = MessageDigest.getInstance("SHA-256");
-        try (DigestOutputStream sink = new DigestOutputStream(output(complete), checksum);
-             DataOutputStream writer = new DataOutputStream(sink)) {
+        CRC32 checksum = new CRC32();
+        try (DataOutputStream file = output(complete);
+             DataOutputStream writer = new DataOutputStream(new CheckedOutputStream(file, checksum))) {
             writer.writeInt(MAGIC);
             writer.writeUTF(digest);
             writer.writeInt(log.getExtensions().size());
@@ -196,6 +197,8 @@ public final class PackedXes {
             writer.writeLong(eventGlobals);
             writer.writeInt(index.activities.size());
             for (String name : index.activities.keySet()) writeString(writer, name);
+            writer.writeInt(index.lifecycles.size());
+            for (String name : index.lifecycles.keySet()) writeString(writer, name);
             writer.writeInt(index.encoder.schemas.size());
             for (List<Field> fields : index.encoder.schemas.keySet()) {
                 writer.writeInt(fields.size());
@@ -209,8 +212,9 @@ public final class PackedXes {
             writer.writeLong(index.events);
             writer.writeLong(Files.size(attributes));
             for (Path section : Arrays.asList(traces, events, attributes, strings)) Files.copy(section, writer);
-            sink.on(false);
-            writer.write(checksum.digest());
+            int crc = (int) checksum.getValue();
+            file.writeInt(crc);
+            file.writeInt(~crc);
         }
         Files.move(complete, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
@@ -226,6 +230,7 @@ public final class PackedXes {
         final DataOutputStream traceIndex;
         final DataOutputStream eventIndex;
         final Map<String, Integer> activities = new LinkedHashMap<>();
+        final Map<String, Integer> lifecycles = new LinkedHashMap<>();
         long events;
         int traces;
 
@@ -244,13 +249,20 @@ public final class PackedXes {
         void event(XAttributeMap attrs) throws IOException {
             XAttribute name = attrs.get("concept:name"), transition = attrs.get("lifecycle:transition");
             event(encoder.write(attrs.values()), name == null ? null : name.toString(),
-                transition instanceof XAttributeLiteral ? ((XAttributeLiteral) transition).getValue() : null);
+                transition == null ? null : transition.toString(), transition instanceof XAttributeLiteral);
         }
 
         void event(long row, String name, String transition) throws IOException {
+            event(row, name, transition, true);
+        }
+
+        private void event(long row, String name, String transition, boolean literal) throws IOException {
             eventIndex.writeLong(row);
             eventIndex.writeInt(name == null ? -1 : activities.computeIfAbsent(name, k -> activities.size()));
-            eventIndex.writeInt(transition == null ? -1 : StandardModel.decode(transition).ordinal());
+            // Non-literals still participate in the standard classifier via toString(),
+            // but have no lifecycle ordinal. Reserve -1 for a missing attribute.
+            int id = transition == null ? -1 : lifecycles.computeIfAbsent(transition, k -> lifecycles.size());
+            eventIndex.writeInt(literal || id < 0 ? id : -2 - id);
             events++;
         }
 
@@ -300,15 +312,16 @@ public final class PackedXes {
 
     private static XLog read(Path file, String digest) throws Exception {
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-            long length = channel.size() - 32;
+            long length = channel.size() - 8;
             if (length < 70) throw new IOException("Truncated packed XES");
             Mapping data = new Mapping(channel, length, 30);
-            MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            for (ByteBuffer chunk : data.chunks) sha.update(chunk.duplicate());
-            ByteBuffer trailer = ByteBuffer.allocate(32);
+            CRC32 checksum = new CRC32();
+            for (ByteBuffer chunk : data.chunks) checksum.update(chunk.duplicate());
+            int crc = (int) checksum.getValue();
+            ByteBuffer trailer = ByteBuffer.allocate(8);
             channel.position(length);
             while (trailer.hasRemaining()) if (channel.read(trailer) < 0) throw new EOFException();
-            if (!MessageDigest.isEqual(sha.digest(), trailer.array())) throw new IOException("Packed XES checksum mismatch");
+            if (trailer.getInt(0) != crc || trailer.getInt(4) != ~crc) throw new IOException("Packed XES checksum mismatch");
             return new Reader(data, digest).log;
         }
     }
@@ -362,13 +375,35 @@ public final class PackedXes {
         }
     }
 
-    private static byte[] sha(Path path) throws Exception {
+    private static String sha(Path path) throws Exception {
+        if (Files.size(path) >= (1 << 20) && path.getFileSystem() == FileSystems.getDefault()) {
+            Process process = null;
+            try {
+                process = new ProcessBuilder("sha256sum", "--", path.toString()).redirectErrorStream(true).start();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                        process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line = reader.readLine();
+                    if (line != null && line.length() >= 66 && isSha256Hex(line.substring(0, 64))
+                            && (line.startsWith("  ", 64) || line.startsWith(" *", 64))
+                            && reader.readLine() == null && process.waitFor() == 0) {
+                        return line.substring(0, 64);
+                    }
+                }
+            } catch (IOException | SecurityException unavailable) {
+                // Coreutils is optional.
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw interrupted;
+            } finally {
+                if (process != null && process.isAlive()) process.destroyForcibly();
+            }
+        }
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         try (InputStream input = Files.newInputStream(path)) {
-            byte[] chunk = new byte[128 * 1024];
+            byte[] chunk = new byte[1 << 20];
             for (int n; (n = input.read(chunk)) != -1;) sha.update(chunk, 0, n);
         }
-        return sha.digest();
+        return hex(sha.digest());
     }
 
     private static String hex(byte[] value) {
@@ -493,7 +528,8 @@ public final class PackedXes {
         final long traceIndex, eventIndex, attributes, strings, eventCount;
         final int traces;
         final long identity = UUID.randomUUID().getMostSignificantBits();
-        final String[] activities;
+        final String[] activities, lifecycles;
+        final int[] lifecycleOrdinals;
 
         Reader(Mapping data, String digest) throws Exception {
             this.data = data;
@@ -510,6 +546,12 @@ public final class PackedXes {
             long logRow = header.readLong(), traceGlobals = header.readLong(), eventGlobals = header.readLong();
             activities = new String[header.readInt()];
             for (int i = 0; i < activities.length; i++) activities[i] = data.nextString();
+            lifecycles = new String[header.readInt()];
+            lifecycleOrdinals = new int[lifecycles.length];
+            for (int i = 0; i < lifecycles.length; i++) {
+                lifecycles[i] = data.nextString();
+                lifecycleOrdinals[i] = StandardModel.decode(lifecycles[i]).ordinal();
+            }
             schemas = new Field[header.readInt()][];
             extensions = new XExtension[schemas.length][];
             for (int i = 0; i < schemas.length; i++) {
@@ -604,7 +646,25 @@ public final class PackedXes {
             return reader.eventIndex + 16L * (reader.data.getLong(traceOffset(t)) + e);
         }
         @Override public int eventActivityId(int t, int e) { return reader.data.getInt(eventOffset(t,e) + 8); }
-        @Override public int eventLifecycleOrdinal(int t, int e) { return reader.data.getInt(eventOffset(t,e) + 12); }
+        @Override public XExtension eventConceptExtension(int t, int e) {
+            long row = reader.attributes + reader.data.getLong(eventOffset(t, e));
+            int schema = reader.data.getInt(row);
+            Field[] fields = reader.schemas[schema];
+            for (int i = 0; i < fields.length; i++) {
+                if ("concept:name".equals(fields[i].key)) return reader.extensions[schema][i];
+            }
+            return null;
+        }
+        @Override public int lifecycleNameCount() { return reader.lifecycles.length; }
+        @Override public String lifecycleName(int id) { return reader.lifecycles[id]; }
+        @Override public int eventLifecycleNameId(int t, int e) {
+            int id = reader.data.getInt(eventOffset(t,e) + 12);
+            return id < -1 ? -2 - id : id;
+        }
+        @Override public int eventLifecycleOrdinal(int t, int e) {
+            int id = reader.data.getInt(eventOffset(t,e) + 12);
+            return id < 0 ? -1 : reader.lifecycleOrdinals[id];
+        }
         @Override public XTrace get(int t) {
             long offset = traceOffset(t);
             // PreprocessedLogCache indexes the original traces by object identity.

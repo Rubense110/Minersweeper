@@ -1,13 +1,17 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedDerivedLogView;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import gnu.trove.iterator.TIntIntIterator;
 import gnu.trove.list.array.TIntArrayList;
 import gnu.trove.map.hash.TIntIntHashMap;
 import gnu.trove.map.hash.TIntObjectHashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.extension.XExtension;
 import org.deckfour.xes.extension.std.XConceptExtension;
@@ -57,8 +61,10 @@ final class RepairLogFilter {
         int logSize = indexed.logSize;
         double[] powA = IndexedActivityLog.powers(activitiesSize, kLength);
 
-        XConceptExtension conceptExt =
-            (XConceptExtension) inputLog.get(1).get(1).getAttributes().get(attrKey).getExtension();
+        boolean packed = inputLog instanceof PackedLogAccess && "concept:name".equals(attrKey);
+        XConceptExtension conceptExt = (XConceptExtension) (packed
+            ? ((PackedLogAccess) inputLog).eventConceptExtension(1, 1)
+            : inputLog.get(1).get(1).getAttributes().get(attrKey).getExtension());
 
         // Sparse counts: per context, map chCount -> count; plus dense summaryCount[ctx]
         int[] summaryCount = new int[numContexts];
@@ -191,6 +197,10 @@ final class RepairLogFilter {
         for (XExtension extension : inputLog.getExtensions()) {
             outputLog.getExtensions().add(extension);
         }
+        if (packed) {
+            outputLog.setAttributes((XAttributeMap) inputLog.getAttributes().clone());
+            return packedResult(inputLog, indexed, plans, conceptExt, outputLog);
+        }
         outputLog.setAttributes(inputLog.getAttributes());
 
         for (int t = 0; t < logSize; t++) {
@@ -204,6 +214,49 @@ final class RepairLogFilter {
             }
         }
         return outputLog;
+    }
+
+    private static XLog packedResult(XLog input, IndexedActivityLog indexed, VariantPlan[] plans,
+                                     XConceptExtension concept, XLog metadata) {
+        PackedLogAccess access = (PackedLogAccess) input;
+        Map<String, Integer> ids = new HashMap<>();
+        for (int id = 0; id < access.activityCount(); id++) ids.put(access.activityName(id), id);
+        int[][] variants = new int[plans.length][];
+        int n = input.size();
+        int[] traces = new int[n];
+        int[][] refs = new int[n][], templates = new int[n][], activities = new int[n][];
+        for (int t = 0; t < n; t++) {
+            ExecutionChecks.check();
+            traces[t] = t;
+            int v = indexed.traceVariants[t];
+            VariantPlan plan = plans[v];
+            if (plan == null) continue;
+            if (plan.insertionIntoEmptyTrace) throw new ArrayIndexOutOfBoundsException(-1);
+            if (variants[v] == null) {
+                // Consume each plan once. A replacement of a replacement inherits all
+                // attributes except the name from the original template event.
+                for (int i = 0; i < plan.templates.length; i++) {
+                    int r = plan.templates[i];
+                    if (r < 0) plan.templates[i] = plan.templates[~r];
+                    plan.replacements[i] = ids.get(indexed.activities[plan.replacements[i]]);
+                }
+                TIntArrayList expanded = new TIntArrayList(access.eventCount(t));
+                for (int i = 0; i < plan.output.length; i++) {
+                    int r = plan.output[i];
+                    if (r < 0) expanded.add(r);
+                    else {
+                        int end = plan.output[++i];
+                        for (; r < end; r++) expanded.add(r);
+                    }
+                }
+                variants[v] = expanded.toArray();
+            }
+            refs[t] = variants[v];
+            templates[t] = plan.templates;
+            activities[t] = plan.replacements;
+        }
+        return new PackedDerivedLogView(input,
+            new PackedDerivedLogView.Selection(traces, refs, templates, activities, concept), metadata);
     }
 
     private static void addContextCount(TIntIntHashMap[] contextCounts, int ctx, int ch, int delta) {

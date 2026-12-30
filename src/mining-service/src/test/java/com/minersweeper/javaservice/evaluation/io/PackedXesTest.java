@@ -55,6 +55,9 @@ public class PackedXesTest {
         assertEquals(2, access.eventCount(1));
         assertEquals(1, access.activityCount());
         assertEquals("🧪", access.activityName(access.eventActivityId(1, 0)));
+        assertEquals(1, access.lifecycleNameCount());
+        assertEquals("COMPLETE", access.lifecycleName(access.eventLifecycleNameId(1, 0)));
+        assertEquals(-1, access.eventLifecycleNameId(1, 1));
         assertEquals(StandardModel.COMPLETE.ordinal(), access.eventLifecycleOrdinal(1, 0));
         assertEquals(-1, access.eventActivityId(1, 1));
         assertEquals(-1, access.eventLifecycleOrdinal(1, 1));
@@ -159,12 +162,10 @@ public class PackedXesTest {
     }
 
     private static byte[] withChecksum(byte[] payload) throws Exception {
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
-        md.update(payload);
-        byte[] trailer = md.digest();
-        byte[] full = Arrays.copyOf(payload, payload.length + 32);
-        System.arraycopy(trailer, 0, full, payload.length, 32);
-        return full;
+        java.util.zip.CRC32 checksum = new java.util.zip.CRC32();
+        checksum.update(payload);
+        int crc = (int) checksum.getValue();
+        return java.nio.ByteBuffer.allocate(payload.length + 8).put(payload).putInt(crc).putInt(~crc).array();
     }
 
     private static byte[] buildMinimalHeaderPayload(int magic, String digest, String extUri, int traces, long events, long attrSize) throws IOException {
@@ -185,6 +186,7 @@ public class PackedXesTest {
         out.writeLong(0); // traceGlobals
         out.writeLong(0); // eventGlobals
         out.writeInt(0); // activities
+        out.writeInt(0); // lifecycles
         out.writeInt(0); // schemas
         out.writeInt(traces);
         out.writeLong(events);
@@ -301,6 +303,47 @@ public class PackedXesTest {
         } catch (IOException expected) {}
     }
 
+    @Test public void largeSourceDigestIsVerifiedOnWarmOpen() throws Exception {
+        byte[] padding = new byte[1 << 20];
+        Arrays.fill(padding, (byte) ' ');
+        // A backslash makes GNU sha256sum escape its output, exercising Java fallback.
+        for (String name : Arrays.asList("large file.xes", "escaped\\file.xes")) {
+            Path path = folder.newFile(name).toPath();
+            try (OutputStream out = Files.newOutputStream(path)) {
+                out.write("<log>".getBytes(StandardCharsets.UTF_8));
+                out.write(padding);
+                out.write("<trace/></log>".getBytes(StandardCharsets.UTF_8));
+            }
+            String digest = sha256Hex(path);
+            Path dir = path.getParent();
+            assertEquals(1, PackedXes.open(path, null, dir).size());
+            assertEquals(1, PackedXes.open(path, digest, dir).size());
+            Files.write(path, new byte[] {' '}, StandardOpenOption.APPEND);
+            try {
+                PackedXes.open(path, digest, dir);
+                fail("Changed source accepted");
+            } catch (ReproducibilityException expected) {
+                assertEquals("REPRODUCIBILITY_XES_MISMATCH", expected.getMessage());
+            }
+        }
+    }
+
+    @Test public void bitFlipsInPayloadOrEitherTrailerWordTriggerRebuild() throws Exception {
+        Path file = source("<log><trace><event><string key='concept:name' value='A'/></event></trace></log>");
+        open(file);
+        Path cache = file.resolveSibling(sha256Hex(file) + ".pxes");
+        byte[] intact = Files.readAllBytes(cache);
+        assertEquals(0x4d535834, ByteBuffer.wrap(intact).getInt());
+        assertArrayEquals(intact, withChecksum(Arrays.copyOf(intact, intact.length - 8)));
+        for (int position : new int[] {intact.length - 9, intact.length - 8, intact.length - 1}) {
+            byte[] broken = intact.clone();
+            broken[position] ^= 1;
+            Files.write(cache, broken);
+            open(file);
+            assertArrayEquals(intact, Files.readAllBytes(cache));
+        }
+    }
+
     @Test public void corruptHeaderChecksTriggerRecovery() throws Exception {
         Path file = source("<log><trace><event><string key='concept:name' value='A'/></event></trace></log>");
         String digest = sha256Hex(file);
@@ -309,12 +352,12 @@ public class PackedXesTest {
 
         byte[][] corruptPayloads = new byte[][] {
             buildMinimalHeaderPayload(0x12345678, digest, null, 0, 0, 0), // bad magic
-            buildMinimalHeaderPayload(0x4d535833, "0000000000000000000000000000000000000000000000000000000000000000", null, 0, 0, 0), // wrong digest in header
-            buildMinimalHeaderPayload(0x4d535833, digest, "http://example.com/unknown.xesext", 0, 0, 0), // unknown ext
-            buildMinimalHeaderPayload(0x4d535833, digest, null, -1, 0, 0), // negative traces
-            buildMinimalHeaderPayload(0x4d535833, digest, null, 0, -1, 0), // negative events
-            buildMinimalHeaderPayload(0x4d535833, digest, null, 0, 0, -1), // negative attrSize
-            buildMinimalHeaderPayload(0x4d535833, digest, null, 0, 0, 100000L), // strings > data.length
+            buildMinimalHeaderPayload(0x4d535834, "0000000000000000000000000000000000000000000000000000000000000000", null, 0, 0, 0), // wrong digest in header
+            buildMinimalHeaderPayload(0x4d535834, digest, "http://example.com/unknown.xesext", 0, 0, 0), // unknown ext
+            buildMinimalHeaderPayload(0x4d535834, digest, null, -1, 0, 0), // negative traces
+            buildMinimalHeaderPayload(0x4d535834, digest, null, 0, -1, 0), // negative events
+            buildMinimalHeaderPayload(0x4d535834, digest, null, 0, 0, -1), // negative attrSize
+            buildMinimalHeaderPayload(0x4d535834, digest, null, 0, 0, 100000L), // strings > data.length
         };
         for (byte[] payload : corruptPayloads) {
             Files.write(pxes, withChecksum(payload));
