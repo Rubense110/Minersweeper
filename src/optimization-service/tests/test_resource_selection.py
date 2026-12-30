@@ -32,6 +32,45 @@ class ResourceSelectionTests(unittest.TestCase):
         self.assertEqual((4, 512), (one["workers"], one["worker_heap_mib"]))
         self.assertGreater(two["worker_heap_mib"], one["worker_heap_mib"])
 
+    def test_token_replay_profiles_with_and_without_packed_support(self):
+        for size, events, traces, legacy, packed in (
+            (1, 2_351, 819, 512, 512),
+            (71, 262_200, 13_087, 1024, 512),
+            (167, 451_359, 100_000, 1280, 768),
+            (553, 1_202_267, 31_509, 3072, 1536),
+        ):
+            xes = XesProfile("x", 10, size * 1024**2, events, traces)
+            for flag in (None, False, True):
+                with self.subTest(size=size, flag=flag):
+                    config = self.config()
+                    if flag is not None:
+                        config["prom_resource_settings"]["packed_xes_enabled"] = flag
+                    choice = select_worker_resources(config, xes, "replay-token")
+                    self.assertEqual(packed if flag else legacy, choice["worker_heap_mib"])
+
+    def test_expanded_pool_only_applies_within_packed_replay_budget(self):
+        for workers in (2, 4):
+            config = self.config(workers=workers)
+            config["prom_resource_settings"].update(
+                packed_xes_enabled=True, full_heap_workers=workers // 2, packed_worker_heap_mib=1536,
+            )
+            large = XesProfile("x", 10, 553 * 1024**2, 1_202_267, 31_509)
+            larger = XesProfile("x", 10, 800 * 1024**2, 1_202_267, 31_509)
+            for xes, mode, expected in (
+                (large, "replay-token", workers),
+                (larger, "replay-token", workers // 2),
+                (large, "alignment", workers // 2),
+                (None, "replay-token", workers // 2),
+            ):
+                self.assertEqual(expected, select_worker_resources(config, xes, mode)["workers"])
+
+    def test_packed_flag_keeps_full_heap_for_alignment(self):
+        config = self.config()
+        config["prom_resource_settings"]["packed_xes_enabled"] = True
+        xes = XesProfile("x", 10, 4_000_000, 20_000, 1_000)
+        choice = select_worker_resources(config, xes, "alignment")
+        self.assertIsNone(choice["worker_heap_mib"])
+
     def test_small_job_and_fixed_heap_respect_deployment(self):
         choice = select_worker_resources(self.config(adaptive=False, population=2), None, "replay-token")
         self.assertEqual(2, choice["workers"])

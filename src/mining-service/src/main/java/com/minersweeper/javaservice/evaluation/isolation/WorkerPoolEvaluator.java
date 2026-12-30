@@ -30,6 +30,9 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
     private final List<WorkerProcess> workers = new ArrayList<WorkerProcess>();
     private final BlockingQueue<WorkerProcess> idle;
     private final Semaphore admission;
+    // Reservations follow JVMs through startup and idle reuse. A full-size
+    // request can reclaim idle packed JVMs before starting a larger process.
+    private final Map<WorkerProcess, Boolean> reservations = new IdentityHashMap<>();
     private final Map<String,Task> tasks = new LinkedHashMap<String,Task>();
     private final Set<String> cancelledExperiments = new HashSet<String>();
     private final Set<String> cancelledRequests = new HashSet<String>();
@@ -42,9 +45,9 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
             throw new IOException("Isolated evaluation currently requires Linux process sessions (/proc, setsid, /bin/kill)");
         this.artifacts = artifacts; this.config = config;
         Files.createDirectories(root);
-        idle = new ArrayBlockingQueue<WorkerProcess>(config.workers);
-        admission = new Semaphore(3*config.workers, true);
-        for (int i=0; i<config.workers; i++) {
+        idle = new ArrayBlockingQueue<WorkerProcess>(config.packedWorkers);
+        admission = new Semaphore(3*config.packedWorkers, true);
+        for (int i=0; i<config.packedWorkers; i++) {
             WorkerProcess worker = new WorkerProcess(config, root, logsRoot);
             workers.add(worker); idle.add(worker);
         }
@@ -90,7 +93,14 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
             long deadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.queueMs);
             while (worker == null) {
                 checkAvailable(); checkCancelled(task);
-                worker = pollIdle(logKey, heap);
+                if (config.packedWorkers == config.workers) {
+                    worker = pollIdle(logKey, heap);
+                } else {
+                    boolean packed = "replay-token".equals(request.conformance_mode)
+                        && request.worker_heap_mib != null
+                        && request.worker_heap_mib * ResourceSizing.MIB <= ResourceSizing.PACKED_HEAP;
+                    worker = reserveWorker(logKey, heap, packed);
+                }
                 if (worker == null && System.nanoTime()>=deadline) throw new Unavailable("Isolated evaluator admission timed out", null);
             }
             try {
@@ -153,7 +163,12 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                 throw new Unavailable(unavailable, error);
             }
         } finally {
-            if (worker != null && reusable && unavailable == null && !closed) idle.offer(worker);
+            if (worker != null && reusable && unavailable == null && !closed) {
+                idle.offer(worker);
+                if (config.packedWorkers > config.workers) {
+                    synchronized (reservations) { reservations.notifyAll(); }
+                }
+            }
             admission.release();
         }
     }
@@ -165,9 +180,59 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         return mib + "m";
     }
 
+    private WorkerProcess reserveWorker(String logKey, String heap, boolean packed) throws Exception {
+        synchronized (reservations) {
+            if (idle.isEmpty()) {
+                reservations.wait(20);
+                return null;
+            }
+            WorkerProcess selected = pollIdle(logKey, heap);
+            Boolean previous = reservations.remove(selected);
+            int packedCount = packed ? 1 : 0;
+            int fullCount = packed ? 0 : 1;
+            for (boolean small : reservations.values()) {
+                if (small) packedCount++;
+                else fullCount++;
+            }
+            while (ResourceSizing.poolBytes(packedCount, fullCount, WorkerPoolConfig.parseMemory(config.heap),
+                    config.workerNativeReserveBytes) > config.workerBudgetBytes) {
+                WorkerProcess victim = null;
+                for (WorkerProcess candidate : idle) {
+                    if (reservations.containsKey(candidate) && idle.remove(candidate)) {
+                        victim = candidate;
+                        break;
+                    }
+                }
+                if (victim == null) {
+                    idle.offer(selected);
+                    // The selected process still occupies memory while waiting.
+                    if (previous != null) reservations.put(selected, previous);
+                    reservations.wait(20);
+                    return null;
+                }
+                reclaim(victim);
+                if (reservations.remove(victim)) packedCount--;
+                else fullCount--;
+                idle.offer(victim);
+            }
+            if (previous != null && previous != packed) reclaim(selected);
+            reservations.put(selected, packed);
+            return selected;
+        }
+    }
+
+    private void reclaim(WorkerProcess worker) throws Unavailable {
+        try {
+            worker.stop();
+        } catch (Exception error) {
+            unavailable = "Cannot reclaim idle worker memory";
+            throw new Unavailable(unavailable, error);
+        }
+    }
+
     private WorkerProcess pollIdle(String logKey, String heap) throws InterruptedException {
         // Favor a warm worker only when it is available now. Busy workers never delay admission.
-        if (config.workers > 1) {
+        if (config.packedWorkers > 1) {
             for (WorkerProcess worker : idle) {
                 if (heap.equals(worker.activeHeap) && logKey.equals(worker.lastLogKey) && idle.remove(worker)) return worker;
             }
@@ -246,7 +311,11 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
     public synchronized Map<String,Object> health() {
         Map<String,Object> result = new LinkedHashMap<String,Object>();
         result.put("status", closed || unavailable != null ? "unavailable" : "ok");
-        result.put("mode", "isolated-jvm-pool-v1"); result.put("workers",config.workers);
+        result.put("mode", "isolated-jvm-pool-v1"); result.put("workers",config.packedWorkers);
+        result.put("packed_xes_enabled", ResourceSizing.PACKED_XES_ENABLED);
+        result.put("full_heap_workers", config.workers);
+        result.put("packed_worker_heap_mib", ResourceSizing.PACKED_HEAP / ResourceSizing.MIB);
+        result.put("packed_shared_cache_bytes", ResourceSizing.sharedCache(config.workerNativeReserveBytes));
         result.put("verifies_log_sha256", true);
         result.put("available_workers",idle.size()); result.put("replacements",replacements.get());
         result.put("http_timeout_seconds",config.httpTimeoutSeconds()); result.put("evaluation_timeout_seconds",config.evaluationMs/1000.0);
@@ -265,7 +334,9 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         result.put("effective_memory_limit_bytes", config.effectiveMemoryBytes);
         result.put("sizing_profile", config.sizingProfile);
         result.put("sizing_profile_certified", false);
-        result.put("sizing_reason", config.sizingReason);
+        result.put("sizing_reason", config.packedWorkers == config.workers ? config.sizingReason
+            : "Packed replay workers=" + config.packedWorkers + " up to "
+                + ResourceSizing.PACKED_HEAP / ResourceSizing.MIB + " MiB each; full heap " + config.sizingReason);
         result.put("coordinator_heap_bytes", config.coordinatorHeapBytes);
         result.put("coordinator_native_reserve_bytes", config.coordinatorNativeReserveBytes);
         result.put("other_services_reserve_bytes", config.otherServicesReserveBytes);
@@ -279,7 +350,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
         synchronized (this) { closed=true; for (Task task:tasks.values()) task.cancelled=true; }
         // Active handlers own their worker until cleanup; wait a bounded time before shutdown sweep.
         long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.graceMs+config.killMs+1000);
-        while (admission.availablePermits()!=3*config.workers && System.nanoTime()<deadline) Thread.sleep(10);
+        while (admission.availablePermits()!=3*config.packedWorkers && System.nanoTime()<deadline) Thread.sleep(10);
         for (WorkerProcess worker:workers) worker.stop();
     }
 }

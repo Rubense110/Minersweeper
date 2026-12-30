@@ -74,6 +74,7 @@ class OptimizationJobManager:
                 auto_pool = response.json()
                 if auto_pool.get("mode") != "isolated-jvm-pool-v1":
                     raise ValueError("unsupported ProM worker pool")
+                auto_pool.setdefault("packed_xes_enabled", False)
                 requested_n_workers = int(auto_pool["workers"])
             except (requests.RequestException, ValueError, KeyError, TypeError) as error:
                 raise ValueError("Automatic worker sizing requires ProM resource settings: " + str(error)) from error
@@ -89,7 +90,7 @@ class OptimizationJobManager:
             "prom_resource_settings": ({
                 key: auto_pool[key] for key in (
                     "workers", "worker_heap", "adaptive_worker_heap", "effective_cpus", "effective_memory_limit_bytes",
-                    "effective_evaluation_workers",
+                    "effective_evaluation_workers", "packed_xes_enabled", "full_heap_workers", "packed_worker_heap_mib",
                     "sizing_profile", "sizing_profile_certified", "sizing_reason",
                     "coordinator_heap_bytes", "coordinator_native_reserve_bytes",
                     "worker_native_reserve_bytes", "other_services_reserve_bytes", "process_memory_margin_bytes",

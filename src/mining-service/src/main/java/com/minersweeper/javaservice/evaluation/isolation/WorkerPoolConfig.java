@@ -4,7 +4,8 @@ import static com.minersweeper.javaservice.evaluation.utils.TextUtils.envTrimmed
 
 /** All budgets belong to the mining service, not to callers or campaign clients. */
 public final class WorkerPoolConfig {
-    public final int workers;
+    public final int workers, packedWorkers;
+    public final long workerBudgetBytes;
     public final String heap;
     public final long evaluationMs, graceMs, startupMs, queueMs, killMs;
     public final String workerMain;
@@ -27,6 +28,21 @@ public final class WorkerPoolConfig {
                             String sizingProfile, String sizingReason, int effectiveCpus, long effectiveMemoryBytes,
                             long coordinatorHeapBytes, long workerNativeReserveBytes,
                             long coordinatorNativeReserveBytes, long processMarginBytes, long otherServicesReserveBytes, boolean adaptiveHeap) {
+        this(workers, heap, evaluationMs, graceMs, startupMs, queueMs, killMs, workerMain,
+            sizingProfile, sizingReason, effectiveCpus, effectiveMemoryBytes, coordinatorHeapBytes,
+            workerNativeReserveBytes, coordinatorNativeReserveBytes, processMarginBytes,
+            otherServicesReserveBytes, adaptiveHeap, workers);
+    }
+
+    public WorkerPoolConfig(int workers, String heap, long evaluationMs, long graceMs,
+                            long startupMs, long queueMs, long killMs, String workerMain,
+                            String sizingProfile, String sizingReason, int effectiveCpus, long effectiveMemoryBytes,
+                            long coordinatorHeapBytes, long workerNativeReserveBytes,
+                            long coordinatorNativeReserveBytes, long processMarginBytes, long otherServicesReserveBytes, boolean adaptiveHeap, int packedConcurrencyLimit) {
+        this.workerBudgetBytes = effectiveMemoryBytes - coordinatorHeapBytes - coordinatorNativeReserveBytes
+            - processMarginBytes - otherServicesReserveBytes;
+        this.packedWorkers = adaptiveHeap ? ResourceSizing.packedWorkers(workers, effectiveCpus,
+            packedConcurrencyLimit, workerBudgetBytes, workerNativeReserveBytes) : workers;
         if (workers < 1 || workers > 32 || evaluationMs <= 0 || graceMs < 0 || startupMs <= 0 || queueMs <= 0 || killMs <= 0)
             throw new IllegalArgumentException("Invalid process pool limits");
         parseMemory(heap);
@@ -70,12 +86,14 @@ public final class WorkerPoolConfig {
             ? "manual overrides; worker, coordinator, shared-service and process reserves checked against effective memory limit"
             : choice.reason;
         long processMargin = 256L * ResourceSizing.MIB;
+        int packedLimit = autoWorkers && autoHeap && ResourceSizing.PACKED_XES_ENABLED
+            ? integer("PROM_MAX_CONCURRENT_EVALUATIONS", 4) : workerCount;
         WorkerPoolConfig config = new WorkerPoolConfig(workerCount, heap,
             seconds("PROM_EVALUATION_TIMEOUT_SECONDS", 300), seconds("PROM_CANCEL_GRACE_SECONDS", 10),
             seconds("PROM_WORKER_STARTUP_SECONDS", 120), seconds("PROM_WORKER_QUEUE_SECONDS", 30),
             seconds("PROM_WORKER_KILL_SECONDS", 10), IsolatedWorkerMain.class.getName(), profile, reason,
             limits.cpus, limits.memoryBytes, coordinatorHeap, workerNative, coordinatorNative,
-            processMargin, otherServicesReserve, autoHeap);
+            processMargin, otherServicesReserve, autoHeap, packedLimit);
         long budget = config.workers * (parseMemory(config.heap) + workerNative) + coordinatorHeap + coordinatorNative
             + otherServicesReserve + processMargin;
         if (config.effectiveMemoryBytes > 0 && budget > config.effectiveMemoryBytes)

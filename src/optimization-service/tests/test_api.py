@@ -7,6 +7,8 @@ import test_support  # Configure isolation before importing application modules.
 
 import api
 from api.manager import MAX_SAFE_SEED, _normalize_seed, OptimizationJobManager
+from api.resource_selection import select_worker_resources
+from preprocessing_constraints import XesProfile
 from api.serialization import _non_dominated_evaluation_ids
 from jmetal.core.solution import FloatSolution
 
@@ -81,13 +83,34 @@ class OptimizationApiTest(unittest.TestCase):
              mock.patch("api.system_routes.requests.get", return_value=response) as get:
             result = self.client.get("/resources")
         self.assertEqual(200, result.status_code)
-        expected = dict(payload, effective_evaluation_workers=3, automatic_evaluation_workers=2)
+        expected = dict(payload, packed_xes_enabled=False, effective_evaluation_workers=3, automatic_evaluation_workers=2)
         self.assertEqual(expected, result.get_json())
         get.assert_called_once_with("http://prom:7070/health", timeout=5)
 
+    def test_packed_resources_match_automatic_replay_admission(self):
+        for gib, workers in ((6, 2), (10, 4)):
+            response = mock.Mock()
+            response.json.return_value = {
+                "mode": "isolated-jvm-pool-v1", "workers": workers, "full_heap_workers": workers // 2,
+                "worker_heap": "4096m" if gib == 6 else "3584m", "packed_worker_heap_mib": 1536,
+                "effective_cpus": 8, "effective_memory_limit_bytes": gib * 1024**3,
+                "packed_xes_enabled": True, "adaptive_worker_heap": True,
+            }
+            with mock.patch.dict(os.environ, {"JAVA_SERVICE_URL": "http://prom", "OPT_MAX_EVALUATION_WORKERS": "4"}), \
+                 mock.patch("api.common._logical_cpu_count", return_value=8), \
+                 mock.patch("api.system_routes.requests.get", return_value=response):
+                pool = self.client.get("/resources").get_json()
+            discover = {"prom_resource_settings": pool, "n_workers": pool["effective_evaluation_workers"],
+                        "max_evaluations": 64, "population_size": 16}
+            profile = XesProfile("x", 10, 553 * 1024**2, 1_202_267, 31_509)
+            choice = select_worker_resources(discover, profile, "replay-token")
+            self.assertEqual(workers, pool["automatic_evaluation_workers"])
+            self.assertEqual(pool["automatic_evaluation_workers"], choice["workers"])
+            self.assertEqual(1536, choice["worker_heap_mib"])
+
     def test_auto_worker_request_uses_prom_capacity_and_records_profile(self):
         limits = {"mode": "isolated-jvm-pool-v1", "workers": 3, "worker_heap": "768m",
-                  "effective_evaluation_workers": 3,
+                  "effective_evaluation_workers": 3, "packed_xes_enabled": True, "full_heap_workers": 1,
                   "effective_cpus": 4, "effective_memory_limit_bytes": 6 * 1024**3,
                   "sizing_profile": "theoretical-conservative-v1", "sizing_profile_certified": False,
                   "sizing_reason": "memory limit", "coordinator_heap_bytes": 256 * 1024**2,
@@ -109,6 +132,8 @@ class OptimizationApiTest(unittest.TestCase):
         self.assertEqual(3, discover["requested_n_workers"])
         self.assertEqual("auto", discover["worker_mode"])
         self.assertEqual(3, discover["n_workers"])
+        self.assertTrue(discover["prom_resource_settings"]["packed_xes_enabled"])
+        self.assertEqual(1, discover["prom_resource_settings"]["full_heap_workers"])
         self.assertEqual("theoretical-conservative-v1", discover["prom_resource_settings"]["sizing_profile"])
 
     def test_openapi_spec(self):

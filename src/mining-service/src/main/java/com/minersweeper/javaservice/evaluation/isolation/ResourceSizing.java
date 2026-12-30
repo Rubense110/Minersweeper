@@ -9,6 +9,9 @@ import java.lang.management.ManagementFactory;
 public final class ResourceSizing {
     public static final long MIB = 1024L * 1024L;
     public static final long GIB = 1024L * MIB;
+    public static final boolean PACKED_XES_ENABLED =
+        !"false".equalsIgnoreCase(System.getenv("PROM_PACKED_XES_ENABLED"));
+    public static final long PACKED_HEAP = 1536L * MIB;
     public static final String PROFILE = "bounded-adaptive-pool-v2";
 
     public static final class Limits {
@@ -126,6 +129,25 @@ public final class ResourceSizing {
             + (processMargin / MIB) + " MiB; CPU source=" + limits.cpuSource
             + "; memory source=" + limits.memorySource;
         return new Choice(workers, heap, reason);
+    }
+
+    // Retain at least 640 MiB of the default 1 GiB reserve per JVM. Only
+    // the mapped page cache is shared, and larger custom reserves stay intact.
+    public static long sharedCache(long nativeBytes) {
+        return Math.min(384L * MIB, Math.max(0, nativeBytes - 640L * MIB));
+    }
+
+    public static long poolBytes(int packed, int full, long fullHeap, long nativeBytes) {
+        long shared = packed == 0 ? 0 : sharedCache(nativeBytes);
+        return shared + packed * (PACKED_HEAP + nativeBytes - shared) + full * (fullHeap + nativeBytes);
+    }
+
+    public static int packedWorkers(int legacyWorkers, int cpus, int concurrentLimit,
+                                    long available, long nativeBytes) {
+        long shared = sharedCache(nativeBytes);
+        long slots = (available - shared) / (PACKED_HEAP + nativeBytes - shared);
+        int cap = Math.min(32, Math.min(cpus / 2, concurrentLimit));
+        return Math.max(legacyWorkers, (int)Math.min(cap, slots));
     }
 
     private static String read(String name) {

@@ -35,6 +35,7 @@ def resource_settings() -> Any:
         payload = response.json()
         if payload.get("mode") != "isolated-jvm-pool-v1":
             raise ValueError("unsupported ProM worker pool")
+        payload.setdefault("packed_xes_enabled", False)
         available_workers = _normalize_n_workers(int(payload["workers"]))
         payload["effective_evaluation_workers"] = available_workers
         payload["automatic_evaluation_workers"] = automatic_worker_limit(

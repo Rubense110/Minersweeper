@@ -1,4 +1,4 @@
-"""Conservative, uncalibrated resource estimates for token-replay jobs."""
+"""Conservative resource estimates for token-replay jobs."""
 
 import re
 from typing import Any
@@ -25,8 +25,9 @@ def select_worker_resources(
     if population_size is not None:
         max_parallel = min(max_parallel, population_size)
     workers = max(1, max_parallel)
+    full_workers = min(workers, pool.get("full_heap_workers", workers))
     choice = {
-        "workers": workers,
+        "workers": full_workers,
         "worker_heap_mib": None,
         "pool_heap": pool.get("worker_heap"),
         "policy": "token-replay-estimate-v1",
@@ -39,10 +40,15 @@ def select_worker_resources(
         choice["reason"] = "No token replay estimate available. Using the full heap of the configured pool."
         return choice
 
-    # Account for the in-memory XES and discovery/replay allocations. These
-    # coefficients define a starting estimate and are not upper bounds.
-    structural_bytes = 2048 * xes.event_count + 512 * xes.trace_count
-    estimated_bytes = 256 * MIB + max(5 * xes.size_bytes, structural_bytes)
+    # Packed workers share the mapped log. Estimate private discovery and
+    # replay allocations, keeping a size floor for attribute-heavy logs.
+    if pool.get("packed_xes_enabled") is True:
+        structural_bytes = 896 * xes.event_count + 512 * xes.trace_count
+        estimated_bytes = 256 * MIB + max(2 * xes.size_bytes, structural_bytes)
+        choice["policy"] = "packed-token-replay-estimate-v1"
+    else:
+        structural_bytes = 2048 * xes.event_count + 512 * xes.trace_count
+        estimated_bytes = 256 * MIB + max(5 * xes.size_bytes, structural_bytes)
     quantum = 256 * MIB
     heap_mib = max(512, ((estimated_bytes + quantum - 1) // quantum) * 256)
     # Java's advertised auto heap uses whole MiB.
@@ -56,6 +62,8 @@ def select_worker_resources(
             f"but the ProM pool can provide {heap_limit} MiB per worker. "
             "Choose a deployment with a larger memory budget or configure a manual profile."
         )
+    if pool.get("packed_xes_enabled") is True and heap_mib <= pool.get("packed_worker_heap_mib", heap_limit):
+        choice["workers"] = workers
     choice.update(
         worker_heap_mib=heap_mib,
         reason="Heap estimated from XES bytes, events and traces. Parallelism is limited by the pool and job.",
