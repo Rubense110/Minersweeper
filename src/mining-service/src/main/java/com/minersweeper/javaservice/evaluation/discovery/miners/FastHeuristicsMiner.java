@@ -7,7 +7,6 @@ import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClasses;
@@ -15,7 +14,6 @@ import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.info.XAttributeInfo;
 import org.deckfour.xes.info.XLogInfo;
 import org.deckfour.xes.info.XTimeBounds;
-import org.deckfour.xes.model.XEvent;
 import org.deckfour.xes.model.XLog;
 import org.deckfour.xes.model.XTrace;
 import org.processmining.framework.plugin.PluginContext;
@@ -42,107 +40,14 @@ import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.settings.H
  * 2) Per-trace O(L^2) ArrayList.contains scans in makeBasicRelations (computes identical
  *    HeuristicsMetrics weighted by variant multiplicity in O(sum(L_variant)));
  * 3) Redundant ContinuousSemantics replay (whose outputs are immediately reset by
- *    ImprovedContinuousSemantics). ImprovedContinuousSemantics replays every original trace
- *    in order to preserve seeded choices for ambiguous joins;
+ *    ImprovedContinuousSemantics). Replay preserves the original order of every
+ *    trace that draws from the seeded generator;
  * 4) Per-duplicate-trace Split/Join annotation in FlexibleHeuristicsMiner (runs once per unique
  *    variant in first-seen order, producing identical learned pattern key sets for Petri conversion).
  */
 final class FastHeuristicsMiner extends HeuristicsMiner {
     private final VariantLogView variantView;
     private final boolean flexible;
-
-    static final class VariantLogView {
-        final XEventClasses eventClasses;
-        final int[][] variantSequences; // harmonized XEventClass indices
-        final int[] variantCounts;
-        final MinimalXLogInfo fullLogInfo;
-
-        private VariantLogView(
-            XEventClasses eventClasses,
-            int[][] variantSequences,
-            int[] variantCounts,
-            MinimalXLogInfo fullLogInfo
-        ) {
-            this.eventClasses = eventClasses;
-            this.variantSequences = variantSequences;
-            this.variantCounts = variantCounts;
-            this.fullLogInfo = fullLogInfo;
-        }
-
-        static VariantLogView build(XLog log, XEventClassifier classifier) {
-            XEventClasses eventClasses = new XEventClasses(classifier);
-            Map<String, Integer> rawSymbols = new HashMap<String, Integer>();
-            List<String> rawIdList = new ArrayList<String>();
-            Map<IntSeq, Integer> variantMap = new HashMap<IntSeq, Integer>();
-            List<int[]> rawVariants = new ArrayList<int[]>();
-            List<Integer> counts = new ArrayList<Integer>();
-
-            int totalTraces = log.size();
-            int totalEvents = 0;
-
-            for (int t = 0; t < totalTraces; t++) {
-                if ((t & 255) == 0) ExecutionChecks.check();
-                XTrace trace = log.get(t);
-                int len = trace.size();
-                totalEvents += len;
-                int[] seq = new int[len];
-                for (int e = 0; e < len; e++) {
-                    if ((e & 255) == 0) ExecutionChecks.check();
-                    XEvent event = trace.get(e);
-                    String id = classifier.getClassIdentity(event);
-                    eventClasses.register(id);
-                    Integer sym = rawSymbols.get(id);
-                    if (sym == null) {
-                        sym = Integer.valueOf(rawIdList.size());
-                        rawSymbols.put(id, sym);
-                        rawIdList.add(id);
-                    }
-                    seq[e] = sym.intValue();
-                }
-                IntSeq key = new IntSeq(seq);
-                Integer vid = variantMap.get(key);
-                if (vid == null) {
-                    variantMap.put(key, Integer.valueOf(rawVariants.size()));
-                    rawVariants.add(seq);
-                    counts.add(Integer.valueOf(1));
-                } else {
-                    int idx = vid.intValue();
-                    counts.set(idx, Integer.valueOf(counts.get(idx).intValue() + 1));
-                }
-            }
-
-            eventClasses.harmonizeIndices();
-            int[] rawToHarmonized = new int[rawIdList.size()];
-            for (int i = 0; i < rawIdList.size(); i++) {
-                String id = rawIdList.get(i);
-                XEventClass ec = eventClasses.getByIdentity(id);
-                int hIdx = ec.getIndex();
-                rawToHarmonized[i] = hIdx;
-            }
-
-            int numVariants = rawVariants.size();
-            int[][] variantSequences = new int[numVariants][];
-            int[] variantCounts = new int[numVariants];
-            for (int v = 0; v < numVariants; v++) {
-                int[] raw = rawVariants.get(v);
-                int[] mapped = new int[raw.length];
-                for (int i = 0; i < raw.length; i++) {
-                    mapped[i] = rawToHarmonized[raw[i]];
-                }
-                variantSequences[v] = mapped;
-                variantCounts[v] = counts.get(v).intValue();
-            }
-
-            MinimalXLogInfo fullLogInfo = new MinimalXLogInfo(log, classifier, eventClasses, totalTraces, totalEvents);
-            return new VariantLogView(
-                eventClasses,
-                variantSequences,
-                variantCounts,
-                fullLogInfo
-            );
-        }
-
-    }
 
     static HeuristicsNet run(PluginContext context, XLog log, HeuristicsMinerSettings settings, boolean flexible) {
         VariantLogView view = VariantLogView.build(log, settings.getClassifier());
@@ -156,7 +61,8 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
         HeuristicsMinerSettings settings,
         boolean flexible
     ) {
-        super(context, log, variantView.fullLogInfo, settings);
+        super(context, log, new MinimalXLogInfo(log, settings.getClassifier(), variantView.eventClasses,
+            log.size(), variantView.totalEvents), settings);
         this.variantView = variantView;
         this.flexible = flexible;
     }
@@ -425,12 +331,12 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
             }
         }
 
-        // ContinuousSemantics is immediately wiped by ImprovedContinuousSemantics.reset*().
-        // Keep fullLogInfo for ImprovedContinuousSemantics because MarkingHeuristicsNet uses
-        // a seeded Random when resolving ambiguous OR-subset token choices across traces.
-        HeuristicsNet[] population = new HeuristicsNet[] { net };
-        ImprovedContinuousSemantics ics = new ImprovedContinuousSemantics(this.variantView.fullLogInfo);
-        ics.calculate(population);
+        if (numEvents <= Long.SIZE) {
+            new FastImprovedContinuousSemantics(net, numEvents).calculate(variantView);
+        } else {
+            new ImprovedContinuousSemantics(new MinimalXLogInfo(log, settings.getClassifier(),
+                variantView.eventClasses, log.size(), variantView.totalEvents)).calculate(new HeuristicsNet[] {net});
+        }
         net.disconnectUnusedElements();
         return net;
     }
@@ -536,16 +442,23 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
         // HeuristicsNetToPetriNetConverter only inspects learned pattern key sets.
         boolean[] activeSplitFlag = new boolean[numEvents];
         int[] activeSplits = new int[numEvents];
-        boolean[] activeJoinFlag = new boolean[numEvents];
-        int[] activeJoins = new int[numEvents];
+        // A split ignores every event except itself and its output activities.
+        int[][] listeners = new int[numEvents][];
+        for (int a = 0; a < numEvents; a++) {
+            int count = 0;
+            for (int k = 0; k < numEvents; k++) {
+                if (k == a || metrics.getOutputSet(k).contains(a)) activeSplits[count++] = k;
+            }
+            listeners[a] = Arrays.copyOf(activeSplits, count);
+        }
+        ArrayList<Integer> traceHistory = new ArrayList<>();
 
         int[][] variants = this.variantView.variantSequences;
         for (int v = 0; v < variants.length; v++) {
             if ((v & 255) == 0) ExecutionChecks.check();
             int[] seq = variants[v];
             int activeSplitCount = 0;
-            int activeJoinCount = 0;
-            ArrayList<Integer> traceHistory = new ArrayList<Integer>(seq.length);
+            traceHistory.clear();
 
             for (int e = 0; e < seq.length; e++) {
                 int act = seq[e];
@@ -553,25 +466,17 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
                     activeSplitFlag[act] = true;
                     activeSplits[activeSplitCount++] = act;
                 }
-                for (int s = 0; s < activeSplitCount; s++) {
-                    splitsByIdx[activeSplits[s]].insertOccurrence(act);
+                for (int k : listeners[act]) {
+                    if (activeSplitFlag[k]) splitsByIdx[k].insertOccurrence(act);
                 }
                 joinsByIdx[act].insertOccurrence(traceHistory);
-                if (!activeJoinFlag[act]) {
-                    activeJoinFlag[act] = true;
-                    activeJoins[activeJoinCount++] = act;
-                }
                 traceHistory.add(Integer.valueOf(act));
             }
             for (int s = 0; s < activeSplitCount; s++) {
                 int idx = activeSplits[s];
                 splitsByIdx[idx].flush(true);
-                activeSplitFlag[idx] = false;
-            }
-            for (int j = 0; j < activeJoinCount; j++) {
-                int idx = activeJoins[j];
                 joinsByIdx[idx].flush(true);
-                activeJoinFlag[idx] = false;
+                activeSplitFlag[idx] = false;
             }
         }
     }
@@ -606,20 +511,7 @@ final class FastHeuristicsMiner extends HeuristicsMiner {
         return result;
     }
 
-    private static final class IntSeq {
-        final int[] values;
-        final int hash;
-        IntSeq(int[] values) {
-            this.values = values;
-            this.hash = Arrays.hashCode(values);
-        }
-        @Override public int hashCode() { return hash; }
-        @Override public boolean equals(Object other) {
-            return other instanceof IntSeq && Arrays.equals(values, ((IntSeq) other).values);
-        }
-    }
-
-    /** Minimal XLogInfo providing only the fields read by HeuristicsMiner and ImprovedContinuousSemantics. */
+    /** Only the fields used by HeuristicsMiner and the large-alphabet fallback. */
     private static final class MinimalXLogInfo implements XLogInfo {
         private final XLog log;
         private final XEventClassifier classifier;

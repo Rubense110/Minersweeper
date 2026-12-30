@@ -7,6 +7,7 @@ import org.deckfour.xes.classification.XEventClasses;
 import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.factory.XFactory;
 import org.deckfour.xes.factory.XFactoryRegistry;
+import org.deckfour.xes.info.XLogInfoFactory;
 import org.deckfour.xes.model.XEvent;
 import org.deckfour.xes.model.XLog;
 import org.deckfour.xes.model.XTrace;
@@ -24,6 +25,7 @@ import org.processmining.models.semantics.petrinet.Marking;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.converter.HeuristicsNetToPetriNetConverter;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.FlexibleHeuristicsMinerPlugin;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.HeuristicsMiner;
+import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.fitness.ImprovedContinuousSemantics;
 import org.processmining.plugins.heuristicsnet.miner.heuristics.miner.settings.HeuristicsMinerSettings;
 
 public class FastHeuristicsMinerParityTest {
@@ -33,6 +35,44 @@ public class FastHeuristicsMinerParityTest {
             return true;
         } catch (Throwable missing) {
             return false;
+        }
+    }
+
+    @Test
+    public void preservesSeededReplayForOverlappingInputGroups() throws Exception {
+        Assume.assumeTrue("Colt runtime jar required for replay", hasColt());
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        for (int seed = 0; seed < 12; seed++) {
+            XLog log = randomLog(seed, 80, 7, 25, true);
+            VariantLogView view = VariantLogView.build(log, classifier);
+            HeuristicsNet net = new HeuristicsNetImpl(new ActivitiesMappingStructures(view.eventClasses));
+            int n = view.eventClasses.size();
+            Random rng = new Random(seed);
+            for (int a = 0; a < n; a++) {
+                HNSet in = new HNSet(), out = new HNSet();
+                for (int j = 0; j < n; j++) {
+                    if (a != 0) in.add(choiceOf(j, rng.nextInt(n)));
+                    if (a != n - 1) out.add(choiceOf(j, rng.nextInt(n)));
+                }
+                net.setInputSet(a, in);
+                net.setOutputSet(a, out);
+            }
+            net.setStartActivities(choiceOf(0, 0));
+            net.setEndActivities(choiceOf(n - 1, n - 1));
+            new ImprovedContinuousSemantics(XLogInfoFactory.createLogInfo(log, classifier))
+                .calculate(new HeuristicsNet[] {net});
+            int[] firing = net.getActivitiesActualFiring().clone();
+            double fitness = net.getFitness();
+            // Colt is a runtime-only dependency.
+            java.lang.reflect.Method arcs = HeuristicsNet.class.getMethod("getArcUsage");
+            Object usage = arcs.invoke(net);
+            java.lang.reflect.Method array = usage.getClass().getMethod("toArray");
+            double[][] expected = (double[][]) array.invoke(usage);
+            new FastImprovedContinuousSemantics(net, n).calculate(view);
+            Assert.assertArrayEquals(firing, net.getActivitiesActualFiring());
+            Assert.assertEquals("fitness seed " + seed, fitness, net.getFitness(), 0);
+            double[][] actual = (double[][]) array.invoke(arcs.invoke(net));
+            for (int i = 0; i < n; i++) Assert.assertArrayEquals("arc seed " + seed, expected[i], actual[i], 0);
         }
     }
 

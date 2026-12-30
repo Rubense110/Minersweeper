@@ -242,9 +242,10 @@ public class DirectlyFollowGraphPlus {
     autogenEnd = new DFGNode(events.get(endcode), endcode);
     this.addNode(autogenEnd);
 
-    for (String t : traces.keySet()) {
-      trace = new StringTokenizer(t, "::");
-      traceFrequency = traces.get(t);
+    for (Map.Entry<String, Integer> entry : traces.entrySet()) {
+      ExecutionChecks.check();
+      trace = new StringTokenizer(entry.getKey(), "::");
+      traceFrequency = entry.getValue();
 
       //            consuming the start event that is always 0
       trace.nextToken();
@@ -260,21 +261,23 @@ public class DirectlyFollowGraphPlus {
           continue;
         }
 
-        if (!nodes.containsKey(event)) {
+        node = nodes.get(event);
+        if (node == null) {
           node = new DFGNode(events.get(event), event);
           this.addNode(node);
-        } else node = nodes.get(event);
+        }
 
         //                  increasing frequency of this event occurrence
         node.increaseFrequency(traceFrequency);
 
-        if (!dfgp.containsKey(prevEvent) || !dfgp.get(prevEvent).containsKey(event)) {
+        edge = dfgp.get(prevEvent).get(event);
+        if (edge == null) {
           edge = new DFGEdge(prevNode, node);
           this.addEdge(edge);
         }
 
         //                  increasing frequency of this directly following relationship
-        dfgp.get(prevEvent).get(event).increaseFrequency(traceFrequency);
+        edge.increaseFrequency(traceFrequency);
 
         prevEvent = event;
         prevNode = node;
@@ -318,7 +321,18 @@ public class DirectlyFollowGraphPlus {
         src2tgt_loop2Frequency = 0;
         tgt2src_loop2Frequency = 0;
 
+        // Each match consumes an event. For bounded XLogs the sum cannot
+        // overflow and only presence matters. Keep legacy counts for other logs.
+        boolean bounded = log.getXLog() != null && log.getTotalEvents() >= 0
+            && log.getTotalEvents() <= Integer.MAX_VALUE;
         for (String trace : traces.keySet()) {
+          if (bounded) {
+            if (trace.contains(src2tgt_loop2Pattern) || trace.contains(tgt2src_loop2Pattern)) {
+              src2tgt_loop2Frequency = 1;
+              break;
+            }
+            continue;
+          }
           src2tgt_loop2Frequency +=
               (StringUtils.countMatches(trace, src2tgt_loop2Pattern) * traces.get(trace));
           tgt2src_loop2Frequency +=

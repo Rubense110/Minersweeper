@@ -73,9 +73,9 @@ public final class AlphaMinerDiscoverer implements MinerDiscoverer {
             parameters = new AlphaMinerParameters(version);
         }
 
-        AlphaMiner<?, ?, ?> miner = AlphaMinerFactory.createAlphaMiner(
-            context, log, new XEventNameClassifier(), parameters
-        );
+        AlphaMiner<?, ?, ?> miner = AlphaVersion.PLUS_PLUS.equals(version)
+            ? AlphaMinerFactory.createAlphaMiner(context, log, new XEventNameClassifier(), parameters)
+            : FastAlphaMiner.create(context, log, parameters);
         if (AlphaVersion.CLASSIC.equals(version)) {
             AcceptingPetriNet accepting = ((AlphaClassicMinerImpl<?, ?, ?>) miner).runAccPN();
             return artifactFactory.fromResultArray(context, new Object[] {accepting});

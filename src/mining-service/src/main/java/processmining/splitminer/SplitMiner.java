@@ -73,7 +73,15 @@ public class SplitMiner {
       double percentileFrequencyThreshold, double parallelismsThreshold) {
     discoveryRoute = "standard";
     ExecutionChecks.check();
-    this.log = new LogParser().getSimpleLog(log, classifier, 1.00);
+    return mineBPMNModel(new LogParser().getSimpleLog(log, classifier, 1.00),
+        percentileFrequencyThreshold, parallelismsThreshold);
+  }
+
+  public BPMNDiagram mineBPMNModel(SimpleLog parsed,
+      double percentileFrequencyThreshold, double parallelismsThreshold) {
+    discoveryRoute = "standard";
+    ExecutionChecks.check();
+    this.log = parsed;
     dfgp = new DirectlyFollowGraphPlus(this.log, percentileFrequencyThreshold, parallelismsThreshold);
     dfgp.buildDFGP();
     try {

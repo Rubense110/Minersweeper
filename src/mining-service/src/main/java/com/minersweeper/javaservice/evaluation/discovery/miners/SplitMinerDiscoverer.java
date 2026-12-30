@@ -6,7 +6,6 @@ import com.minersweeper.javaservice.evaluation.discovery.DiscoveryArtifactFactor
 import com.minersweeper.javaservice.evaluation.discovery.MinerDiscoverer;
 import com.minersweeper.javaservice.evaluation.utils.ParameterReader;
 import com.raffaeleconforti.conversion.bpmn.BPMNToPetriNetConverter;
-import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.model.XLog;
 import org.processmining.framework.plugin.PluginContext;
 import org.processmining.models.graphbased.directed.bpmn.BPMNDiagram;
@@ -31,7 +30,7 @@ public final class SplitMinerDiscoverer implements MinerDiscoverer {
         double epsilon = ParameterReader.doubleParam(request.pipeline.miner.parameters, "epsilon", 0.5d);
 
         SplitMiner splitMiner = new SplitMiner();
-        BPMNDiagram bpmn = splitMiner.mineBPMNModel(log, new XEventNameClassifier(), eta, epsilon);
+        BPMNDiagram bpmn = splitMiner.mineBPMNModel(FastSimpleLogBuilder.build(log), eta, epsilon);
         if (bpmn == null) {
             throw new IllegalStateException("Split Miner returned no BPMN model");
         }
