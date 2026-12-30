@@ -68,17 +68,47 @@ public final class PackedXes {
         if (expected != null && !digest.equals(expected)) throw new ReproducibilityException("REPRODUCIBILITY_XES_MISMATCH");
         Path file = dir.resolve(digest + ".pxes");
         if (Files.exists(file)) {
-            try { return read(file, digest); } catch (IOException invalid) { /* Recheck under lock. */ }
+            try {
+                XLog log = read(file, digest);
+                reclaimAbandonedStaging(dir, digest);
+                return log;
+            } catch (IOException invalid) { /* Recheck under lock. */ }
         }
         // FileChannel.lock throws for overlapping locks held by this JVM.
         synchronized (LOCKS[digest.hashCode() & 63]) {
             try (FileChannel lock = FileChannel.open(dir.resolve(digest + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  java.nio.channels.FileLock held = lock.lock()) {
                 if (Files.exists(file)) {
-                    try { return read(file, digest); } catch (IOException invalid) { /* Replace atomically. */ }
+                    try {
+                        XLog log = read(file, digest);
+                        clearStagingAfterHit(dir.resolve(digest + ".build"));
+                        return log;
+                    } catch (IOException invalid) { /* Replace atomically. */ }
                 }
                 return buildIntoCache(source, digest, dir, file);
             }
+        }
+    }
+
+    private static void reclaimAbandonedStaging(Path dir, String digest) {
+        Path staging = dir.resolve(digest + ".build");
+        if (!Files.exists(staging, LinkOption.NOFOLLOW_LINKS)) return;
+        synchronized (LOCKS[digest.hashCode() & 63]) {
+            if (!Files.exists(staging, LinkOption.NOFOLLOW_LINKS)) return;
+            try (FileChannel lock = FileChannel.open(dir.resolve(digest + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 java.nio.channels.FileLock held = lock.tryLock()) {
+                if (held != null) clearStagingAfterHit(staging);
+            } catch (IOException | java.nio.channels.OverlappingFileLockException ignored) {
+                // A later cache hit can retry cleanup.
+            }
+        }
+    }
+
+    private static void clearStagingAfterHit(Path staging) {
+        try {
+            clearStaging(staging);
+        } catch (IOException | DirectoryIteratorException ignored) {
+            // Cleanup failure does not invalidate the published log.
         }
     }
 
