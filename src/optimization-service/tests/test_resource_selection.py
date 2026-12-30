@@ -64,6 +64,16 @@ class ResourceSelectionTests(unittest.TestCase):
             ):
                 self.assertEqual(expected, select_worker_resources(config, xes, mode)["workers"])
 
+    def test_cpu_limit_applies_to_packed_and_full_heap_workers(self):
+        config = self.config()
+        config["prom_resource_settings"].update(
+            effective_cpus=6, packed_xes_enabled=True, full_heap_workers=4, packed_worker_heap_mib=1536,
+        )
+        for size, mode in ((100, "replay-token"), (800, "replay-token"), (100, "alignment")):
+            with self.subTest(size=size, mode=mode):
+                profile = XesProfile("x", 10, size * 1024**2, 100_000, 1_000)
+                self.assertEqual(3, select_worker_resources(config, profile, mode)["workers"])
+
     def test_packed_flag_keeps_full_heap_for_alignment(self):
         config = self.config()
         config["prom_resource_settings"]["packed_xes_enabled"] = True

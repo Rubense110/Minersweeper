@@ -100,11 +100,13 @@ export default function RunPage() {
   const [workerModePreference, setWorkerMode] = useState(null)
   const [resourceSettings, setResourceSettings] = useState(null)
   const workerMode = workerModePreference ?? (resourceSettings?.adaptive_worker_heap ? 'auto' : 'manual')
-  const automaticWorkers = resourceSettings?.automatic_evaluation_workers
+  const [conformanceMode, setConformanceMode] = useState('replay-token')
+  const automaticWorkers = (conformanceMode === 'replay-token'
+    ? resourceSettings?.automatic_evaluation_workers
+    : resourceSettings?.automatic_full_heap_evaluation_workers ?? resourceSettings?.automatic_evaluation_workers)
     ?? resourceSettings?.effective_evaluation_workers
     ?? resourceSettings?.workers
   const [seed, setSeed] = useState('')
-  const [conformanceMode, setConformanceMode] = useState('replay-token')
   const [familiarityMode, setFamiliarityMode] = useState('petri')
   const [selectedMetrics, setSelectedMetrics] = useState(DEFAULT_SELECTED_METRICS)
   const [constraints, setConstraints] = useState([])

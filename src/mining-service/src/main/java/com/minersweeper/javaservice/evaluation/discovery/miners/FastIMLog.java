@@ -204,10 +204,15 @@ final class FastIMLog implements IMLog {
                         }
                         int lcOrd = packed.eventLifecycleOrdinal(t, e);
                         int imLc;
-                        if (lcOrd < 0 || lcOrd == completeOrd) imLc = imComplete;
-                        else if (lcOrd == startOrd) imLc = imStart;
-                        else if (lcOrd == unknownOrd) imLc = lifeCycleClassifier.getLifeCycleTransition(xLog.get(t).get(e)).ordinal();
-                        else imLc = imOther;
+                        if (lcOrd == completeOrd || (lcOrd < 0 && packed.eventLifecycleNameId(t, e) < 0)) {
+                            imLc = imComplete;
+                        } else if (lcOrd == startOrd) {
+                            imLc = imStart;
+                        } else if (lcOrd < 0 || lcOrd == unknownOrd) {
+                            imLc = lifeCycleClassifier.getLifeCycleTransition(xLog.get(t).get(e)).ordinal();
+                        } else {
+                            imLc = imOther;
+                        }
                         row[e] = IMLogImpl.getEvent(actIdx, imLc);
                     }
                     this.baseTraces[t] = row;

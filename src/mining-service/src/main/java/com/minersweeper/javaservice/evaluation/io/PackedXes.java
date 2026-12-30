@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.extension.XExtension;
@@ -375,27 +376,36 @@ public final class PackedXes {
         }
     }
 
+    static String readSha256(Process process, long timeoutMs) throws IOException, InterruptedException {
+        try {
+            // sha256sum emits one short line. Wait interruptibly before reading its pipe.
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) || process.exitValue() != 0) return null;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line = reader.readLine();
+                if (line != null && line.length() >= 66 && isSha256Hex(line.substring(0, 64))
+                        && (line.startsWith("  ", 64) || line.startsWith(" *", 64))
+                        && reader.readLine() == null) {
+                    return line.substring(0, 64);
+                }
+                return null;
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
     private static String sha(Path path) throws Exception {
         if (Files.size(path) >= (1 << 20) && path.getFileSystem() == FileSystems.getDefault()) {
-            Process process = null;
             try {
-                process = new ProcessBuilder("sha256sum", "--", path.toString()).redirectErrorStream(true).start();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                        process.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line = reader.readLine();
-                    if (line != null && line.length() >= 66 && isSha256Hex(line.substring(0, 64))
-                            && (line.startsWith("  ", 64) || line.startsWith(" *", 64))
-                            && reader.readLine() == null && process.waitFor() == 0) {
-                        return line.substring(0, 64);
-                    }
-                }
+                Process process = new ProcessBuilder("sha256sum", "--", path.toString()).redirectErrorStream(true).start();
+                String digest = readSha256(process, 60_000);
+                if (digest != null) return digest;
             } catch (IOException | SecurityException unavailable) {
                 // Coreutils is optional.
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw interrupted;
-            } finally {
-                if (process != null && process.isAlive()) process.destroyForcibly();
             }
         }
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
@@ -688,7 +698,7 @@ public final class PackedXes {
             metadata(copy);
             copy.getExtensions().addAll(getExtensions());
             for (XEventClassifier c : getClassifiers()) {
-                copy.getClassifiers().add(new XEventAttributeClassifier(c.name(), c.getDefiningAttributeKeys().clone()));
+                copy.getClassifiers().add(PackedView.cloneClassifier(c));
             }
             for (XTrace trace : this) copy.add((XTrace) trace.clone());
             return copy;

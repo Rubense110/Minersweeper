@@ -2,10 +2,12 @@ package com.minersweeper.javaservice.evaluation.io;
 
 import java.util.AbstractList;
 import java.util.List;
-import java.util.Objects;
 import java.util.RandomAccess;
 import java.util.Set;
+import org.deckfour.xes.classification.XEventAndClassifier;
 import org.deckfour.xes.classification.XEventAttributeClassifier;
+import org.deckfour.xes.classification.XEventLifeTransClassifier;
+import org.deckfour.xes.classification.XEventResourceClassifier;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.extension.XExtension;
@@ -112,18 +114,21 @@ abstract class PackedView extends AbstractList<XTrace> implements XLog, PackedLo
         return copy;
     }
 
-    private static XEventClassifier cloneClassifier(XEventClassifier classifier) {
+    static XEventClassifier cloneClassifier(XEventClassifier classifier) {
         Class<?> type = classifier.getClass();
-        if (type == XEventNameClassifier.class) {
-            XEventNameClassifier copy = new XEventNameClassifier();
-            if (!Objects.equals(copy.name(), classifier.name())) copy.setName(classifier.name());
-            return copy;
-        }
-        if (type == XEventAttributeClassifier.class) {
+        XEventClassifier copy;
+        if (type == XEventNameClassifier.class) copy = new XEventNameClassifier();
+        else if (type == XEventLifeTransClassifier.class) copy = new XEventLifeTransClassifier();
+        else if (type == XEventResourceClassifier.class) copy = new XEventResourceClassifier();
+        else if (type == XEventAndClassifier.class) {
+            // OpenXES flattens nested ANDs into a single key array at construction.
+            copy = new XEventAndClassifier(classifier);
+        } else if (type == XEventAttributeClassifier.class) {
             String[] keys = classifier.getDefiningAttributeKeys();
             return new XEventAttributeClassifier(classifier.name(), keys == null ? new String[0] : keys.clone());
-        }
-        return classifier;
+        } else return classifier;
+        copy.setName(classifier.name());
+        return copy;
     }
 
     @Override public boolean accept(XVisitor visitor) {

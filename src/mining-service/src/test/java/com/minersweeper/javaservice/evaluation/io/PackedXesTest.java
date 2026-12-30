@@ -29,6 +29,27 @@ import static org.junit.Assert.*;
 public class PackedXesTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
 
+    @Test(timeout = 5000) public void hangingDigestProcessIsKilledOnTimeoutAndInterrupt() throws Exception {
+        org.junit.Assume.assumeTrue(Files.isExecutable(Paths.get("/bin/sleep")));
+        for (boolean interrupt : new boolean[]{false, true}) {
+            Process child = new ProcessBuilder("/bin/sleep", "30").start();
+            try {
+                if (interrupt) Thread.currentThread().interrupt();
+                try {
+                    assertNull(PackedXes.readSha256(child, interrupt ? 60_000 : 25));
+                    assertFalse("Expected interruption", interrupt);
+                } catch (InterruptedException expected) {
+                    assertTrue(Thread.interrupted());
+                    assertTrue(interrupt);
+                }
+                assertTrue(child.waitFor(1, TimeUnit.SECONDS));
+                assertFalse(child.isAlive());
+            } finally {
+                child.destroyForcibly();
+            }
+        }
+    }
+
     private Path source(String xml) throws IOException {
         return Files.write(folder.newFile("log.xes").toPath(), xml.getBytes(StandardCharsets.UTF_8));
     }

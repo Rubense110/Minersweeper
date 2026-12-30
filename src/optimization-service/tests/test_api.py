@@ -76,14 +76,15 @@ class OptimizationApiTest(unittest.TestCase):
                    "effective_cpus": 4,
                    "sizing_profile": "theoretical-conservative-v1", "sizing_profile_certified": False}
         response = mock.Mock()
-        response.json.return_value = payload
+        response.json.return_value = payload.copy()
         response.raise_for_status.return_value = None
         with mock.patch.dict(os.environ, {"JAVA_SERVICE_URL": "http://prom:7070", "OPT_MAX_EVALUATION_WORKERS": "4"}), \
              mock.patch("api.common._logical_cpu_count", return_value=8), \
              mock.patch("api.system_routes.requests.get", return_value=response) as get:
             result = self.client.get("/resources")
         self.assertEqual(200, result.status_code)
-        expected = dict(payload, packed_xes_enabled=False, effective_evaluation_workers=3, automatic_evaluation_workers=2)
+        expected = dict(payload, packed_xes_enabled=False, effective_evaluation_workers=3,
+                        automatic_evaluation_workers=2, automatic_full_heap_evaluation_workers=2)
         self.assertEqual(expected, result.get_json())
         get.assert_called_once_with("http://prom:7070/health", timeout=5)
 
@@ -100,6 +101,10 @@ class OptimizationApiTest(unittest.TestCase):
                  mock.patch("api.common._logical_cpu_count", return_value=8), \
                  mock.patch("api.system_routes.requests.get", return_value=response):
                 pool = self.client.get("/resources").get_json()
+                alignment = self.client.get("/resources?conformance_mode=alignment").get_json()
+                self.assertEqual(workers // 2, pool["automatic_full_heap_evaluation_workers"])
+                self.assertEqual(workers // 2, alignment["automatic_evaluation_workers"])
+                self.assertEqual(workers, alignment["effective_evaluation_workers"])
             discover = {"prom_resource_settings": pool, "n_workers": pool["effective_evaluation_workers"],
                         "max_evaluations": 64, "population_size": 16}
             profile = XesProfile("x", 10, 553 * 1024**2, 1_202_267, 31_509)
@@ -107,6 +112,11 @@ class OptimizationApiTest(unittest.TestCase):
             self.assertEqual(workers, pool["automatic_evaluation_workers"])
             self.assertEqual(pool["automatic_evaluation_workers"], choice["workers"])
             self.assertEqual(1536, choice["worker_heap_mib"])
+            self.assertEqual(alignment["automatic_evaluation_workers"],
+                             select_worker_resources(discover, profile, "alignment")["workers"])
+            larger = XesProfile("x", 10, 800 * 1024**2, 1_202_267, 31_509)
+            self.assertEqual(pool["automatic_full_heap_evaluation_workers"],
+                             select_worker_resources(discover, larger, "replay-token")["workers"])
 
     def test_auto_worker_request_uses_prom_capacity_and_records_profile(self):
         limits = {"mode": "isolated-jvm-pool-v1", "workers": 3, "worker_heap": "768m",

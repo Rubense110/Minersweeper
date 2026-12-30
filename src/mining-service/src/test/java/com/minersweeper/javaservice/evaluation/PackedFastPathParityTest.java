@@ -9,6 +9,7 @@ import com.minersweeper.javaservice.evaluation.discovery.miners.AlphaMinerDiscov
 import com.minersweeper.javaservice.evaluation.discovery.miners.HeuristicsMinerDiscoverer;
 import com.minersweeper.javaservice.evaluation.discovery.miners.InductiveMinerDiscoverer;
 import com.minersweeper.javaservice.evaluation.discovery.miners.SplitMinerDiscoverer;
+import com.minersweeper.javaservice.evaluation.discovery.miners.FastIMLogParityTest;
 import com.minersweeper.javaservice.evaluation.io.LogLoader;
 import com.minersweeper.javaservice.evaluation.io.PackedDerivedLogView;
 import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
@@ -25,7 +26,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.deckfour.xes.classification.XEventAndClassifier;
+import org.deckfour.xes.classification.XEventClassifier;
+import org.deckfour.xes.classification.XEventLifeTransClassifier;
+import org.deckfour.xes.classification.XEventResourceClassifier;
 import org.deckfour.xes.classification.XEventClass;
+import org.deckfour.xes.extension.std.XLifecycleExtension;
 import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.extension.std.XLifecycleExtension.StandardModel;
 import org.deckfour.xes.model.XAttribute;
@@ -90,6 +96,49 @@ public class PackedFastPathParityTest {
         assertEquals(edited.stream().mapToInt(XTrace::size).sum(), visited[0]);
     }
 
+    @Test public void nonLiteralTransitionsAndClassifierClones() throws Exception {
+        String xml = "<log><trace>"
+            + "<event><string key='concept:name' value='A'/><int key='lifecycle:transition' value='12'/></event>"
+            + "<event><string key='concept:name' value='B'/><boolean key='lifecycle:transition' value='true'/></event>"
+            + "<event><string key='concept:name' value='C'/></event></trace></log>";
+        Path path = Files.write(folder.newFile("typed.xes").toPath(), xml.getBytes(StandardCharsets.UTF_8));
+        XLog raw = new LogLoader(path.getParent(), false).loadLog(path.toFile());
+        XLog packed = new LogLoader(path.getParent(), true).loadLog(path.toFile());
+        PipelineRequest all = filterRequest("projection_filter");
+        all.pipeline.preprocessing.parameters.put("keep_threshold_p", 100);
+        XLog derived = new PreprocessingPipeline(0).applyForDiscovery(null, packed, all).log();
+        assertTrue(derived instanceof PackedDerivedLogView);
+        XEventLifeTransClassifier lifecycle = new XEventLifeTransClassifier();
+        for (XLog log : Arrays.asList(packed, derived)) {
+            PackedLogAccess access = (PackedLogAccess) log;
+            assertEquals(3, access.eventCount(0));
+            for (int e = 0; e < 3; e++) {
+                assertEquals(XLifecycleExtension.instance().extractTransition(raw.get(0).get(e)),
+                    XLifecycleExtension.instance().extractTransition(log.get(0).get(e)));
+                assertEquals(-1, access.eventLifecycleOrdinal(0, e));
+                int id = access.eventLifecycleNameId(0, e);
+                String identity = lifecycle.getClassIdentity(raw.get(0).get(e));
+                assertEquals(identity, lifecycle.getClassIdentity(log.get(0).get(e)));
+                assertEquals(identity, id < 0 ? "" : access.lifecycleName(id));
+            }
+            FastIMLogParityTest.assertLifecycleSummary(log);
+            log.getClassifiers().addAll(Arrays.asList(lifecycle, new XEventResourceClassifier(),
+                new XEventNameClassifier(), new XEventAndClassifier(new XEventNameClassifier(),
+                    new XEventAndClassifier(lifecycle, new XEventResourceClassifier()))));
+            XLog copy = (XLog) log.clone();
+            for (int i = 0; i < log.getClassifiers().size(); i++) {
+                XEventClassifier original = log.getClassifiers().get(i), clone = copy.getClassifiers().get(i);
+                String name = original.name();
+                assertEquals(original.getClass(), clone.getClass());
+                assertEquals(name, clone.name());
+                assertArrayEquals(original.getDefiningAttributeKeys(), clone.getDefiningAttributeKeys());
+                assertNotSame(original.getDefiningAttributeKeys(), clone.getDefiningAttributeKeys());
+                clone.setName("changed");
+                assertEquals(name, original.name());
+            }
+        }
+    }
+
     @Test public void differentialMissingKeysAndRawTransitions() throws Exception {
         String xml = "<log><trace/><trace><event/><event><string key='lifecycle:transition' value='START'/></event>"
             + "<event><string key='concept:name' value='A'/></event>"
@@ -152,7 +201,8 @@ public class PackedFastPathParityTest {
                     assertEquals(Objects.toString(attrs.get("concept:name"), null), a < 0 ? null : access.activityName(a));
                     String lifecycle = Objects.toString(attrs.get("lifecycle:transition"), null);
                     assertEquals(lifecycle, l < 0 ? null : access.lifecycleName(l));
-                    assertEquals(lifecycle == null ? -1 : StandardModel.decode(lifecycle).ordinal(),
+                    String transition = XLifecycleExtension.instance().extractTransition(original.get(e));
+                    assertEquals(transition == null ? -1 : StandardModel.decode(transition).ordinal(),
                         access.eventLifecycleOrdinal(t, e));
                 }
             }

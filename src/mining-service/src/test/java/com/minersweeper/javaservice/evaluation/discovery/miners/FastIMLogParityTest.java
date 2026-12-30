@@ -30,6 +30,7 @@ import org.processmining.plugins.inductiveminer2.loginfo.IMLog2IMLogInfoLifeCycl
 import org.processmining.plugins.inductiveminer2.loginfo.IMLog2IMLogInfoPartialTraces;
 import org.processmining.plugins.inductiveminer2.loginfo.IMLogInfo;
 import org.processmining.plugins.inductiveminer2.logs.IMLog;
+import org.processmining.plugins.inductiveminer2.logs.IMEventIterator;
 import org.processmining.plugins.inductiveminer2.logs.IMTrace;
 import org.processmining.plugins.inductiveminer2.logs.IMLogImpl;
 import org.processmining.plugins.inductiveminer2.logs.IMLogImplPartialTraces;
@@ -214,13 +215,24 @@ public class FastIMLogParityTest {
         return log;
     }
 
-    static void assertLifecycleSummary(XLog source) {
+    public static void assertLifecycleSummary(XLog source) {
         XEventClassifier classifier = new XEventNameClassifier();
         XLifeCycleClassifier lifecycle = new LifeCycleClassifier();
         IMLog2IMLogInfoLifeCycle reference = new IMLog2IMLogInfoLifeCycle();
-        IMLogInfo expected = reference.createLogInfo(new IMLogImpl(source, classifier, lifecycle));
-        IMLogInfo actual = FastIMLogInfo.withLifecycleFallback(reference)
-            .createLogInfo(new FastIMLog(source, classifier, lifecycle));
+        IMLog baseline = new IMLogImpl(source, classifier, lifecycle);
+        IMLog fast = new FastIMLog(source, classifier, lifecycle);
+        java.util.Iterator<IMTrace> traces = fast.iterator();
+        for (IMTrace trace : baseline) {
+            IMEventIterator left = trace.iterator(), right = traces.next().iterator();
+            while (left.hasNext()) {
+                left.nextFast();
+                right.nextFast();
+                Assert.assertEquals(left.getLifeCycleTransition(), right.getLifeCycleTransition());
+            }
+            Assert.assertFalse(right.hasNext());
+        }
+        IMLogInfo expected = reference.createLogInfo(baseline);
+        IMLogInfo actual = FastIMLogInfo.withLifecycleFallback(reference).createLogInfo(fast);
         Assert.assertEquals(expected.getNumberOfTraces(), actual.getNumberOfTraces());
         Assert.assertEquals(expected.getNumberOfEvents(), actual.getNumberOfEvents());
         Assert.assertEquals(expected.getNumberOfActivityInstances(), actual.getNumberOfActivityInstances());
