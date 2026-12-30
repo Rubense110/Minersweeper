@@ -108,11 +108,12 @@ final class FastIMLogSplitter {
 
     private static int winner(FastIMLog.Core core, int slot, int length, int[] group, int[] votes) {
         Arrays.fill(votes, 0);
+        int count = votes.length;
         int best = 0;
         int winner = -1;
         for (int i = 0; i < length; i++) {
             int p = group[IMLogImpl.getActivityIndex(core.getEventRaw(slot, i))];
-            if (++votes[p] > best) {
+            if (p < count && ++votes[p] > best) {
                 best = votes[p];
                 winner = p;
             }

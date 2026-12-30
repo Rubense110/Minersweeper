@@ -1,11 +1,20 @@
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceComputation;
 import com.minersweeper.javaservice.evaluation.conformance.ConformanceMode;
+import com.minersweeper.javaservice.evaluation.conformance.TokenReplayComputation;
+import com.minersweeper.javaservice.evaluation.conformance.TokenReplayEngine;
+import com.minersweeper.javaservice.evaluation.conformance.TokenReplayPrecisionComputation;
+import com.minersweeper.javaservice.evaluation.conformance.TokenReplayPrecisionResult;
 import com.minersweeper.javaservice.evaluation.conformance.TokenReplayResult;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventNameClassifier;
+import org.processmining.plugins.connectionfactories.logpetrinet.TransEvClassMapping;
 import org.deckfour.xes.extension.std.XConceptExtension;
 import org.deckfour.xes.factory.XFactory;
 import org.deckfour.xes.factory.XFactoryRegistry;
@@ -173,6 +182,127 @@ public class TokenReplayComputationTest {
         double precision = computation(log("A"), new Model(net, initial, fin)).getPrecision();
 
         assertEquals(0.5, precision, 0.000001);
+    }
+
+    @Test
+    public void customEngineOverrideOfReplayFitnessTraceIsRespected() {
+        Model model = sequenceModel();
+        XLog log = log("B");
+        log.add(log("B").get(0));
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        TransEvClassMapping mapping = new TransEvClassMapping(classifier, new XEventClass("DUMMY", 0));
+        final int[] calls = {0};
+        TokenReplayEngine custom = new TokenReplayEngine(model.net, model.initial, model.fin, classifier, mapping) {
+            @Override
+            public TraceReplay replayFitnessTrace(List<String> activities) {
+                calls[0]++;
+                return super.replayFitnessTrace(Arrays.asList("A", "B"));
+            }
+        };
+
+        TokenReplayResult result = new TokenReplayComputation(log, custom, null).compute();
+
+        assertEquals(1, calls[0]);
+        assertEquals(1.0, result.fitness(), 0.0);
+        assertEquals(2L, result.fitTraceCount());
+        assertEquals(0L, result.missing());
+        assertEquals(0L, result.remaining());
+        assertEquals(2, result.transitionActivations().size());
+        for (Integer count : result.transitionActivations().values()) {
+            assertEquals(Integer.valueOf(2), count);
+        }
+    }
+
+    @Test
+    public void tokenReplayHandlesNullVisibleTransitionLabel() {
+        Petrinet net = PetrinetFactory.newPetrinet("null-label");
+        Place p0 = net.addPlace("p0");
+        Place p1 = net.addPlace("p1");
+        Transition a = net.addTransition("A");
+        Transition nullLabel = net.addTransition(null);
+        net.addArc(p0, a);
+        net.addArc(a, p1);
+        net.addArc(p0, nullLabel);
+        net.addArc(nullLabel, p1);
+        Marking initial = new Marking();
+        initial.add(p0);
+        Marking fin = new Marking();
+        fin.add(p1);
+        XLog log = log("A");
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        TransEvClassMapping mapping = new TransEvClassMapping(classifier, new XEventClass("DUMMY", 0));
+
+        TokenReplayEngine engine = new TokenReplayEngine(net, initial, fin, classifier, mapping);
+        assertEquals(Collections.singleton("A"), engine.visibleActivitiesEventuallyEnabled(initial));
+        TokenReplayResult fitness = new TokenReplayComputation(log, engine, null).compute();
+        assertEquals(1.0, fitness.fitness(), 0.0);
+        TokenReplayPrecisionResult fastPrecision = new TokenReplayPrecisionComputation(log, engine, null).compute();
+        assertEquals(1.0, fastPrecision.precision(), 0.0);
+
+        TokenReplayEngine custom = new TokenReplayEngine(net, initial, fin, classifier, mapping) {};
+        TokenReplayPrecisionResult customPrecision = new TokenReplayPrecisionComputation(log, custom, null).compute();
+        assertEquals(fastPrecision.precision(), customPrecision.precision(), 0.0);
+    }
+
+    @Test
+    public void duplicateVisibleLabelsChooseEnabledOrShortestHiddenPath() throws Exception {
+        Petrinet net = PetrinetFactory.newPetrinet("duplicate-labels");
+        Place p0 = net.addPlace("p0");
+        Place pL1 = net.addPlace("pL1");
+        Place pL2 = net.addPlace("pL2");
+        Place pS1 = net.addPlace("pS1");
+        Place pDead = net.addPlace("pDead");
+        Place pMid = net.addPlace("pMid");
+        Place pEnd = net.addPlace("pEnd");
+
+        Transition tauLong1 = net.addTransition("tauLong1");
+        tauLong1.setInvisible(true);
+        Transition tauLong2 = net.addTransition("tauLong2");
+        tauLong2.setInvisible(true);
+        Transition tauShort = net.addTransition("tauShort");
+        tauShort.setInvisible(true);
+
+        Transition aLong = net.addTransition("A");
+        Transition aShort = net.addTransition("A");
+        Transition aDead = net.addTransition("A");
+        Transition aDirect = net.addTransition("A");
+
+        net.addArc(p0, tauLong1);
+        net.addArc(tauLong1, pL1);
+        net.addArc(pL1, tauLong2);
+        net.addArc(tauLong2, pL2);
+        net.addArc(pL2, aLong);
+        net.addArc(aLong, pEnd);
+
+        net.addArc(p0, tauShort);
+        net.addArc(tauShort, pS1);
+        net.addArc(pS1, aShort);
+        net.addArc(aShort, pMid);
+
+        net.addArc(pDead, aDead);
+        net.addArc(aDead, pEnd);
+
+        net.addArc(pMid, aDirect);
+        net.addArc(aDirect, pEnd);
+
+        Marking initial = new Marking();
+        initial.add(p0);
+        Marking fin = new Marking();
+        fin.add(pEnd);
+
+        TokenReplayResult result = computation(log("A", "A"), new Model(net, initial, fin)).getTokenReplayResult();
+        assertEquals(1.0, result.fitness(), 0.0);
+        assertEquals(1L, result.fitTraceCount());
+        assertEquals(Integer.valueOf(1), result.transitionActivations().get(tauShort));
+        assertEquals(Integer.valueOf(1), result.transitionActivations().get(aShort));
+        assertEquals(Integer.valueOf(1), result.transitionActivations().get(aDirect));
+        assertNull(result.transitionActivations().get(aLong));
+        assertNull(result.transitionActivations().get(tauLong1));
+
+        // When no duplicate is reachable via hidden transitions, falls back to candidates[0] with missing tokens.
+        TokenReplayResult emptyInit = computation(log("A"), new Model(net, new Marking(), fin)).getTokenReplayResult();
+        assertEquals(0L, emptyInit.fitTraceCount());
+        assertTrue(emptyInit.missing() > 0L);
     }
 
     private static ConformanceComputation computation(XLog log, Model model) {

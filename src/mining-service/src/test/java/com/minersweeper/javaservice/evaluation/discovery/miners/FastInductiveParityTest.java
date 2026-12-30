@@ -163,6 +163,116 @@ public class FastInductiveParityTest {
         compare("repeated", FastIMLogParityTest.randomLog(19, 20, 2, false, false));
     }
 
+    @Test public void fastIMParametersDelegateMethodsAndFallbacksMatchOriginal() {
+        XLog source = FastIMLogParityTest.randomLog(512, 12, 4, true, false);
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        LifeCycleClassifier lifecycle = new LifeCycleClassifier();
+        MiningParametersIM original = new MiningParametersIM();
+        FastIMParameters fast = new FastIMParameters(original);
+        fast.setClassifier(classifier);
+        fast.setNoiseThreshold(0.25f);
+        fast.setDebug(true);
+        Assert.assertTrue(fast.isDebug());
+        Assert.assertTrue(original.isDebug());
+        fast.setDebug(false);
+        fast.setUseMultithreading(false);
+        Assert.assertFalse(fast.isUseMultithreading());
+        Assert.assertFalse(original.isUseMultithreading());
+        Assert.assertEquals(original.toString(), fast.toString());
+        Assert.assertEquals(original.getSatProbabilities(), fast.getSatProbabilities());
+        Assert.assertEquals(original.getLifeCycleClassifier(), fast.getLifeCycleClassifier());
+
+        IMLog fromOrig = original.getIMLog(source);
+        IMLog fromFast = fast.getIMLog(source);
+        Assert.assertEquals(fromOrig.size(), fromFast.size());
+        Assert.assertArrayEquals(fromOrig.getActivities(), fromFast.getActivities());
+
+        List<TIntSet> groups = Arrays.asList(new TIntHashSet(new int[]{0, 1}), new TIntHashSet(new int[]{2, 3}));
+        MinerState state = new MinerState(fast, NEVER);
+        try {
+            IMLogImpl plain = new IMLogImpl(source, classifier, lifecycle);
+            org.processmining.plugins.inductiveminer2.loginfo.IMLogInfo info =
+                original.getLog2LogInfo().createLogInfo(plain);
+            // Delegate splitters
+            IMLog[] interleaved = fast.splitLogInterleaved(plain.clone(), info, groups, state);
+            Assert.assertEquals(2, interleaved.length);
+            IMLog[] orSplit = fast.splitLogOr(plain.clone(), info, groups, state);
+            Assert.assertEquals(2, orSplit.length);
+            // Fallback branches for non-FastIMLog inputs
+            Assert.assertEquals(2, fast.splitLogSequence(plain.clone(), info, groups, state).length);
+            Assert.assertEquals(2, fast.splitLogConcurrent(plain.clone(), info, groups, state).length);
+            Assert.assertEquals(2, fast.splitLogXor(plain.clone(), info, groups, state).length);
+            Assert.assertEquals(2, fast.splitLogLoop(plain.clone(), info, groups, state).length);
+
+            // Partial-trace FastIMParameters fallback for non-FastIMLog partial input and mismatched FastIMLog input
+            FastIMParameters fastPartial = new FastIMParameters(new MiningParametersIMPartialTraces());
+            fastPartial.setClassifier(classifier);
+            fastPartial.setUseMultithreading(false);
+            IMLogImplPartialTraces plainPartial = new IMLogImplPartialTraces(source, classifier, lifecycle);
+            Assert.assertEquals(2, fastPartial.splitLogSequence(plainPartial.clone(), info, groups, state).length);
+            Assert.assertEquals(2, fastPartial.splitLogLoop(plainPartial.clone(), info, groups, state).length);
+            FastIMLog nonPartialFast = new FastIMLog(source, classifier, lifecycle);
+            try {
+                fastPartial.splitLogSequence(nonPartialFast.clone(), info, groups, state);
+                Assert.fail("expected upstream partial-trace assertion");
+            } catch (AssertionError expected) {
+                // Upstream MiningParametersIMPartialTraces asserts IMLogImplPartialTraces
+            }
+            try {
+                fastPartial.splitLogLoop(nonPartialFast.clone(), info, groups, state);
+                Assert.fail("expected upstream partial-trace assertion");
+            } catch (AssertionError expected) {
+                // Upstream MiningParametersIMPartialTraces asserts IMLogImplPartialTraces
+            }
+        } finally {
+            state.shutdownThreadPools();
+        }
+    }
+
+    @Test public void xorSplitHandlesUnassignedActivitiesWithoutError() {
+        org.deckfour.xes.factory.XFactory factory = org.deckfour.xes.factory.XFactoryRegistry.instance().currentDefault();
+        org.deckfour.xes.extension.std.XConceptExtension xc = org.deckfour.xes.extension.std.XConceptExtension.instance();
+        XLog source = factory.createLog();
+        String[][] traces = new String[][] {
+            {"A2", "A0"},
+            {"A2", "A1", "A2"},
+            {"A2", "A2"}
+        };
+        for (String[] seq : traces) {
+            org.deckfour.xes.model.XTrace tr = factory.createTrace();
+            for (String act : seq) {
+                org.deckfour.xes.model.XEvent ev = factory.createEvent();
+                xc.assignName(ev, act);
+                tr.add(ev);
+            }
+            source.add(tr);
+        }
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        LifeCycleClassifier lifecycle = new LifeCycleClassifier();
+        FastIMLog fast = new FastIMLog(source, classifier, lifecycle);
+        // Find indices for A0 and A1, leaving A2 unassigned (group[idx(A2)] == parts.size()).
+        int idxA0 = -1, idxA1 = -1;
+        for (int i = 0; i < fast.getNumberOfActivities(); i++) {
+            if ("A0".equals(fast.getActivity(i))) idxA0 = i;
+            if ("A1".equals(fast.getActivity(i))) idxA1 = i;
+        }
+        Assert.assertTrue(idxA0 >= 0 && idxA1 >= 0);
+        List<TIntSet> parts = Arrays.asList(new TIntHashSet(new int[]{idxA0}), new TIntHashSet(new int[]{idxA1}));
+        MiningParametersAbstract params = reference(0);
+        params.setUseMultithreading(false);
+        MinerState state = new MinerState(params, NEVER);
+        try {
+            IMLog[] split = FastIMLogSplitter.split(fast, parts, state, FastIMLogSplitter.Mode.XOR, false);
+            Assert.assertEquals(2, split.length);
+            // Part 0 receives trace 0 ([A0]) and trace 2 ([] since all events were unassigned).
+            Assert.assertEquals(2, split[0].size());
+            // Part 1 receives trace 1 ([A1]) and trace 2 ([]).
+            Assert.assertEquals(2, split[1].size());
+        } finally {
+            state.shutdownThreadPools();
+        }
+    }
+
     @Test public void cancellation() throws Exception {
         XLog log = FastIMLogParityTest.randomLog(234, 15, 3, true, true);
         for (int v = 0; v < LABELS.length; v++) {

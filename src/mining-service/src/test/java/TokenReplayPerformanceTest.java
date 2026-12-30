@@ -1,5 +1,10 @@
 import static org.junit.Assert.*;
 import com.minersweeper.javaservice.evaluation.conformance.*;
+import com.minersweeper.javaservice.evaluation.io.LogLoader;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 import org.deckfour.xes.classification.*;
@@ -108,6 +113,96 @@ public class TokenReplayPerformanceTest {
         assertEquals(70, fitness.fitTraceCount());
         assertEquals(1, fitness.missing());
         assertEquals(69, fitness.transitionActivations().size());
+
+        // Cross-check multi-word bitset precision against virtual-dispatch path on >64 normalized labels.
+        TokenReplayEngine custom = new TokenReplayEngine(net, marking, marking, new XEventNameClassifier(), mapping(net)) {};
+        TokenReplayPrecisionResult expected = new TokenReplayPrecisionComputation(log, custom, null).compute();
+        assertEquals(expected.prefixCount(), precision.prefixCount());
+        assertEquals(expected.replayedPrefixCount(), precision.replayedPrefixCount());
+        assertEquals(expected.activatedTransitions(), precision.activatedTransitions());
+        assertEquals(expected.escapingEdges(), precision.escapingEdges());
+        assertEquals(expected.precision(), precision.precision(), 0.0);
+    }
+
+    @Test public void hiddenTreeCacheEvictsOldestEntriesAboveByteBudget() {
+        Petrinet net = PetrinetFactory.newPetrinet("hidden-cache-eviction");
+        Place hub = net.addPlace("hub");
+        Place unmarked = net.addPlace("unmarked");
+        Place end = net.addPlace("end");
+        Transition tauHub = net.addTransition("tauHub");
+        tauHub.setInvisible(true);
+        net.addArc(hub, tauHub);
+        for (int i = 0; i < 900; i++) {
+            net.addArc(tauHub, net.addPlace("q" + i));
+        }
+        Marking initial = new Marking();
+        Place firstSource = null;
+        for (int i = 0; i < 45; i++) {
+            Place p = net.addPlace("p" + i);
+            if (i == 0) firstSource = p;
+            Transition tau = net.addTransition("tau" + i);
+            tau.setInvisible(true);
+            net.addArc(p, tau);
+            net.addArc(tau, hub);
+            initial.add(p);
+        }
+        Transition visible = net.addTransition("A");
+        net.addArc(unmarked, visible);
+        net.addArc(visible, end);
+        Marking fin = new Marking();
+        fin.add(end);
+
+        TokenReplayEngine replay = engine(net, initial, fin);
+        // 45 sources * ~108 KB each > 4 MiB cache budget -> triggers eviction and estimateTreeBytes().
+        assertEquals(Collections.emptySet(), replay.visibleActivitiesEventuallyEnabled(initial));
+        // Re-querying an evicted source recomputes cleanly.
+        Marking single = new Marking();
+        single.add(firstSource);
+        assertEquals(Collections.emptySet(), replay.visibleActivitiesEventuallyEnabled(single));
+    }
+
+    @Test public void packedLogStatisticsMatchUnpackedForMissingAndEmptyActivityNames() throws Exception {
+        String[] cases = new String[] {
+            // Missing concept:name only + named events
+            "<log><trace><event/><event><string key='concept:name' value='A'/></event><event/></trace>"
+                + "<trace><event><string key='concept:name' value='B'/></event></trace></log>",
+            // Missing concept:name first, then explicit empty string, then missing again
+            "<log><trace><event/><event><string key='concept:name' value=''/></event><event/></trace>"
+                + "<trace><event><string key='concept:name' value='A'/></event></trace></log>",
+            // Explicit empty string first, then missing concept:name, then explicit empty string again
+            "<log><trace><event><string key='concept:name' value=''/></event><event/>"
+                + "<event><string key='concept:name' value=''/></event></trace>"
+                + "<trace><event><string key='concept:name' value='A'/></event></trace></log>"
+        };
+        int[] expectedEmptySizes = new int[] { 2, 3, 3 };
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        for (int i = 0; i < cases.length; i++) {
+            File file = Files.createTempFile("packed-stats-" + i + "-", ".xes").toFile();
+            try {
+                Files.write(file.toPath(), cases[i].getBytes(StandardCharsets.UTF_8));
+                XLog unpacked = new LogLoader(null, false).loadLog(file);
+                XLog packed = new LogLoader(null, true).loadLog(file);
+                assertFalse(unpacked instanceof PackedLogAccess);
+                assertTrue(packed instanceof PackedLogAccess);
+
+                LogReplayStatistics expected = LogReplayStatistics.forLog(unpacked, classifier);
+                LogReplayStatistics actual = LogReplayStatistics.forLog(packed, classifier);
+
+                assertEquals("variants case " + i, expected.variants(), actual.variants());
+                assertEquals("prefixNodes case " + i, expected.prefixNodeCount(), actual.prefixNodeCount());
+                assertEquals("class count case " + i, expected.eventClasses().size(), actual.eventClasses().size());
+                for (XEventClass ec : expected.eventClasses().getClasses()) {
+                    XEventClass actualEc = actual.eventClasses().getByIdentity(ec.getId());
+                    assertNotNull("missing class " + ec.getId(), actualEc);
+                    assertEquals("size for '" + ec.getId() + "' case " + i, ec.size(), actualEc.size());
+                    assertEquals("index for '" + ec.getId() + "' case " + i, ec.getIndex(), actualEc.getIndex());
+                }
+                assertEquals("empty class size case " + i,
+                    expectedEmptySizes[i], actual.eventClasses().getByIdentity("").size());
+            } finally {
+                file.delete();
+            }
+        }
     }
 
     @Test public void fitnessResetsCountsAndActivationsAcrossWeightedVariants() {

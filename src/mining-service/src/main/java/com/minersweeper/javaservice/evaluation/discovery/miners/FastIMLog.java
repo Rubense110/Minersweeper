@@ -164,8 +164,7 @@ final class FastIMLog implements IMLog {
 
             if (xLog instanceof PackedLogAccess
                     && classifier.getClass() == XEventNameClassifier.class
-                    && lifeCycleClassifier.getClass() == LifeCycleClassifier.class
-                    && !trackReliability) {
+                    && lifeCycleClassifier.getClass() == LifeCycleClassifier.class) {
                 PackedLogAccess packed = (PackedLogAccess) xLog;
                 int[] packedToIm = new int[packed.activityCount()];
                 Arrays.fill(packedToIm, -1);
@@ -196,12 +195,11 @@ final class FastIMLog implements IMLog {
                                 packedToIm[pid] = actIdx;
                             }
                         } else {
-                            String activity = classifier.getClassIdentity(xLog.get(t).get(e));
-                            actIdx = a2i.putIfAbsent(activity, numActs);
+                            actIdx = a2i.putIfAbsent("", numActs);
                             if (actIdx == -1) {
                                 actIdx = numActs++;
                                 if (actIdx == i2a.length) i2a = Arrays.copyOf(i2a, i2a.length * 2);
-                                i2a[actIdx] = activity;
+                                i2a[actIdx] = "";
                             }
                         }
                         int lcOrd = packed.eventLifecycleOrdinal(t, e);
@@ -214,6 +212,13 @@ final class FastIMLog implements IMLog {
                     }
                     this.baseTraces[t] = row;
                     this.baseLens[t] = len;
+                    if (trackReliability) {
+                        XTrace trace = xLog.get(t);
+                        Boolean startComplete = IMLogStartEndComplete.getBooleanAttrFromTrace(trace, "startReliable");
+                        this.baseStartRel[t] = startComplete == null || startComplete.booleanValue();
+                        Boolean endComplete = IMLogStartEndComplete.getBooleanAttrFromTrace(trace, "endReliable");
+                        this.baseEndRel[t] = endComplete == null || endComplete.booleanValue();
+                    }
                 }
             } else for (int t = 0; t < n; t++) {
                 ExecutionChecks.check();

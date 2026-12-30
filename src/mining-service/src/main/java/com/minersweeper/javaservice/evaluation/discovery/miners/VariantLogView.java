@@ -38,7 +38,9 @@ final class VariantLogView {
             int actCount = packed.activityCount();
             int[] packedToClass = new int[actCount];
             Arrays.fill(packedToClass, -1);
-            int[] freq = new int[actCount];
+            int[] classFreq = new int[actCount + 1];
+            XEventClass[] byClassIdx = new XEventClass[actCount + 1];
+            int emptyClass = -1;
             int traceCount = packed.traceCount();
             for (int ti = 0; ti < traceCount; ti++) {
                 ExecutionChecks.check();
@@ -48,27 +50,34 @@ final class VariantLogView {
                 for (int e = 0; e < len; e++) {
                     if ((e & 255) == 0) ExecutionChecks.check();
                     int pid = packed.eventActivityId(ti, e);
+                    int idx;
                     if (pid >= 0) {
-                        int idx = packedToClass[pid];
+                        idx = packedToClass[pid];
                         if (idx < 0) {
                             String name = packed.activityName(pid);
-                            eventClasses.register(name);
-                            idx = eventClasses.getByIdentity(name).getIndex();
+                            if (name.isEmpty() && emptyClass >= 0) {
+                                idx = emptyClass;
+                            } else {
+                                eventClasses.register(name);
+                                XEventClass activity = eventClasses.getByIdentity(name);
+                                idx = activity.getIndex();
+                                byClassIdx[idx] = activity;
+                                if (name.isEmpty()) emptyClass = idx;
+                            }
                             packedToClass[pid] = idx;
                         }
-                        freq[pid]++;
-                        seq[e] = idx;
                     } else {
-                        String id = classifier.getClassIdentity(log.get(ti).get(e));
-                        XEventClass activity = eventClasses.getByIdentity(id);
-                        if (activity == null) {
-                            eventClasses.register(id);
-                            activity = eventClasses.getByIdentity(id);
-                        } else {
-                            activity.incrementSize();
+                        idx = emptyClass;
+                        if (idx < 0) {
+                            eventClasses.register("");
+                            XEventClass activity = eventClasses.getByIdentity("");
+                            idx = activity.getIndex();
+                            byClassIdx[idx] = activity;
+                            emptyClass = idx;
                         }
-                        seq[e] = activity.getIndex();
                     }
+                    classFreq[idx]++;
+                    seq[e] = idx;
                 }
                 IntSeq key = new IntSeq(seq);
                 Integer index = variants.get(key);
@@ -80,9 +89,9 @@ final class VariantLogView {
                 counts[index]++;
                 traceVariants[t++] = index;
             }
-            for (int pid = 0; pid < actCount; pid++) {
-                if (freq[pid] > 0) {
-                    eventClasses.getByIdentity(packed.activityName(pid)).setSize(freq[pid]);
+            for (int idx = 0; idx < eventClasses.size(); idx++) {
+                if (byClassIdx[idx] != null) {
+                    byClassIdx[idx].setSize(classFreq[idx]);
                 }
             }
         } else for (XTrace trace : log) {

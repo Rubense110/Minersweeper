@@ -1,8 +1,14 @@
 package com.minersweeper.javaservice.evaluation.discovery.miners;
 
 import com.minersweeper.javaservice.evaluation.ManagedCLIContext;
+import com.minersweeper.javaservice.evaluation.io.LogLoader;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Random;
+import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClasses;
 import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.factory.XFactory;
@@ -243,6 +249,179 @@ public class FastHeuristicsMinerParityTest {
                 ).semanticHash();
                 Assert.assertEquals(expectedHash, actualHash);
             }
+        }
+    }
+
+    @Test
+    public void packedVariantLogViewMatchesUnpackedWithMissingAndEmptyActivityNames() throws Exception {
+        String[] cases = new String[] {
+            "<log><trace><event/><event><string key='concept:name' value='A'/></event><event/></trace>"
+                + "<trace><event><string key='concept:name' value='B'/></event></trace></log>",
+            "<log><trace><event/><event><string key='concept:name' value=''/></event><event/></trace>"
+                + "<trace><event><string key='concept:name' value='A'/></event></trace></log>",
+            "<log><trace><event><string key='concept:name' value=''/></event><event/>"
+                + "<event><string key='concept:name' value=''/></event></trace>"
+                + "<trace><event><string key='concept:name' value='A'/></event></trace></log>"
+        };
+        int[] expectedEmptySizes = new int[] { 2, 3, 3 };
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        for (int i = 0; i < cases.length; i++) {
+            File file = Files.createTempFile("packed-variant-" + i + "-", ".xes").toFile();
+            try {
+                Files.write(file.toPath(), cases[i].getBytes(StandardCharsets.UTF_8));
+                XLog unpacked = new LogLoader(null, false).loadLog(file);
+                XLog packed = new LogLoader(null, true).loadLog(file);
+                Assert.assertFalse(unpacked instanceof PackedLogAccess);
+                Assert.assertTrue(packed instanceof PackedLogAccess);
+
+                VariantLogView expected = VariantLogView.build(unpacked, classifier);
+                VariantLogView actual = VariantLogView.build(packed, classifier);
+
+                Assert.assertEquals("totalEvents case " + i, expected.totalEvents, actual.totalEvents);
+                Assert.assertArrayEquals("traceVariants case " + i, expected.traceVariants, actual.traceVariants);
+                Assert.assertArrayEquals("variantCounts case " + i, expected.variantCounts, actual.variantCounts);
+                Assert.assertEquals("variant count case " + i, expected.variantSequences.length, actual.variantSequences.length);
+                for (int v = 0; v < expected.variantSequences.length; v++) {
+                    Assert.assertArrayEquals("variant " + v + " case " + i,
+                        expected.variantSequences[v], actual.variantSequences[v]);
+                }
+                Assert.assertEquals("class count case " + i, expected.eventClasses.size(), actual.eventClasses.size());
+                for (XEventClass ec : expected.eventClasses.getClasses()) {
+                    XEventClass actualEc = actual.eventClasses.getByIdentity(ec.getId());
+                    Assert.assertNotNull(actualEc);
+                    Assert.assertEquals("size for '" + ec.getId() + "' case " + i, ec.size(), actualEc.size());
+                    Assert.assertEquals("index for '" + ec.getId() + "' case " + i, ec.getIndex(), actualEc.getIndex());
+                }
+                Assert.assertEquals("empty class size case " + i,
+                    expectedEmptySizes[i], actual.eventClasses.getByIdentity("").size());
+            } finally {
+                file.delete();
+            }
+        }
+    }
+
+    @Test
+    public void matchesHeuristicsMinerAbove64ActivitiesFallback() throws Exception {
+        Assume.assumeTrue("Colt runtime jar required for HeuristicsMiner parity test", hasColt());
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XLog log = factory.createLog();
+        log.getClassifiers().add(new XEventNameClassifier());
+        // 66 distinct activities arranged in 11 disjoint chains of 6 activities (repeated 3x each)
+        // so numEvents > Long.SIZE (64) exercises the ImprovedContinuousSemantics fallback cleanly.
+        for (int chain = 0; chain < 11; chain++) {
+            for (int rep = 0; rep < 3; rep++) {
+                XTrace trace = factory.createTrace();
+                trace.getAttributes().put("concept:name",
+                    factory.createAttributeLiteral("concept:name", "c_" + chain + "_" + rep, null));
+                for (int step = 0; step < 6; step++) {
+                    XEvent ev = factory.createEvent();
+                    String name = String.format("Act_%02d", chain * 6 + step);
+                    ev.getAttributes().put("concept:name", factory.createAttributeLiteral("concept:name", name, null));
+                    trace.add(ev);
+                }
+                log.add(trace);
+            }
+        }
+
+        try (ManagedCLIContext managed = new ManagedCLIContext()) {
+            PluginContext ctx = managed.plugin();
+            HeuristicsMinerSettings settings = new HeuristicsMinerSettings();
+            settings.setClassifier(new XEventNameClassifier());
+            for (boolean flexible : new boolean[] { false, true }) {
+                HeuristicsNet expectedHn = flexible
+                    ? FlexibleHeuristicsMinerPlugin.run(ctx, log, settings)
+                    : new HeuristicsMiner(ctx, log, settings).mine();
+                HeuristicsNet actualHn = FastHeuristicsMiner.run(ctx, log, settings, flexible);
+
+                Assert.assertEquals("fitness flexible=" + flexible, expectedHn.getFitness(), actualHn.getFitness(), 0.0);
+                Assert.assertArrayEquals("firing flexible=" + flexible,
+                    expectedHn.getActivitiesActualFiring(), actualHn.getActivitiesActualFiring());
+
+                Object[] expectedConv = HeuristicsNetToPetriNetConverter.converter(ctx, expectedHn);
+                Petrinet expectedNet = (Petrinet) expectedConv[0];
+                Marking expectedInit = (Marking) expectedConv[1];
+                HeuristicsFinalMarkingPolicy.Result expectedFin =
+                    new HeuristicsFinalMarkingPolicy().choose(expectedNet, expectedInit, log);
+                String expectedHash = new CanonicalNetOrder(
+                    expectedNet, expectedInit, expectedFin.finalMarkings
+                ).semanticHash();
+
+                Object[] actualConv = HeuristicsNetToPetriNetConverter.converter(ctx, actualHn);
+                Petrinet actualNet = (Petrinet) actualConv[0];
+                Marking actualInit = (Marking) actualConv[1];
+                HeuristicsFinalMarkingPolicy.Result actualFin =
+                    new HeuristicsFinalMarkingPolicy().choose(actualNet, actualInit, log);
+                String actualHash = new CanonicalNetOrder(
+                    actualNet, actualInit, actualFin.finalMarkings
+                ).semanticHash();
+                Assert.assertEquals("semantic hash flexible=" + flexible, expectedHash, actualHash);
+            }
+        }
+    }
+
+    @Test
+    public void preservesSeededReplayWhenOverlappingAndOrGroupsCollapseToCountZero() throws Exception {
+        Assume.assumeTrue("Colt runtime jar required for replay", hasColt());
+        XFactory factory = XFactoryRegistry.instance().currentDefault();
+        XLog log = factory.createLog();
+        XEventNameClassifier classifier = new XEventNameClassifier();
+        log.getClassifiers().add(classifier);
+        String[][] sequences = new String[][] {
+            {"A", "B", "C", "D"},
+            {"A", "B", "C", "D"},
+            {"A", "B", "D"},
+            {"B", "C", "D"}
+        };
+        for (int t = 0; t < sequences.length; t++) {
+            XTrace trace = factory.createTrace();
+            trace.getAttributes().put("concept:name", factory.createAttributeLiteral("concept:name", "t" + t, null));
+            for (String act : sequences[t]) {
+                XEvent ev = factory.createEvent();
+                ev.getAttributes().put("concept:name", factory.createAttributeLiteral("concept:name", act, null));
+                trace.add(ev);
+            }
+            log.add(trace);
+        }
+
+        VariantLogView view = VariantLogView.build(log, classifier);
+        HeuristicsNet net = new HeuristicsNetImpl(new ActivitiesMappingStructures(view.eventClasses));
+        int n = view.eventClasses.size();
+        Assert.assertEquals(4, n);
+        // Indices after harmonizeIndices: 0=A, 1=B, 2=C, 3=D.
+        // A, B, C each output to D; D has overlapping AND-of-OR input groups {{0,1}, {0,2}, {1,2}}.
+        // Choosing any member of {0,1} excludes all of {0,1,2}, leaving {1,2} (or {0,2}) with live == 0 -> count == 0.
+        HNSet outToD = new HNSet();
+        HNSubSet dOnly = new HNSubSet();
+        dOnly.add(3);
+        outToD.add(dOnly);
+        for (int a = 0; a < 3; a++) {
+            net.setInputSet(a, new HNSet());
+            net.setOutputSet(a, outToD);
+        }
+        HNSet dInputs = new HNSet();
+        dInputs.add(choiceOf(0, 1));
+        dInputs.add(choiceOf(0, 2));
+        dInputs.add(choiceOf(1, 2));
+        net.setInputSet(3, dInputs);
+        net.setOutputSet(3, new HNSet());
+        net.setStartActivities(choiceOf(0, 0));
+        net.setEndActivities(choiceOf(3, 3));
+
+        new ImprovedContinuousSemantics(XLogInfoFactory.createLogInfo(log, classifier))
+            .calculate(new HeuristicsNet[] {net});
+        int[] expectedFiring = net.getActivitiesActualFiring().clone();
+        double expectedFitness = net.getFitness();
+        java.lang.reflect.Method arcs = HeuristicsNet.class.getMethod("getArcUsage");
+        Object usage = arcs.invoke(net);
+        java.lang.reflect.Method array = usage.getClass().getMethod("toArray");
+        double[][] expectedArcs = (double[][]) array.invoke(usage);
+
+        new FastImprovedContinuousSemantics(net, n).calculate(view);
+        Assert.assertArrayEquals(expectedFiring, net.getActivitiesActualFiring());
+        Assert.assertEquals(expectedFitness, net.getFitness(), 0.0);
+        double[][] actualArcs = (double[][]) array.invoke(arcs.invoke(net));
+        for (int i = 0; i < n; i++) {
+            Assert.assertArrayEquals("arc row " + i, expectedArcs[i], actualArcs[i], 0.0);
         }
     }
 }

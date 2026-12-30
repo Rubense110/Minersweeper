@@ -49,37 +49,51 @@ public final class LogReplayStatistics {
             int actCount = packed.activityCount();
             int[] packedToSymbol = new int[actCount];
             Arrays.fill(packedToSymbol, -1);
-            int[] freq = new int[actCount];
+            int[] symFreq = new int[actCount + 1];
+            int emptySymbol = -1;
             int traceCount = packed.traceCount();
             for (int t = 0; t < traceCount; t++) {
                 ExecutionChecks.check();
                 int len = packed.eventCount(t);
                 int[] sequence = new int[len];
-                int size = 0;
                 for (int e = 0; e < len; e++) {
                     if ((e & 255) == 0) ExecutionChecks.check();
                     int id = packed.eventActivityId(t, e);
-                    if (id < 0) continue;
-                    int sym = packedToSymbol[id];
-                    if (sym < 0) {
-                        String name = packed.activityName(id);
-                        sym = symbols.size();
-                        symbols.put(name, sym);
-                        packedToSymbol[id] = sym;
-                        eventClasses.register(name);
+                    int sym;
+                    if (id < 0) {
+                        sym = emptySymbol;
+                        if (sym < 0) {
+                            sym = symbols.size();
+                            symbols.put("", sym);
+                            eventClasses.register("");
+                            emptySymbol = sym;
+                        }
+                    } else {
+                        sym = packedToSymbol[id];
+                        if (sym < 0) {
+                            String name = packed.activityName(id);
+                            if (name.isEmpty() && emptySymbol >= 0) {
+                                sym = emptySymbol;
+                            } else {
+                                sym = symbols.size();
+                                symbols.put(name, sym);
+                                eventClasses.register(name);
+                                if (name.isEmpty()) emptySymbol = sym;
+                            }
+                            packedToSymbol[id] = sym;
+                        }
                     }
-                    freq[id]++;
-                    sequence[size++] = sym;
+                    symFreq[sym]++;
+                    sequence[e] = sym;
                 }
-                IntSequence key = new IntSequence(size == sequence.length ? sequence : Arrays.copyOf(sequence, size));
+                IntSequence key = new IntSequence(sequence);
                 Integer previous = counts.get(key);
                 counts.put(key, previous == null ? 1 : previous + 1);
             }
-            for (int id = 0; id < actCount; id++) {
-                if (freq[id] > 0) {
-                    XEventClass ec = eventClasses.getByIdentity(packed.activityName(id));
-                    if (ec != null) ec.setSize(freq[id]);
-                }
+            for (Map.Entry<String, Integer> entry : symbols.entrySet()) {
+                int sym = entry.getValue().intValue();
+                XEventClass ec = eventClasses.getByIdentity(entry.getKey());
+                if (ec != null) ec.setSize(symFreq[sym]);
             }
         } else if (log != null) for (XTrace trace : log) {
             ExecutionChecks.check();

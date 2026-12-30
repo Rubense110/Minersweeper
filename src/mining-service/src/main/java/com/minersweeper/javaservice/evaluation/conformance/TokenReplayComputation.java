@@ -85,51 +85,68 @@ public class TokenReplayComputation {
         }
         long tokenReplayStartNs = TimingTrace.nowNs();
 
-        // Custom engines can override the public variant source.
+        // Custom engines can override the public variant source or trace replay.
         boolean indexed = engine.getClass() == TokenReplayEngine.class;
         LogReplayStatistics statistics = indexed ? engine.statistics(log) : null;
         int[][] candidates = indexed ? engine.candidates(statistics) : null;
         Iterator<Map.Entry<List<String>, Integer>> custom = indexed ? null
             : engine.variantsByActivitySequence(log).entrySet().iterator();
-        TokenReplayEngine.IntTraceReplay[] buffers = new TokenReplayEngine.IntTraceReplay[finalEngines.size()];
-        for (int i = 0; i < buffers.length; i++) buffers[i] = finalEngines.get(i).fitnessBuffer();
+        TokenReplayEngine.IntTraceReplay[] buffers = indexed
+            ? new TokenReplayEngine.IntTraceReplay[finalEngines.size()] : null;
+        if (indexed) {
+            for (int i = 0; i < buffers.length; i++) buffers[i] = finalEngines.get(i).fitnessBuffer();
+        }
         CompiledReplayNet compiled = engine.compiled;
         int numTransitions = compiled.numTransitions;
-        int[] totalActivations = new int[numTransitions];
+        int[] totalActivations = indexed ? new int[numTransitions] : null;
+        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
         TokenReplayEngine.Counts totals = new TokenReplayEngine.Counts();
         long fitTraces = 0L;
 
         for (int variant = 0; indexed ? variant < statistics.variantCounts.length : custom.hasNext(); variant++) {
             ExecutionChecks.check();
-            TokenReplayEngine.IntTraceReplay traceReplay;
-            int multiplicity;
             if (indexed) {
-                traceReplay = bestReplayInt(statistics.variantActivityIds[variant], candidates, buffers);
-                multiplicity = statistics.variantCounts[variant];
+                TokenReplayEngine.IntTraceReplay traceReplay =
+                    bestReplayInt(statistics.variantActivityIds[variant], candidates, buffers);
+                int multiplicity = statistics.variantCounts[variant];
+                totals.add(traceReplay.counts, multiplicity);
+                if (traceReplay.fit) {
+                    fitTraces += multiplicity;
+                }
+                int[] traceActs = traceReplay.activations;
+                if (traceActs != null) {
+                    for (int t = 0; t < numTransitions; t++) {
+                        int count = traceActs[t];
+                        if (count > 0) {
+                            totalActivations[t] += count * multiplicity;
+                        }
+                    }
+                }
             } else {
                 Map.Entry<List<String>, Integer> entry = custom.next();
-                traceReplay = engine.replayFitnessTraceInt(entry.getKey());
-                multiplicity = entry.getValue();
-            }
-            totals.add(traceReplay.counts, multiplicity);
-            if (traceReplay.fit) {
-                fitTraces += multiplicity;
-            }
-            int[] traceActs = traceReplay.activations;
-            if (traceActs != null) {
-                for (int t = 0; t < numTransitions; t++) {
-                    int count = traceActs[t];
-                    if (count > 0) {
-                        totalActivations[t] += count * multiplicity;
+                int multiplicity = entry.getValue();
+                TokenReplayEngine.TraceReplay traceReplay = engine.replayFitnessTrace(entry.getKey());
+                totals.add(traceReplay.counts(), multiplicity);
+                if (traceReplay.fit()) {
+                    fitTraces += multiplicity;
+                }
+                Map<Transition, Integer> traceActs = traceReplay.activations();
+                if (traceActs != null) {
+                    for (Map.Entry<Transition, Integer> act : traceActs.entrySet()) {
+                        Integer count = act.getValue();
+                        if (count != null && count.intValue() > 0) {
+                            TokenReplayEngine.addActivation(activations, act.getKey(), count.intValue() * multiplicity);
+                        }
                     }
                 }
             }
         }
 
-        Map<Transition, Integer> activations = new LinkedHashMap<Transition, Integer>();
-        for (int t = 0; t < numTransitions; t++) {
-            if (totalActivations[t] > 0) {
-                activations.put(compiled.transitionArray[t], Integer.valueOf(totalActivations[t]));
+        if (indexed) {
+            for (int t = 0; t < numTransitions; t++) {
+                if (totalActivations[t] > 0) {
+                    activations.put(compiled.transitionArray[t], Integer.valueOf(totalActivations[t]));
+                }
             }
         }
 

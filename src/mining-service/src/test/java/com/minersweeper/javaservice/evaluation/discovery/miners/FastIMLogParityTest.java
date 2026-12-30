@@ -1,6 +1,11 @@
 package com.minersweeper.javaservice.evaluation.discovery.miners;
 
+import com.minersweeper.javaservice.evaluation.io.LogLoader;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import com.minersweeper.javaservice.evaluation.reproducibility.CanonicalNetOrder;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -220,6 +225,79 @@ public class FastIMLogParityTest {
             traces.add(activities);
         }
         return traces;
+    }
+
+    @Test
+    public void packedFastIMLogAndPartialTracesMatchUnpackedWithMissingEmptyAndReliability() throws Exception {
+        String xml = "<log>"
+            + "<trace>"
+            + "  <boolean key='startReliable' value='false'/>"
+            + "  <boolean key='endReliable' value='true'/>"
+            + "  <event/>"
+            + "  <event><string key='concept:name' value=''/><string key='lifecycle:transition' value='start'/></event>"
+            + "  <event><string key='concept:name' value=''/><string key='lifecycle:transition' value='complete'/></event>"
+            + "  <event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='complete'/></event>"
+            + "  <event><string key='concept:name' value='B'/><string key='lifecycle:transition' value='schedule'/></event>"
+            + "</trace>"
+            + "<trace>"
+            + "  <boolean key='startReliable' value='true'/>"
+            + "  <boolean key='endReliable' value='false'/>"
+            + "  <event><string key='concept:name' value=''/></event>"
+            + "  <event/>"
+            + "  <event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='start'/></event>"
+            + "  <event><string key='concept:name' value='A'/><string key='lifecycle:transition' value='complete'/></event>"
+            + "</trace>"
+            + "<trace/>"
+            + "<trace>"
+            + "  <boolean key='startReliable' value='false'/>"
+            + "  <boolean key='endReliable' value='false'/>"
+            + "  <event><string key='concept:name' value='B'/><string key='lifecycle:transition' value='unknown'/></event>"
+            + "  <event/>"
+            + "</trace>"
+            + "</log>";
+        File file = Files.createTempFile("packed-imlog-", ".xes").toFile();
+        try {
+            Files.write(file.toPath(), xml.getBytes(StandardCharsets.UTF_8));
+            XLog unpacked = new LogLoader(null, false).loadLog(file);
+            XLog packed = new LogLoader(null, true).loadLog(file);
+            Assert.assertFalse(unpacked instanceof PackedLogAccess);
+            Assert.assertTrue(packed instanceof PackedLogAccess);
+
+            XEventClassifier classifier = new XEventNameClassifier();
+            XLifeCycleClassifier lc = new LifeCycleClassifier();
+
+            // Regular FastIMLog parity
+            IMLog refIm = new IMLogImpl(unpacked, classifier, lc);
+            FastIMLog fastUnpacked = new FastIMLog(unpacked, classifier, lc);
+            FastIMLog fastPacked = new FastIMLog(packed, classifier, lc);
+            Assert.assertArrayEquals(refIm.getActivities(), fastPacked.getActivities());
+            Assert.assertArrayEquals(fastUnpacked.getActivities(), fastPacked.getActivities());
+            Assert.assertEquals(traces(refIm), traces(fastPacked));
+            Assert.assertEquals(fastUnpacked.toString(), fastPacked.toString());
+
+            // PartialTraces packed fast path parity (including startReliable / endReliable)
+            IMLogImplPartialTraces refPt = new IMLogImplPartialTraces(unpacked, classifier, lc);
+            FastIMLogPartialTraces fastPtUnpacked = new FastIMLogPartialTraces(unpacked, classifier, lc);
+            FastIMLogPartialTraces fastPtPacked = new FastIMLogPartialTraces(packed, classifier, lc);
+            Assert.assertArrayEquals(refPt.getActivities(), fastPtPacked.getActivities());
+            Assert.assertEquals(refPt.size(), fastPtPacked.size());
+            Assert.assertEquals(traces(refPt), traces(fastPtPacked));
+            Assert.assertEquals(fastPtUnpacked.toString(), fastPtPacked.toString());
+            for (int t = 0; t < refPt.size(); t++) {
+                Assert.assertEquals("startReliable trace " + t, refPt.isStartReliable(t), fastPtPacked.isStartReliable(t));
+                Assert.assertEquals("endReliable trace " + t, refPt.isEndReliable(t), fastPtPacked.isEndReliable(t));
+            }
+
+            // End-to-end partial-trace mining parity on packed vs unpacked
+            MiningParametersAbstract params = (MiningParametersAbstract) InductiveMinerDiscoverer.createInductiveParams("IMpt");
+            params.setClassifier(classifier);
+            params.setUseMultithreading(false);
+            AcceptingPetriNet netUnpacked = InductiveMinerPlugin.minePetriNet(fastPtUnpacked, params, NEVER_CANCELLED);
+            AcceptingPetriNet netPacked = InductiveMinerPlugin.minePetriNet(fastPtPacked, params, NEVER_CANCELLED);
+            Assert.assertEquals(semanticHash(netUnpacked), semanticHash(netPacked));
+        } finally {
+            file.delete();
+        }
     }
 
     @Test

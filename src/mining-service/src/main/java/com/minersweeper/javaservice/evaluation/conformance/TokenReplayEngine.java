@@ -218,7 +218,10 @@ public class TokenReplayEngine {
 
         ensureVisibleTransitionIndex();
         Set<String> activities = new LinkedHashSet<String>();
-        collectEnabled(sourceMarking, t -> activities.add(activityByVisibleTransitionId[t]));
+        collectEnabled(sourceMarking, t -> {
+            String activity = activityByVisibleTransitionId[t];
+            if (activity != null) activities.add(activity);
+        });
         Set<String> immutable = Collections.unmodifiableSet(activities);
         long bytes = probe.estimatedBytes() + 96L + 48L * immutable.size();
         if (bytes <= MAX_CACHE_BYTES) {
@@ -294,10 +297,13 @@ public class TokenReplayEngine {
         EnabledLabels(LogReplayStatistics statistics) {
             ensureVisibleTransitionIndex();
             Map<String, Integer> ids = new HashMap<>(statistics.normalizedLabels);
+            Arrays.fill(labels, -1);
             for (int t = 0; t < labels.length; t++) {
                 ExecutionChecks.check();
                 if (compiled.invisible[t]) continue;
-                String label = LogReplayStatistics.normalize(activityByVisibleTransitionId[t]);
+                String raw = activityByVisibleTransitionId[t];
+                if (raw == null) continue;
+                String label = LogReplayStatistics.normalize(raw);
                 labels[t] = ids.computeIfAbsent(label, ignored -> ids.size());
             }
             words = (ids.size() + 63) >>> 6;
@@ -306,6 +312,7 @@ public class TokenReplayEngine {
 
         @Override public void accept(int transition) {
             int id = labels[transition];
+            if (id < 0) return;
             bits[id >>> 6] |= 1L << id;
         }
 
@@ -733,6 +740,9 @@ public class TokenReplayEngine {
             }
             String activity = resolveActivity(compiled.transitionArray[t]);
             activityByVisibleTransitionId[t] = activity;
+            if (activity == null) {
+                continue;
+            }
             addTransitionIndex(byAct, activity, t);
             if (activity.endsWith("+complete")) {
                 addTransitionIndex(byAct, activity.substring(0, activity.length() - "+complete".length()), t);
