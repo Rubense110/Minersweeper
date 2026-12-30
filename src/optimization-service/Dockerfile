@@ -9,6 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     graphviz \
     libpq-dev \
     gcc \
+    libexpat1-dev \
+    make \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir -r /app/src/optimization-service/requirements.txt
@@ -19,6 +21,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app/src/optimization-service/src
 
 WORKDIR /app/src/optimization-service
+RUN make -B native
 
 ENV OPTIMIZATION_HOST=0.0.0.0
 ENV OPTIMIZATION_PORT=8080

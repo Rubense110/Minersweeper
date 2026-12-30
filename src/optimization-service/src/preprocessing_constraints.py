@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 import xml.etree.ElementTree as ET
 
+import _native
+
 
 class _VariantCounter:
     def __init__(self):
@@ -92,11 +94,21 @@ def _read_xes_profile(
     path: Path, identity: tuple[int, int, int, int, int],
 ) -> XesProfile:
     counter = _VariantCounter()
-    parser = ET.XMLParser(target=counter)
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         if _file_identity(os.fstat(stream.fileno())) != identity:
             raise OSError(f"XES changed before reading variant bounds: {path}")
+        if _native.lib and stream.seekable():
+            counts = _native.profile(stream, digest)
+            if _file_identity(os.fstat(stream.fileno())) != identity:
+                raise OSError(f"XES changed while reading variant bounds: {path}")
+            if counts is not None:
+                counter.total_events, counter.trace_count, counter.total_traces, counter.top_variant_count = counts
+                return XesProfile(digest.hexdigest(), counter.close(), identity[2],
+                                  counter.total_events, counter.trace_count)
+            stream.seek(0)
+            digest = hashlib.sha256()
+        parser = ET.XMLParser(target=counter)
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
             parser.feed(chunk)

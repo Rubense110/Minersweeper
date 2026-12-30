@@ -1,6 +1,6 @@
 """Yin Yang appendix definitions on directed sequence-flow multigraphs.
 
-No production imports. Edge identity matters; shortest paths have unit length.
+Edge identity matters; shortest paths have unit length.
 
 Ported from docs/estudios/yinyang-bpmn-20261105/metrics.py. Definitions: appendix
 of Automatic learning of interpretable rules to assess process model familiarity
@@ -8,6 +8,8 @@ of Automatic learning of interpretable rules to assess process model familiarity
 """
 from collections import deque
 from fractions import Fraction
+
+import _native
 
 
 def adjacency(nodes, edges):
@@ -26,6 +28,11 @@ def elc_distance_identity(nodes, edges):
     Unreachable pairs contribute zero, s=t contributes zero. No pair normalization.
     """
     if not edges:raise ValueError('ELC undefined for an edgeless graph')
+    if _native.lib and isinstance(nodes, (list, tuple, range, set, frozenset, dict)):
+        result = _native.distances(nodes, edges)
+        if result is not None:
+            total, reachable_pairs = result
+            return Fraction(total, len(edges)), total, reachable_pairs
     out=adjacency(nodes,edges);total=0;reachable_pairs=0
     for source in nodes:
         distance={source:0};queue=deque([source])

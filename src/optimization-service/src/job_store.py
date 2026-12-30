@@ -519,19 +519,17 @@ class JobStore:
             or_(Solution.evaluation_status.is_(None), Solution.evaluation_status != "error"),
         )
 
-    def _experiment_counts(self, session: Session, experiment_id: str) -> Dict[str, int]:
-        all_count = session.execute(
-            select(func.count(Solution.solution_id)).where(Solution.experiment_id == experiment_id)
-        ).scalar_one()
-        pareto_count = session.execute(
-            select(func.count(Solution.solution_id)).where(
-                Solution.experiment_id == experiment_id,
-                *self._pareto_sql_conditions(),
-            )
-        ).scalar_one()
+    def _experiment_counts(self, session: Session, experiment_id: str | None = None):
+        stmt = select(
+            Solution.experiment_id,
+            func.count(Solution.solution_id),
+            func.count(Solution.solution_id).filter(*self._pareto_sql_conditions()),
+        ).group_by(Solution.experiment_id)
+        if experiment_id is not None:
+            stmt = stmt.where(Solution.experiment_id == experiment_id)
         return {
-            "all_solutions": int(all_count),
-            "pareto_solutions": int(pareto_count),
+            key: {"all_solutions": total, "pareto_solutions": pareto}
+            for key, total, pareto in session.execute(stmt)
         }
 
     def list_experiments(self) -> List[Dict[str, Any]]:
@@ -539,10 +537,10 @@ class JobStore:
             experiments = session.execute(select(Experiment).order_by(Experiment.end_at.desc())).scalars().all()
 
             rows: List[Dict[str, Any]] = []
+            counts = self._experiment_counts(session)
             for experiment in experiments:
-                counts = self._experiment_counts(session, experiment.experiment_id)
                 payload = self._serialize_experiment(experiment)
-                payload["counts"] = counts
+                payload["counts"] = counts.get(experiment.experiment_id, {"all_solutions": 0, "pareto_solutions": 0})
                 rows.append(payload)
             return rows
 
@@ -552,7 +550,9 @@ class JobStore:
             if experiment is None:
                 raise KeyError(experiment_id)
 
-            counts = self._experiment_counts(session, experiment_id)
+            counts = self._experiment_counts(session, experiment_id).get(
+                experiment_id, {"all_solutions": 0, "pareto_solutions": 0}
+            )
             payload = self._serialize_experiment(experiment)
             payload["counts"] = counts
             snapshots = session.execute(

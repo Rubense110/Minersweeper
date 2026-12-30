@@ -34,6 +34,7 @@ class ProMServiceClient:
         log_sha256: Optional[str] = None,
         worker_heap_mib: Optional[int] = None,
     ):
+        self._transport = threading.local()
         self.base_url = base_url.rstrip("/")
         self.endpoint = endpoint
         self.timeout_seconds = timeout_seconds
@@ -48,6 +49,15 @@ class ProMServiceClient:
         self.cleanup_endpoint_template = cleanup_endpoint_template
         self.cancel_endpoint_template = cancel_endpoint_template
         self.cancel_evaluation_endpoint_template = cancel_evaluation_endpoint_template
+
+    def _session(self):
+        # Each worker issues one request at a time. Never share mutable session
+        # state across threads or carry response cookies to the next dispatch.
+        if not hasattr(self._transport, "session"):
+            self._transport.session = requests.Session()
+        session = self._transport.session
+        session.cookies.clear()
+        return session
 
     def configure_pool(self, execution_control=None) -> dict:
         """Negotiate transport budget and backpressure once before an app job starts."""
@@ -134,17 +144,18 @@ class ProMServiceClient:
         if self.excluded_miners:
             payload["excluded_miners"] = list(self.excluded_miners)
 
-        pipeline_text = json.dumps(pipeline or {}, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
-        LOGGER.info(
-            "evaluation dispatch experiment_id=%s log_path=%s metrics=%s pipeline=%s",
-            resolved_experiment_id,
-            log_path,
-            ",".join(service_metrics),
-            pipeline_text,
-        )
+        if LOGGER.isEnabledFor(logging.INFO):
+            pipeline_text = json.dumps(pipeline or {}, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+            LOGGER.info(
+                "evaluation dispatch experiment_id=%s log_path=%s metrics=%s pipeline=%s",
+                resolved_experiment_id,
+                log_path,
+                ",".join(service_metrics),
+                pipeline_text,
+            )
 
         try:
-            response = requests.post(
+            response = self._session().post(
                 f"{self.base_url}{self.endpoint}",
                 json=payload,
                 timeout=self.timeout_seconds,
@@ -194,7 +205,7 @@ class ProMServiceClient:
             "evaluation_ids": evaluation_ids,
             "include_pnml": include_pnml,
         }
-        response = requests.post(
+        response = self._session().post(
             f"{self.base_url}{self.artifacts_bulk_endpoint}",
             json=payload,
             timeout=self.timeout_seconds,
@@ -215,7 +226,7 @@ class ProMServiceClient:
             identifiers["request_id"] = str(request_id)
         endpoint = endpoint.format(**identifiers)
         timeout = min(float(self.timeout_seconds), 10.0) if evaluation else self.timeout_seconds
-        response = requests.post(f"{self.base_url}{endpoint}", timeout=timeout)
+        response = self._session().post(f"{self.base_url}{endpoint}", timeout=timeout)
         self._raise_for_status_with_details(response)
         return response.json()
 

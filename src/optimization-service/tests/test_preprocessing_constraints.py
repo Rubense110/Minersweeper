@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 
@@ -109,6 +110,10 @@ class PreprocessingConstraintsTest(unittest.TestCase):
             path.write_text(xes, encoding="utf-8")
             bounds = adjusted_bounds("variant_filter", "keep_threshold_vf", (0, 100), str(path))
             self.assertEqual(bounds, (67.0, 100))
+            fallback_path = path.with_suffix(".fallback")
+            fallback_path.write_text(xes, encoding="utf-8")
+            with patch("_native.lib", None):
+                self.assertEqual(read_xes_profile(str(fallback_path)).variant_minimum, 67)
 
     def test_variant_bounds_reject_truncated_xml_after_a_complete_trace(self):
         with tempfile.TemporaryDirectory() as tmp:

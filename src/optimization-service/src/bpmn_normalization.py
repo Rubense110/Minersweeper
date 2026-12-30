@@ -115,25 +115,36 @@ def normalize_converted_bpmn(graph):
     return {"mixed_gateways_split": mixed, "trivial_gateways_removed": removed}
 
 
-def structural_bpmn_metrics(graph):
+def sequence_graph(graph):
     """Measure the BPMN sequence-flow multigraph, including start/end events."""
     from pm4py.objects.bpmn.obj import BPMN
 
     nodes = list(graph.get_nodes())
+    ids = {node: i for i, node in enumerate(nodes)}
     edges = [
-        (flow.get_source(), flow.get_target())
+        (ids[flow.get_source()], ids[flow.get_target()])
         for flow in graph.get_flows()
         if isinstance(flow, BPMN.SequenceFlow)
     ]
     incoming = Counter(target for _, target in edges)
     outgoing = Counter(source for source, _ in edges)
     gateways = [node for node in nodes if isinstance(node, BPMN.Gateway)]
+    return nodes, ids, edges, incoming, outgoing, gateways
+
+
+def structural_bpmn_metrics(graph):
+    return structural_metrics_from_sequence(*sequence_graph(graph))
+
+
+def structural_metrics_from_sequence(nodes, ids, edges, incoming, outgoing, gateways):
+    from pm4py.objects.bpmn.obj import BPMN
+
     tasks = sum(1 for node in nodes if isinstance(node, BPMN.Task))
     degrees = []
     balance = Counter()
     mixed = violations = cardoso = 0
     for node in gateways:
-        ni, no = incoming[node], outgoing[node]
+        ni, no = incoming[ids[node]], outgoing[ids[node]]
         degrees.append(ni + no)
         balance[type(node)] += ni - no
         if ni > 1 and no > 1:

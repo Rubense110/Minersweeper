@@ -202,6 +202,21 @@ class FamiliarityTest(unittest.TestCase):
         self.assertNotIn('evaluation_error', result.attributes)
         self.assertEqual([], feasible_non_dominated([result]))
 
+    def test_cached_validation_binds_pnml_bytes_and_semantics(self):
+        evaluator = YinYangBPMNEvaluator()
+        artifact = original()
+        first = evaluator.evaluate_artifact(artifact)
+        with patch.object(evaluator, "_read_original", wraps=evaluator._read_original) as parse:
+            self.assertEqual(first, evaluator.evaluate_artifact(deepcopy(artifact)))
+            parse.assert_not_called()
+            other = original(fixtures.source(1, labels=("X", "B")))
+            for changed in (dict(artifact, pnml=other["pnml"]), dict(artifact, transitions=other["transitions"])):
+                with self.assertRaisesRegex(ValueError, "visible labels"):
+                    evaluator.evaluate_artifact(changed)
+            self.assertEqual(2, parse.call_count)
+            self.assertEqual(first, evaluator.evaluate_artifact(dict(artifact, pnml=artifact["pnml"] + " ")))
+            self.assertEqual(3, parse.call_count)
+
     def test_cache_key_includes_evaluator_version_and_version_is_pinned(self):
         with patch('familiarity.version', return_value='0'):
             with self.assertRaisesRegex(ValueError, '2.7.11.13'):

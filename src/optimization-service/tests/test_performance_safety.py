@@ -34,7 +34,7 @@ class PerformanceSafetyTest(unittest.TestCase):
         client = ProMServiceClient("http://service", experiment_id="exp")
         response = Mock()
         response.json.return_value = {"experiment_id": "exp", "request_id": "req", "termination_confirmed": True}
-        with patch("java_service_client.uuid.uuid4") as uuid, patch("java_service_client.requests.post", side_effect=requests.Timeout()), patch.object(client, "cancel_evaluation", return_value={"termination_confirmed": False}), patch("java_service_client.requests.get", return_value=response) as get:
+        with patch("java_service_client.uuid.uuid4") as uuid, patch("java_service_client.requests.Session.post", side_effect=requests.Timeout()), patch.object(client, "cancel_evaluation", return_value={"termination_confirmed": False}), patch("java_service_client.requests.get", return_value=response) as get:
             uuid.return_value.hex = "req"
             with self.assertRaises(requests.Timeout):
                 client.evaluate_pipeline("log.xes", {}, ["fitness"])

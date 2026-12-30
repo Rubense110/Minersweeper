@@ -31,6 +31,22 @@ def _solution(**overrides):
 
 
 class JobStoreRuntimeTest(unittest.TestCase):
+    def test_experiment_counts_are_batched_and_include_empty_experiments(self):
+        from sqlalchemy import event
+
+        store = JobStore("sqlite://")
+        self.addCleanup(store.engine.dispose)
+        for i in range(4):
+            store.save_completed_experiment(_experiment_data(str(i)), [_solution() for _ in range(i)])
+        statements = []
+        event.listen(store.engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+        rows = store.list_experiments()
+        self.assertEqual(2, len(statements))
+        self.assertEqual(4, len(rows))
+        for row in rows:
+            count = int(row["experiment_id"])
+            self.assertEqual({"all_solutions": count, "pareto_solutions": count}, row["counts"])
+
     def test_reopening_current_database_keeps_v3_inline_models_and_snapshots(self):
         from exploration_fixtures import source
         original = source(1, weight=2)

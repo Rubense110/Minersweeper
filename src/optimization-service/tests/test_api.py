@@ -97,6 +97,7 @@ class OptimizationApiTest(unittest.TestCase):
         response.json.return_value = limits
         response.raise_for_status.return_value = None
         with mock.patch("api.manager.JobStore"), mock.patch("api.manager.threading.Thread"), \
+             mock.patch("api.common._logical_cpu_count", return_value=4), \
              mock.patch("api.manager.requests.get", return_value=response):
             manager = OptimizationJobManager("http://prom:7070", "unused", 30)
             job = manager.submit({

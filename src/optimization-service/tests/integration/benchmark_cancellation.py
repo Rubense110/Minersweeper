@@ -59,7 +59,7 @@ def main():
         result["warmup_pipeline"] = warmup_pipeline
         result["warmup"] = client.evaluate_pipeline("/data/logs/" + LOGS[args.log], warmup_pipeline, METRICS)
         client.timeout_seconds = args.timeout
-        original_post = requests.post
+        original_post = client._session().post
         dispatched = []
 
         def recorded_post(url, **kwargs):
@@ -69,7 +69,7 @@ def main():
 
         before = time.monotonic()
         try:
-            with patch("java_service_client.requests.post", side_effect=recorded_post):
+            with patch("java_service_client.requests.Session.post", side_effect=recorded_post):
                 result["response"] = client.evaluate_pipeline("/data/logs/" + LOGS[args.log], fixed_candidates()[0][1], METRICS)
             result["outcome"] = "completed_before_timeout"
         except EvaluationTerminationUnconfirmed as error:

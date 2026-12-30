@@ -8,14 +8,14 @@ import hashlib
 from importlib.metadata import version
 import json
 import math
-from pathlib import Path
-import tempfile
+from io import BytesIO
 import threading
 
 from bpmn_normalization import (
     normalize_converted_bpmn,
     reject_silent_routing_cycles,
-    structural_bpmn_metrics,
+    sequence_graph,
+    structural_metrics_from_sequence,
 )
 from constraints import (
     contains_bpmn_metrics,
@@ -92,13 +92,8 @@ def compute_bpmn_metrics(net, initial, final, *, normalize=True, compute_elc=Tru
         if expected != actual_after:
             raise ValueError("BPMN normalization changed visible labels or their multiplicities")
 
-    nodes = list(graph.get_nodes())
-    ids = {node: i for i, node in enumerate(nodes)}
-    flows = [f for f in graph.get_flows() if isinstance(f, BPMN.SequenceFlow)]
-    edges = [(ids[f.get_source()], ids[f.get_target()]) for f in flows]
-    outgoing = Counter(a for a, _ in edges)
-    incoming = Counter(b for _, b in edges)
-    gateways = [n for n in nodes if isinstance(n, BPMN.Gateway)]
+    sequence = sequence_graph(graph)
+    nodes, ids, edges, incoming, outgoing, gateways = sequence
 
     if not normalize:
         for n in gateways:
@@ -111,11 +106,11 @@ def compute_bpmn_metrics(net, initial, final, *, normalize=True, compute_elc=Tru
                 corrections += 1
 
     complexity = cfc([(type(n).__name__, outgoing[ids[n]]) for n in gateways])
-    structural = structural_bpmn_metrics(graph)
+    structural = structural_metrics_from_sequence(*sequence)
     elc_fraction = None
     elc_float = None
     if compute_elc:
-        elc_fraction, _, _ = elc_distance_identity(list(range(len(nodes))), edges)
+        elc_fraction, _, _ = elc_distance_identity(range(len(nodes)), edges)
         elc_float = float(elc_fraction)
 
     metrics = {
@@ -175,9 +170,6 @@ class YinYangBPMNEvaluator:
             raise ValueError("Yin Yang BPMN requires exactly one initial token")
         if sum(e["tokens"] for e in prepared["final_marking"]) != 1:
             raise ValueError("Yin Yang BPMN requires exactly one final token in a single place")
-        # Validate the actual bytes even on a cache hit: metadata alone is not
-        # proof that the PNML parser preserved labels, edges and markings.
-        net, initial, final = self._read_original(artifact, prepared)
         # Hash native structure/semantics, never BPMN UUIDs, metrics, or log fitness.
         canonical = {
             "places": sorted(p["id"] for p in prepared["places"]),
@@ -189,10 +181,22 @@ class YinYangBPMNEvaluator:
             "compute_elc": bool(compute_elc),
         }
         key = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+        # Bind validation to both the prepared semantics and exact bytes.
+        # A structure hit alone cannot authorize a different PNML document.
+        pnml = prepared["original_pnml"].encode("utf-8")
+        digest = hashlib.sha256(pnml).digest()
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached and digest == cached[0]:
+                self._cache.move_to_end(key)
+                return deepcopy(cached[1])
+        net, initial, final = self._read_original(pnml, prepared)
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
-                return deepcopy(self._cache[key])
+                result = self._cache[key][1]
+                self._cache[key] = (digest, result)
+                return deepcopy(result)
             future = self._inflight.get(key)
             owner = future is None
             if owner:
@@ -203,7 +207,7 @@ class YinYangBPMNEvaluator:
             result = self._compute(net, initial, final, normalize=self.normalize, compute_elc=compute_elc)
             result["structure_cache_key"] = key
             with self._lock:
-                self._cache[key] = deepcopy(result)
+                self._cache[key] = (digest, result)
                 if len(self._cache) > self.cache_size:
                     self._cache.popitem(last=False)
             future.set_result(result)
@@ -216,13 +220,18 @@ class YinYangBPMNEvaluator:
                 self._inflight.pop(key, None)
 
     @staticmethod
-    def _read_original(artifact, prepared):
+    def _read_original(pnml, prepared):
         _ensure_pm4py_loaded()
-        import pm4py
-        with tempfile.TemporaryDirectory(prefix="minersweeper-yinyang-") as directory:
-            path = Path(directory) / "original.pnml"
-            path.write_text(artifact["pnml"], encoding="utf-8")
-            net, initial, final = pm4py.read_pnml(str(path), auto_guess_final_marking=False)
+        from lxml import etree, objectify
+        from pm4py.objects.petri_net.importer.variants.pnml import import_net_from_xml_object
+        from pm4py.util.constants import DEFAULT_ENCODING
+
+        # Mirror the pinned PM4Py file importer, including its encoding override.
+        parser = etree.XMLParser(remove_comments=True, encoding=DEFAULT_ENCODING)
+        root = objectify.parse(BytesIO(pnml), parser=parser).getroot()
+        net, initial, final = import_net_from_xml_object(
+            root, parameters={"auto_guess_final_marking": False, "encoding": DEFAULT_ENCODING}
+        )
         for marking, field in [(initial, "initial_marking"), (final, "final_marking")]:
             if {p.name: count for p, count in marking.items()} != {e["place_id"]: e["tokens"] for e in prepared[field]}:
                 raise ValueError("PM4Py did not preserve original markings")

@@ -55,7 +55,7 @@ class IsolatedEvaluationTest(unittest.TestCase):
         good.json.return_value = {'metrics': {'fitness': .8}, 'is_feasible': True, 'model_schema_version': 3, 'visible_transition_count': 1, 'constraint_violations': []}
         problem = PipelineOptimizationProblem('log', ['fitness'], ['fitness'], PipelineSearchSpace(), client.evaluate_pipeline, execution_control=control)
         a, b = problem.create_solution(), problem.create_solution()
-        with patch('java_service_client.requests.post', side_effect=[timeout, good]):
+        with patch('java_service_client.requests.Session.post', side_effect=[timeout, good]):
             problem.evaluate(a)
             control.raise_if_cancel_requested()
             problem.evaluate(b)
@@ -71,7 +71,7 @@ class IsolatedEvaluationTest(unittest.TestCase):
         response.raise_for_status.side_effect = requests.HTTPError('503', response=response)
         client = ProMServiceClient('http://service', experiment_id='exp')
         problem = PipelineOptimizationProblem('log', ['fitness'], ['fitness'], PipelineSearchSpace(), client.evaluate_pipeline, execution_control=control)
-        with patch('java_service_client.requests.post', return_value=response) as post:
+        with patch('java_service_client.requests.Session.post', return_value=response) as post:
             with self.assertRaises(EvaluationInfrastructureError):
                 problem.evaluate(problem.create_solution())
             with self.assertRaises(EvaluationInfrastructureError):

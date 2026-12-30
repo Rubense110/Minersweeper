@@ -11,10 +11,20 @@ from execution_control import JobCancelled
 
 class ProMServiceClientTest(unittest.TestCase):
     def setUp(self):
-        self.post = self.enterContext(patch("java_service_client.requests.post"))
+        self.post = self.enterContext(patch("java_service_client.requests.Session.post"))
         self.response = self.post.return_value
         self.response.raise_for_status.return_value = None
         self.client = ProMServiceClient("http://service", experiment_id="exp-1")
+
+    def test_session_reuse_is_worker_local_and_drops_cookies(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        first = self.client._session()
+        first.cookies.set("old", "session")
+        self.assertIs(first, self.client._session())
+        self.assertFalse(first.cookies)
+        with ThreadPoolExecutor(1) as pool:
+            self.assertIsNot(first, pool.submit(self.client._session).result())
 
     def _evaluate(self, metrics):
         return self.client.evaluate_pipeline("dummy.xes", {"miner": {}, "preprocessing": {}}, metrics)
