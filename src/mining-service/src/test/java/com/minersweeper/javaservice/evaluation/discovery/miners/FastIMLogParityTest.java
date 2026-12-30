@@ -43,7 +43,7 @@ public class FastIMLogParityTest {
         @Override public boolean isCancelled() { return false; }
     };
 
-    private static XLog randomLog(long seed, int traces, int alphabet, boolean partialFlags, boolean startComplete) {
+    static XLog randomLog(long seed, int traces, int alphabet, boolean partialFlags, boolean startComplete) {
         Random rng = new Random(seed);
         XFactory factory = XFactoryRegistry.instance().currentDefault();
         XConceptExtension xc = XConceptExtension.instance();
@@ -76,7 +76,7 @@ public class FastIMLogParityTest {
         return log;
     }
 
-    private static String semanticHash(AcceptingPetriNet apn) {
+    static String semanticHash(AcceptingPetriNet apn) {
         return new CanonicalNetOrder(
             apn.getNet(), apn.getInitialMarking(), new ArrayList<>(apn.getFinalMarkings())
         ).semanticHash();

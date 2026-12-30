@@ -41,6 +41,12 @@ final class FastIMLog implements IMLog {
 
     Core core() { return core; }
 
+    static Core coreOf(IMLog log) {
+        if (log instanceof FastIMLog) return ((FastIMLog) log).core;
+        if (log instanceof FastIMLogPartialTraces) return ((FastIMLogPartialTraces) log).core();
+        return null;
+    }
+
     static Transition lifecycleTransition(long event) {
         // IMLogImpl.getEvent packs the lifecycle ordinal in the low 32 bits.
         return LIFECYCLE_TRANSITIONS[(int) event];
@@ -60,6 +66,43 @@ final class FastIMLog implements IMLog {
     @Override public void removeEvent(int traceIndex, int eventIndex) { core.removeEvent(core.slotForTrace(traceIndex), eventIndex); }
     @Override public int splitTrace(int traceIndex, int eventIndex) { return core.traceId(core.splitTrace(core.slotForTrace(traceIndex), eventIndex)); }
     @Override public String toString() { return core.formatLog(); }
+
+    /** Reused for all traces of one filter invocation. Unmatched completions are ignored. */
+    static final class OpenInstances {
+        private final int[] counts;
+        private final int[] stamps;
+        private int stamp;
+        private int total;
+
+        OpenInstances(int activities) {
+            counts = new int[activities];
+            stamps = new int[activities];
+        }
+
+        void reset() {
+            if (++stamp == 0) {
+                Arrays.fill(stamps, 0);
+                stamp++;
+            }
+            total = 0;
+        }
+
+        boolean empty() { return total == 0; }
+
+        void accept(int activity, Transition transition) {
+            if (transition == Transition.start) {
+                if (stamps[activity] != stamp) {
+                    counts[activity] = 0;
+                    stamps[activity] = stamp;
+                }
+                counts[activity]++;
+                total++;
+            } else if (transition == Transition.complete && stamps[activity] == stamp && counts[activity] > 0) {
+                counts[activity]--;
+                total--;
+            }
+        }
+    }
 
     static final class Core {
         private static final int REMOVED_TRACE = Integer.MIN_VALUE;
@@ -163,9 +206,10 @@ final class FastIMLog implements IMLog {
             boolean compact = !trackReliability && 2L * src.activeCount < (long) src.baseCount + src.prepCount;
             this.baseCount = compact ? countLive(src.baseTraces, src.baseCount) : src.baseCount;
             this.prepCount = compact ? activeCount - baseCount : src.prepCount;
-            src.baseOwned = new boolean[src.baseCount];
+            if (src.baseOwned == null) src.baseOwned = new boolean[src.baseCount];
+            else Arrays.fill(src.baseOwned, false);
             this.baseOwned = new boolean[baseCount];
-            if (src.prepCount > 0) src.prepOwned = new boolean[src.prepTraces.length];
+            if (src.prepCount > 0) Arrays.fill(src.prepOwned, 0, src.prepCount, false);
             if (compact) {
                 copyLiveRows(src);
             } else {
@@ -343,40 +387,65 @@ final class FastIMLog implements IMLog {
             }
         }
 
-        void removeEvent(int traceId, int eventIndex) {
-            if (traceId >= 0) {
-                int len = baseLens[traceId];
-                if (eventIndex == 0) {
-                    baseOffsets[traceId]++;
-                    baseLens[traceId] = len - 1;
-                    return;
+        // Physical slots are stable during splitting. New prefixes precede the current slot.
+        int firstSlot() { return -prepCount; }
+        int limit() { return baseCount; }
+        boolean live(int slot) { return slot < 0 ? prepTraces[~slot] != null : baseTraces[slot] != null; }
+
+        // Retain a contiguous slice by reference. Only a gap between retained events needs storage.
+        void project(int slot, int from, int to, int[] group, int target) {
+            while (from < to && group[IMLogImpl.getActivityIndex(getEventRaw(slot, from))] != target) from++;
+            while (from < to && group[IMLogImpl.getActivityIndex(getEventRaw(slot, to - 1))] != target) to--;
+            int kept = 0;
+            for (int i = from; i < to; i++) {
+                if (group[IMLogImpl.getActivityIndex(getEventRaw(slot, i))] == target) kept++;
+            }
+            if (kept == 0) {
+                setTrace(EMPTY_TRACE, slot);
+            } else if (kept == to - from) {
+                if (slot >= 0) {
+                    baseOffsets[slot] += from;
+                    baseLens[slot] = kept;
+                } else {
+                    prepOffsets[~slot] += from;
+                    prepLens[~slot] = kept;
                 }
-                if (eventIndex == len - 1) {
-                    baseLens[traceId] = len - 1;
-                    return;
-                }
-                ensureBaseOwned(traceId);
-                long[] data = baseTraces[traceId];
-                int off = baseOffsets[traceId];
-                System.arraycopy(data, off + eventIndex + 1, data, off + eventIndex, len - eventIndex - 1);
-                baseLens[traceId] = len - 1;
             } else {
-                int p = -traceId - 1;
-                int len = prepLens[p];
-                if (eventIndex == 0) {
-                    prepOffsets[p]++;
-                    prepLens[p] = len - 1;
-                    return;
+                long[] row = new long[kept];
+                int out = 0;
+                for (int i = from; i < to; i++) {
+                    long event = getEventRaw(slot, i);
+                    if (group[IMLogImpl.getActivityIndex(event)] == target) row[out++] = event;
                 }
-                if (eventIndex == len - 1) {
-                    prepLens[p] = len - 1;
-                    return;
+                setTrace(row, slot);
+            }
+        }
+
+        void removeEvent(int traceId, int eventIndex) {
+            int index = traceId < 0 ? ~traceId : traceId;
+            int[] offsets = traceId < 0 ? prepOffsets : baseOffsets;
+            int[] lengths = traceId < 0 ? prepLens : baseLens;
+            int remaining = --lengths[index];
+            if (eventIndex == 0) {
+                offsets[index]++;
+            } else if (eventIndex != remaining) {
+                long[][] rows = traceId < 0 ? prepTraces : baseTraces;
+                boolean[] owned = traceId < 0 ? prepOwned : baseOwned;
+                long[] row = rows[index];
+                int off = offsets[index];
+                if (owned != null && !owned[index]) {
+                    long[] copy = new long[remaining];
+                    System.arraycopy(row, off, copy, 0, eventIndex);
+                    System.arraycopy(row, off + eventIndex + 1, copy, eventIndex, remaining - eventIndex);
+                    rows[index] = copy;
+                    offsets[index] = 0;
+                    owned[index] = true;
+                } else if (eventIndex < remaining - eventIndex) {
+                    System.arraycopy(row, off, row, off + 1, eventIndex);
+                    offsets[index]++;
+                } else {
+                    System.arraycopy(row, off + eventIndex + 1, row, off + eventIndex, remaining - eventIndex);
                 }
-                ensurePrepOwned(p);
-                long[] data = prepTraces[p];
-                int off = prepOffsets[p];
-                System.arraycopy(data, off + eventIndex + 1, data, off + eventIndex, len - eventIndex - 1);
-                prepLens[p] = len - 1;
             }
         }
 
@@ -384,6 +453,7 @@ final class FastIMLog implements IMLog {
             long[] data;
             int off;
             int len;
+            boolean owned;
             boolean sRel = false;
             boolean eRel = false;
             if (traceId >= 0) {
@@ -392,13 +462,8 @@ final class FastIMLog implements IMLog {
                 len = baseLens[traceId];
                 baseOffsets[traceId] = off + eventIndex;
                 baseLens[traceId] = len - eventIndex;
-                if (baseOwned != null) {
-                    baseOwned[traceId] = false;
-                } else {
-                    baseOwned = new boolean[baseCount];
-                    Arrays.fill(baseOwned, true);
-                    baseOwned[traceId] = false;
-                }
+                // Prefix and suffix are disjoint. Both inherit the source slice's ownership.
+                owned = baseOwned == null || baseOwned[traceId];
                 if (trackReliability) {
                     sRel = baseStartRel[traceId];
                     eRel = baseEndRel[traceId];
@@ -410,9 +475,7 @@ final class FastIMLog implements IMLog {
                 len = prepLens[p];
                 prepOffsets[p] = off + eventIndex;
                 prepLens[p] = len - eventIndex;
-                if (prepOwned != null) {
-                    prepOwned[p] = false;
-                }
+                owned = prepOwned[p];
                 if (trackReliability) {
                     sRel = prepStartRel[p];
                     eRel = prepEndRel[p];
@@ -426,7 +489,7 @@ final class FastIMLog implements IMLog {
             prepTraces[pIdx] = data;
             prepOffsets[pIdx] = off;
             prepLens[pIdx] = eventIndex;
-            prepOwned[pIdx] = false;
+            prepOwned[pIdx] = owned;
             if (trackReliability) {
                 prepStartRel[pIdx] = sRel;
                 prepEndRel[pIdx] = eRel;

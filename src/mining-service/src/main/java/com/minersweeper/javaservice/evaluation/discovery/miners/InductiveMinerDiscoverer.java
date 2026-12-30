@@ -16,7 +16,6 @@ import org.processmining.framework.plugin.PluginContext;
 import org.processmining.plugins.InductiveMiner.mining.logs.LifeCycleClassifier;
 import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier;
 import org.processmining.plugins.inductiveminer2.logs.IMLog;
-import org.processmining.plugins.inductiveminer2.loginfo.IMLog2IMLogInfo;
 import org.processmining.plugins.inductiveminer2.mining.MiningParameters;
 import org.processmining.plugins.inductiveminer2.mining.MiningParametersAbstract;
 import org.processmining.plugins.inductiveminer2.plugins.InductiveMinerPlugin;
@@ -79,52 +78,14 @@ public final class InductiveMinerDiscoverer implements MinerDiscoverer {
 
     static MiningParameters createInductiveParams(String variantLabel) {
         String variant = TextUtils.safe(variantLabel).toLowerCase();
-        if (variant.contains("imfpta")) {
-            return new MiningParametersIMInfrequentPartialTracesAli() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withFallback(super.getLog2LogInfo(), true);
-                }
-            };
-        }
-        if (variant.contains("imfpt")) {
-            return new MiningParametersIMInfrequentPartialTraces() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withFallback(super.getLog2LogInfo(), true);
-                }
-            };
-        }
-        if (variant.contains("imflc")) {
-            return new MiningParametersIMInfrequentLifeCycle() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withLifecycleFallback(super.getLog2LogInfo());
-                }
-            };
-        }
-        if (variant.contains("impt")) {
-            return new MiningParametersIMPartialTraces() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withFallback(super.getLog2LogInfo(), true);
-                }
-            };
-        }
-        if (variant.contains("imlc")) {
-            return new MiningParametersIMLifeCycle() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withLifecycleFallback(super.getLog2LogInfo());
-                }
-            };
-        }
-        if (variant.contains("imf")) {
-            return new MiningParametersIMInfrequent() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withFallback(super.getLog2LogInfo(), false);
-                }
-            };
-        }
-        return new MiningParametersIM() {
-                @Override public IMLog2IMLogInfo getLog2LogInfo() {
-                    return FastIMLogInfo.withFallback(super.getLog2LogInfo(), false);
-                }
-            };
+        MiningParametersIM original;
+        if (variant.contains("imfpta")) original = new MiningParametersIMInfrequentPartialTracesAli();
+        else if (variant.contains("imfpt")) original = new MiningParametersIMInfrequentPartialTraces();
+        else if (variant.contains("imflc")) original = new MiningParametersIMInfrequentLifeCycle();
+        else if (variant.contains("impt")) original = new MiningParametersIMPartialTraces();
+        else if (variant.contains("imlc")) original = new MiningParametersIMLifeCycle();
+        else if (variant.contains("imf")) original = new MiningParametersIMInfrequent();
+        else original = new MiningParametersIM();
+        return new FastIMParameters(original);
     }
 }
