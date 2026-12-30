@@ -26,6 +26,68 @@ class ProMServiceClientTest(unittest.TestCase):
         with ThreadPoolExecutor(1) as pool:
             self.assertIsNot(first, pool.submit(self.client._session).result())
 
+    def test_close_closes_all_thread_local_sessions_and_is_idempotent_and_reusable(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        closed = []
+        original_close = requests.Session.close
+
+        def record_close(session):
+            closed.append(session)
+            return original_close(session)
+
+        with patch.object(requests.Session, "close", autospec=True, side_effect=record_close):
+            main_session = self.client._session()
+            barrier = threading.Barrier(3)
+
+            def acquire_worker_session():
+                session = self.client._session()
+                barrier.wait(timeout=5)
+                return session
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                futures = [pool.submit(acquire_worker_session) for _ in range(3)]
+                worker_sessions = [future.result() for future in futures]
+
+                all_sessions = [main_session, *worker_sessions]
+                self.assertEqual(4, len(set(all_sessions)))
+
+                self.client.close()
+                self.assertEqual(set(all_sessions), set(closed))
+                self.assertEqual(4, len(closed))
+
+                self.client.close()
+                self.assertEqual(4, len(closed))
+
+                fresh_main = self.client._session()
+                self.assertNotIn(fresh_main, all_sessions)
+                self.response.json.return_value = {"metrics": {"fitness": 1.0}}
+                result = self._evaluate(["fitness"])
+                self.assertEqual(1.0, result["metrics"]["fitness"])
+
+                fresh_worker = pool.submit(self.client._session).result()
+                self.assertNotIn(fresh_worker, all_sessions)
+                self.assertIsNot(fresh_main, fresh_worker)
+
+            self.client.close()
+            self.assertEqual(6, len(closed))
+            self.assertIn(fresh_main, closed)
+            self.assertIn(fresh_worker, closed)
+
+    def test_context_manager_closes_tracked_sessions_on_exit(self):
+        closed = []
+        original_close = requests.Session.close
+
+        def record_close(session):
+            closed.append(session)
+            return original_close(session)
+
+        with patch.object(requests.Session, "close", autospec=True, side_effect=record_close):
+            with ProMServiceClient("http://service", experiment_id="exp-1") as client:
+                session = client._session()
+            self.assertEqual([session], closed)
+
     def _evaluate(self, metrics):
         return self.client.evaluate_pipeline("dummy.xes", {"miner": {}, "preprocessing": {}}, metrics)
 

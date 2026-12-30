@@ -88,6 +88,22 @@ class NativeTest(unittest.TestCase):
             with self.assertRaises(ET.ParseError):
                 self.compare(xml, supported=False)
 
+    def test_embedded_nul_bytes_fall_back_to_parse_error(self):
+        payload = b"<log>\x00</log>"
+        if _native.lib:
+            self.assertIsNone(_native.profile(BytesIO(payload), hashlib.sha256()))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "nul.xes"
+            path.write_bytes(payload)
+            if _native.lib:
+                with patch.object(_native, "profile", wraps=_native.profile) as native_profile:
+                    with self.assertRaises(ET.ParseError):
+                        prep.read_xes_profile(str(path))
+                native_profile.assert_called_once()
+            else:
+                with self.assertRaises(ET.ParseError):
+                    prep.read_xes_profile(str(path))
+
     def test_file_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "log.xes"

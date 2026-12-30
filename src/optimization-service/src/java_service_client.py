@@ -35,6 +35,8 @@ class ProMServiceClient:
         worker_heap_mib: Optional[int] = None,
     ):
         self._transport = threading.local()
+        self._sessions_lock = threading.Lock()
+        self._sessions: List[requests.Session] = []
         self.base_url = base_url.rstrip("/")
         self.endpoint = endpoint
         self.timeout_seconds = timeout_seconds
@@ -53,11 +55,39 @@ class ProMServiceClient:
     def _session(self):
         # Each worker issues one request at a time. Never share mutable session
         # state across threads or carry response cookies to the next dispatch.
-        if not hasattr(self._transport, "session"):
-            self._transport.session = requests.Session()
-        session = self._transport.session
+        transport = self._transport
+        session = getattr(transport, "session", None)
+        if session is None:
+            with self._sessions_lock:
+                transport = self._transport
+                session = getattr(transport, "session", None)
+                if session is None:
+                    session = requests.Session()
+                    transport.session = session
+                    self._sessions.append(session)
         session.cookies.clear()
         return session
+
+    def close(self) -> None:
+        with self._sessions_lock:
+            sessions = list(self._sessions)
+            self._sessions.clear()
+            self._transport = threading.local()
+        first_error: Optional[Exception] = None
+        for session in sessions:
+            try:
+                session.close()
+            except Exception as error:
+                if first_error is None:
+                    first_error = error
+        if first_error is not None:
+            raise first_error
+
+    def __enter__(self) -> ProMServiceClient:
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
 
     def configure_pool(self, execution_control=None) -> dict:
         """Negotiate transport budget and backpressure once before an app job starts."""
