@@ -26,11 +26,17 @@ public class LogLoader {
     private static final int DEFAULT_LOG_CACHE_SIZE = 1;
 
     private final Path logsRoot;
+    private final boolean packed;
     private final int maxCachedExperiments;
     private final Map<String, CachedLog> logsByExperiment = new LinkedHashMap<String, CachedLog>(16, 0.75f, true);
     private final Map<String, LoadingLog> loadingByExperiment = new LinkedHashMap<String, LoadingLog>();
 
     public LogLoader(Path logsRoot) {
+        this(logsRoot, !"false".equalsIgnoreCase(System.getenv("PROM_PACKED_XES_ENABLED")));
+    }
+
+    public LogLoader(Path logsRoot, boolean packed) {
+        this.packed = packed;
         this.logsRoot = logsRoot == null ? Paths.get(".") : logsRoot;
         this.maxCachedExperiments = parsePositiveIntEnv(LOG_CACHE_SIZE_ENV, DEFAULT_LOG_CACHE_SIZE);
     }
@@ -48,11 +54,14 @@ public class LogLoader {
             throw new IllegalArgumentException("log not found: " + file.getAbsolutePath());
         }
 
-        return firstLog(new FastXesXmlParser().parse(file));
+        return packed ? PackedXes.open(file.toPath(), null) : firstLog(new FastXesXmlParser().parse(file));
     }
 
     private static XLog loadVerifiedLog(Path path, String expectedSha256) throws Exception {
-        FastXesXmlParser parser = new FastXesXmlParser();
+        return loadVerifiedLog(path, expectedSha256, new FastXesXmlParser());
+    }
+
+    static XLog loadVerifiedLog(Path path, String expectedSha256, FastXesXmlParser parser) throws Exception {
         if (!parser.canParse(path.toFile())) {
             throw new IllegalArgumentException("Parser cannot handle this file!");
         }
@@ -119,8 +128,9 @@ public class LogLoader {
                 loading = new LoadingLog(
                     resolvedPath,
                     expectedSha256,
-                    new FutureTask<XLog>(() -> expectedSha256 == null
-                        ? loadLog(resolvedPath.toFile())
+                    new FutureTask<XLog>(() -> expectedSha256 == null ? loadLog(resolvedPath.toFile())
+                        : packed
+                        ? PackedXes.open(resolvedPath, expectedSha256)
                         : loadVerifiedLog(resolvedPath, expectedSha256))
                 );
                 loadingByExperiment.put(key, loading);

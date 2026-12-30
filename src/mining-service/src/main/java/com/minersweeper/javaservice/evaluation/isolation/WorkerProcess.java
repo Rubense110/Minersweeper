@@ -50,6 +50,7 @@ final class WorkerProcess {
         builder.environment().remove("JAVA_TOOL_OPTIONS");
         builder.environment().remove("_JAVA_OPTIONS");
         builder.environment().remove("JDK_JAVA_OPTIONS");
+        builder.environment().putIfAbsent("PROM_PACKED_XES_CACHE_DIR", root.resolve("packed-xes").toAbsolutePath().toString());
         builder.environment().put("PROM_MAX_CONCURRENT_EVALUATIONS", "1");
         builder.environment().put("PROM_EVALUATION_ISOLATION_POLICY", "isolated-jvm-pool-v1");
         process = builder.start();
