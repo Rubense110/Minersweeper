@@ -74,6 +74,21 @@ final class FastIMParameters extends MiningParametersAbstract {
         original.setClassifier(classifier);
     }
 
+    @Override public void setNoiseThreshold(float noiseThreshold) {
+        super.setNoiseThreshold(noiseThreshold);
+        original.setNoiseThreshold(noiseThreshold);
+    }
+
+    @Override public void setDebug(boolean debug) {
+        super.setDebug(debug);
+        original.setDebug(debug);
+    }
+
+    @Override public void setUseMultithreading(boolean useMultithreading) {
+        super.setUseMultithreading(useMultithreading);
+        original.setUseMultithreading(useMultithreading);
+    }
+
     @Override public IMLog getIMLog(XLog log) { return original.getIMLog(log); }
     @Override public boolean hasNoise() { return original.hasNoise(); }
     @Override public boolean isRepairLifeCycles() { return original.isRepairLifeCycles(); }

@@ -1,6 +1,7 @@
 package com.minersweeper.javaservice.evaluation.conformance;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import java.lang.ref.WeakReference;
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -10,8 +11,10 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.deckfour.xes.classification.XEventClass;
 import org.deckfour.xes.classification.XEventClassifier;
 import org.deckfour.xes.classification.XEventClasses;
+import org.deckfour.xes.classification.XEventNameClassifier;
 import org.deckfour.xes.model.XEvent;
 import org.deckfour.xes.model.XLog;
 import org.deckfour.xes.model.XTrace;
@@ -41,7 +44,44 @@ public final class LogReplayStatistics {
         eventClasses = new XEventClasses(classifier);
         Map<String, Integer> symbols = new LinkedHashMap<String, Integer>();
         Map<IntSequence, Integer> counts = new LinkedHashMap<IntSequence, Integer>();
-        if (log != null) for (XTrace trace : log) {
+        if (log instanceof PackedLogAccess && classifier.getClass() == XEventNameClassifier.class) {
+            PackedLogAccess packed = (PackedLogAccess) log;
+            int actCount = packed.activityCount();
+            int[] packedToSymbol = new int[actCount];
+            Arrays.fill(packedToSymbol, -1);
+            int[] freq = new int[actCount];
+            int traceCount = packed.traceCount();
+            for (int t = 0; t < traceCount; t++) {
+                ExecutionChecks.check();
+                int len = packed.eventCount(t);
+                int[] sequence = new int[len];
+                int size = 0;
+                for (int e = 0; e < len; e++) {
+                    if ((e & 255) == 0) ExecutionChecks.check();
+                    int id = packed.eventActivityId(t, e);
+                    if (id < 0) continue;
+                    int sym = packedToSymbol[id];
+                    if (sym < 0) {
+                        String name = packed.activityName(id);
+                        sym = symbols.size();
+                        symbols.put(name, sym);
+                        packedToSymbol[id] = sym;
+                        eventClasses.register(name);
+                    }
+                    freq[id]++;
+                    sequence[size++] = sym;
+                }
+                IntSequence key = new IntSequence(size == sequence.length ? sequence : Arrays.copyOf(sequence, size));
+                Integer previous = counts.get(key);
+                counts.put(key, previous == null ? 1 : previous + 1);
+            }
+            for (int id = 0; id < actCount; id++) {
+                if (freq[id] > 0) {
+                    XEventClass ec = eventClasses.getByIdentity(packed.activityName(id));
+                    if (ec != null) ec.setSize(freq[id]);
+                }
+            }
+        } else if (log != null) for (XTrace trace : log) {
             ExecutionChecks.check();
             int[] sequence = new int[trace.size()];
             int size = 0;

@@ -104,6 +104,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                 long executionDeadline = System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(config.evaluationMs);
                 WorkerProtocol.Reply reply = null;
                 boolean timedOut = false;
+                int polls = 0;
                 while (reply == null) {
                     if (task.cancelled || closed || System.nanoTime()>=executionDeadline) {
                         timedOut = !task.cancelled && !closed;
@@ -114,7 +115,7 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
                         replace(worker, task);
                         throw new Unavailable("Isolated worker exited without a committed result; see worker log", null);
                     }
-                    if (reply == null) Thread.sleep(10);
+                    if (reply == null) Thread.sleep(polls++ < 20 ? 1 : (polls < 40 ? 2 : 10));
                 }
                 if (reply == null) {
                     worker.cancel(file);
@@ -201,10 +202,11 @@ public final class WorkerPoolEvaluator implements PipelineEvaluator, AutoCloseab
             WorkerProtocol.Command command = new WorkerProtocol.Command(); command.operation="cleanup"; command.experiment=experiment;
             Path file = worker.send(command);
             WorkerProtocol.Reply reply;
+            int cleanupPolls = 0;
             while ((reply=worker.reply(file)) == null) {
                 checkCancelled(task);
                 if (!worker.process.isAlive() || System.nanoTime()>=deadline) throw new IOException("Worker cache cleanup failed");
-                Thread.sleep(10);
+                Thread.sleep(cleanupPolls++ < 20 ? 1 : 10);
             }
             if (reply.code != null) throw new IOException("Worker cache cleanup: "+reply.message);
             worker.forget(file); worker.completeCleanup(experiment);

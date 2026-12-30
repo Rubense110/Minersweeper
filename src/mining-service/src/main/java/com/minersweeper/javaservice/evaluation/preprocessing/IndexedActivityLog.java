@@ -1,6 +1,7 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -108,6 +109,10 @@ final class IndexedActivityLog {
     }
 
     static IndexedActivityLog build(XLog log, String attrKey) {
+        if ("concept:name".equals(attrKey) && log instanceof PackedLogAccess) {
+            IndexedActivityLog fast = buildPacked((PackedLogAccess) log, attrKey);
+            if (fast != null) return fast;
+        }
         // Build XEventClasses using the exact same NAME_CLASSIFIER and HashMap insertion order as XLogInfoImpl.
         XEventClasses nameClasses = new XEventClasses(XLogInfoImpl.NAME_CLASSIFIER);
         int traceCount = log.size();
@@ -166,6 +171,80 @@ final class IndexedActivityLog {
             traceVariants[t] = vid.intValue();
         }
 
+        int numVariants = sequences.size();
+        int[][] variantSequences = sequences.toArray(new int[numVariants][]);
+        int[] variantCounts = new int[numVariants];
+        long estimatedBytes = 128L + 4L * traceCount + 4L * numVariants + 64L * activities.length;
+        for (int i = 0; i < numVariants; i++) {
+            variantCounts[i] = counts.get(i).intValue();
+            estimatedBytes += 24L + 4L * variantSequences[i].length;
+        }
+        return new IndexedActivityLog(attrKey, activities, traceCount, traceVariants, variantSequences, variantCounts, estimatedBytes);
+    }
+
+    private static IndexedActivityLog buildPacked(PackedLogAccess packed, String attrKey) {
+        int traceCount = packed.traceCount();
+        int actCount = packed.activityCount();
+        int[] freq = new int[actCount];
+        for (int t = 0; t < traceCount; t++) {
+            ExecutionChecks.check();
+            int len = packed.eventCount(t);
+            if (len == 0) throw new ArrayIndexOutOfBoundsException(0);
+            for (int e = 0; e < len; e++) {
+                if ((e & 255) == 0) ExecutionChecks.check();
+                int id = packed.eventActivityId(t, e);
+                if (id < 0) return null; // Fall back to exact OpenXES handling for missing concept:name.
+                freq[id]++;
+            }
+        }
+        XEventClasses nameClasses = new XEventClasses(XLogInfoImpl.NAME_CLASSIFIER);
+        for (int id = 0; id < actCount; id++) {
+            if (freq[id] > 0) {
+                String name = packed.activityName(id);
+                nameClasses.register(name);
+                nameClasses.getByIdentity(name).setSize(freq[id]);
+            }
+        }
+        nameClasses.harmonizeIndices();
+        Set<String> activitySet = new HashSet<String>();
+        for (XEventClass clazz : nameClasses.getClasses()) {
+            activitySet.add(clazz.toString());
+        }
+        String[] activities = activitySet.toArray(new String[activitySet.size()]);
+        Map<String, Integer> activityIndex = new HashMap<String, Integer>(activities.length * 2 + 1);
+        for (int i = 0; i < activities.length; i++) {
+            activityIndex.put(activities[i], Integer.valueOf(i));
+        }
+        int[] packedToAct = new int[actCount];
+        for (int id = 0; id < actCount; id++) {
+            Integer idx = activityIndex.get(packed.activityName(id));
+            packedToAct[id] = idx == null ? -1 : idx.intValue();
+        }
+        int[] traceVariants = new int[traceCount];
+        Map<IntSequence, Integer> variantMap = new HashMap<IntSequence, Integer>();
+        List<int[]> sequences = new ArrayList<int[]>();
+        List<Integer> counts = new ArrayList<Integer>();
+        for (int t = 0; t < traceCount; t++) {
+            ExecutionChecks.check();
+            int len = packed.eventCount(t);
+            int[] seq = new int[len];
+            for (int e = 0; e < len; e++) {
+                if ((e & 255) == 0) ExecutionChecks.check();
+                seq[e] = packedToAct[packed.eventActivityId(t, e)];
+            }
+            IntSequence key = new IntSequence(seq);
+            Integer vid = variantMap.get(key);
+            if (vid == null) {
+                vid = Integer.valueOf(sequences.size());
+                variantMap.put(key, vid);
+                sequences.add(seq);
+                counts.add(Integer.valueOf(1));
+            } else {
+                int index = vid.intValue();
+                counts.set(index, Integer.valueOf(counts.get(index).intValue() + 1));
+            }
+            traceVariants[t] = vid.intValue();
+        }
         int numVariants = sequences.size();
         int[][] variantSequences = sequences.toArray(new int[numVariants][]);
         int[] variantCounts = new int[numVariants];

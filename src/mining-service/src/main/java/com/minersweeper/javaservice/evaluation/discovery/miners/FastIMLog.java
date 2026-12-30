@@ -1,14 +1,18 @@
 package com.minersweeper.javaservice.evaluation.discovery.miners;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import gnu.trove.map.TObjectIntMap;
 import gnu.trove.map.hash.TObjectIntHashMap;
 import java.util.Arrays;
 import org.deckfour.xes.classification.XEventClassifier;
+import org.deckfour.xes.classification.XEventNameClassifier;
+import org.deckfour.xes.extension.std.XLifecycleExtension.StandardModel;
 import org.deckfour.xes.model.XEvent;
 import org.deckfour.xes.model.XLog;
 import org.deckfour.xes.model.XTrace;
 import org.processmining.plugins.InductiveMiner.mining.logs.IMLogStartEndComplete;
+import org.processmining.plugins.InductiveMiner.mining.logs.LifeCycleClassifier;
 import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier;
 import org.processmining.plugins.InductiveMiner.mining.logs.XLifeCycleClassifier.Transition;
 import org.processmining.plugins.inductiveminer2.logs.IMEvent;
@@ -158,7 +162,60 @@ final class FastIMLog implements IMLog {
             String[] i2a = new String[16];
             int numActs = 0;
 
-            for (int t = 0; t < n; t++) {
+            if (xLog instanceof PackedLogAccess
+                    && classifier.getClass() == XEventNameClassifier.class
+                    && lifeCycleClassifier.getClass() == LifeCycleClassifier.class
+                    && !trackReliability) {
+                PackedLogAccess packed = (PackedLogAccess) xLog;
+                int[] packedToIm = new int[packed.activityCount()];
+                Arrays.fill(packedToIm, -1);
+                int completeOrd = StandardModel.COMPLETE.ordinal();
+                int startOrd = StandardModel.START.ordinal();
+                int unknownOrd = StandardModel.UNKNOWN.ordinal();
+                int imComplete = Transition.complete.ordinal();
+                int imStart = Transition.start.ordinal();
+                int imOther = Transition.other.ordinal();
+                for (int t = 0; t < n; t++) {
+                    ExecutionChecks.check();
+                    int len = packed.eventCount(t);
+                    long[] row = len == 0 ? EMPTY_TRACE : new long[len];
+                    for (int e = 0; e < len; e++) {
+                        if ((e & 255) == 0) ExecutionChecks.check();
+                        int pid = packed.eventActivityId(t, e);
+                        int actIdx;
+                        if (pid >= 0) {
+                            actIdx = packedToIm[pid];
+                            if (actIdx < 0) {
+                                String activity = packed.activityName(pid);
+                                actIdx = a2i.putIfAbsent(activity, numActs);
+                                if (actIdx == -1) {
+                                    actIdx = numActs++;
+                                    if (actIdx == i2a.length) i2a = Arrays.copyOf(i2a, i2a.length * 2);
+                                    i2a[actIdx] = activity;
+                                }
+                                packedToIm[pid] = actIdx;
+                            }
+                        } else {
+                            String activity = classifier.getClassIdentity(xLog.get(t).get(e));
+                            actIdx = a2i.putIfAbsent(activity, numActs);
+                            if (actIdx == -1) {
+                                actIdx = numActs++;
+                                if (actIdx == i2a.length) i2a = Arrays.copyOf(i2a, i2a.length * 2);
+                                i2a[actIdx] = activity;
+                            }
+                        }
+                        int lcOrd = packed.eventLifecycleOrdinal(t, e);
+                        int imLc;
+                        if (lcOrd < 0 || lcOrd == completeOrd) imLc = imComplete;
+                        else if (lcOrd == startOrd) imLc = imStart;
+                        else if (lcOrd == unknownOrd) imLc = lifeCycleClassifier.getLifeCycleTransition(xLog.get(t).get(e)).ordinal();
+                        else imLc = imOther;
+                        row[e] = IMLogImpl.getEvent(actIdx, imLc);
+                    }
+                    this.baseTraces[t] = row;
+                    this.baseLens[t] = len;
+                }
+            } else for (int t = 0; t < n; t++) {
                 ExecutionChecks.check();
                 XTrace trace = xLog.get(t);
                 int len = trace.size();

@@ -1,6 +1,7 @@
 package com.minersweeper.javaservice.evaluation.preprocessing;
 
 import com.minersweeper.javaservice.evaluation.ExecutionChecks;
+import com.minersweeper.javaservice.evaluation.io.PackedLogAccess;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -79,7 +80,26 @@ final class VariantFilter {
         int[] traceVariants = new int[log.size()];
         int[] frequencies = new int[log.size()];
         int position = 0;
-        for (XTrace trace : log) {
+        if (log instanceof PackedLogAccess) {
+            PackedLogAccess packed = (PackedLogAccess) log;
+            int traceCount = packed.traceCount();
+            for (int t = 0; t < traceCount; t++) {
+                ExecutionChecks.check();
+                int len = packed.eventCount(t);
+                int[] sequence = new int[len];
+                for (int e = 0; e < len; e++) {
+                    if ((e & 255) == 0) ExecutionChecks.check();
+                    int id = packed.eventActivityId(t, e);
+                    if (id < 0) throw new IllegalArgumentException("variant_filter requires concept:name on every event");
+                    sequence[e] = id;
+                }
+                Sequence key = new Sequence(sequence);
+                Integer variant = variants.get(key);
+                if (variant == null) { variant = variants.size(); variants.put(key, variant); }
+                traceVariants[position++] = variant;
+                frequencies[variant]++;
+            }
+        } else for (XTrace trace : log) {
             ExecutionChecks.check();
             int[] sequence = new int[trace.size()];
             int eventIndex = 0;

@@ -193,7 +193,12 @@ public class FastInductiveParityTest {
     // standard suite inside Surefire's 300 s timeout, with full BPI runs available separately.
     private static void compareBpi(String name) throws Exception {
         XLog log = load(name);
-        if (!Boolean.getBoolean("im.full") && log.size() > 500) log.subList(500, log.size()).clear();
+        if (!Boolean.getBoolean("im.full") && log.size() > 500) {
+            org.deckfour.xes.factory.XFactoryNaiveImpl factory = new org.deckfour.xes.factory.XFactoryNaiveImpl();
+            XLog sample = factory.createLog(log.getAttributes());
+            for (int i = 0; i < 500; i++) sample.add(log.get(i));
+            log = sample;
+        }
         compare(name, log);
     }
 

@@ -173,7 +173,7 @@ final class FastXesXmlParser extends XesXmlParser {
                     first = false;
                     continue;
                 }
-                if (!first || !line.matches("[?]xml +version=\"1[.]0\"( +encoding=\"UTF-8\")? *[?]"))
+                if (!first || !line.matches("(?i)[?]xml +version=[\"']1[.]0[\"']( +encoding=[\"']UTF-8[\"'])? *[?]"))
                     throw new UnsupportedXml();
                 first = false;
             }
@@ -181,25 +181,40 @@ final class FastXesXmlParser extends XesXmlParser {
             if (!tag.equals("log") || empty) throw new UnsupportedXml();
             advance();
             while (!tag.equals("trace") && !tag.equals("/log")) {
-                if (tag.equals("extension") && empty) {
+                if (tag.equals("extension")) {
                     XExtension ext = XExtensionManager.instance().getByUri(URI.create(require("uri")));
                     if (ext != null) log.getExtensions().add(ext);
+                    if (!empty) {
+                        advance();
+                        if (!tag.equals("/extension")) throw new UnsupportedXml();
+                    }
                     advance();
-                } else if (tag.equals("classifier") && empty) {
+                } else if (tag.equals("classifier")) {
                     String keys = require("keys");
                     if (!keys.matches("[a-zA-Z0-9:_.-]+( [a-zA-Z0-9:_.-]+)*") || require("name").isEmpty())
                         throw new UnsupportedXml();
                     for (XAttribute global : log.getGlobalEventAttributes())
                         if (global.getKey().contains(" ")) throw new UnsupportedXml();
                     log.getClassifiers().add(new XEventAttributeClassifier(require("name"), keys.split(" ")));
+                    if (!empty) {
+                        advance();
+                        if (!tag.equals("/classifier")) throw new UnsupportedXml();
+                    }
                     advance();
                 } else if (tag.equals("global") && !empty) {
                     String scope = require("scope");
                     if (!scope.equals("trace") && !scope.equals("event")) throw new UnsupportedXml();
                     advance();
                     while (!tag.equals("/global")) {
-                        if (!empty) throw new UnsupportedXml();
-                        (scope.equals("trace") ? log.getGlobalTraceAttributes() : log.getGlobalEventAttributes()).add(attribute(0));
+                        String childTag = tag;
+                        boolean childEmpty = empty;
+                        XAttribute child = flatAttribute();
+                        if (!childEmpty) {
+                            advance();
+                            if (!tag.equals("/" + childTag)) throw new UnsupportedXml();
+                        }
+                        (scope.equals("trace") ? log.getGlobalTraceAttributes() : log.getGlobalEventAttributes()).add(child);
+                        advance();
                     }
                     advance();
                 } else {
@@ -233,11 +248,12 @@ final class FastXesXmlParser extends XesXmlParser {
             schema.clear();
             String name = null, transition = null;
             while (!blank && !tag.equals("/event")) {
-                if (!empty) throw new UnsupportedXml();
+                String attrTag = tag;
+                boolean attrEmpty = empty;
                 String key = require("key"), value = require("value");
                 int kind, i = schema.size();
                 if (i == values.length) values = Arrays.copyOf(values, i * 2);
-                switch (tag) {
+                switch (attrTag) {
                     case "string": kind = 0; values[i] = index.encoder.string(value); break;
                     case "date":
                         kind = 1;
@@ -250,6 +266,10 @@ final class FastXesXmlParser extends XesXmlParser {
                     case "boolean": kind = 4; values[i] = Boolean.parseBoolean(value) ? 1 : 0; break;
                     case "id": kind = 5; values[i] = index.encoder.string(XID.parse(value).toString()); break;
                     default: throw new UnsupportedXml();
+                }
+                if (!attrEmpty) {
+                    advance();
+                    if (!tag.equals("/" + attrTag)) throw new UnsupportedXml();
                 }
                 if (key.equals("concept:name") || key.equals("lifecycle:transition")) {
                     if (kind != 0) throw new UnsupportedXml();
@@ -283,24 +303,27 @@ final class FastXesXmlParser extends XesXmlParser {
             }
         }
 
-        private XAttribute attribute(int depth) throws IOException, UnsupportedXml {
-            if (depth > 64) throw new UnsupportedXml();
+        private XAttribute flatAttribute() throws UnsupportedXml {
             String type = tag, key = fields.getOrDefault("key", ""), value = fields.getOrDefault("value", "");
             XExtension ext = extension(key);
-            XAttribute attr;
             switch (type) {
-                case "string": attr = factory.createAttributeLiteral(key, value, ext); break;
+                case "string": return factory.createAttributeLiteral(key, value, ext);
                 case "date":
                     Date date = xsDateTimeConversion.parseXsDateTime(value);
                     if (date == null) throw new UnsupportedXml();
-                    attr = factory.createAttributeTimestamp(key, date, ext);
-                    break;
-                case "int": attr = factory.createAttributeDiscrete(key, Long.parseLong(value), ext); break;
-                case "float": attr = factory.createAttributeContinuous(key, Double.parseDouble(value), ext); break;
-                case "boolean": attr = factory.createAttributeBoolean(key, Boolean.parseBoolean(value), ext); break;
-                case "id": attr = factory.createAttributeID(key, XID.parse(value), ext); break;
+                    return factory.createAttributeTimestamp(key, date, ext);
+                case "int": return factory.createAttributeDiscrete(key, Long.parseLong(value), ext);
+                case "float": return factory.createAttributeContinuous(key, Double.parseDouble(value), ext);
+                case "boolean": return factory.createAttributeBoolean(key, Boolean.parseBoolean(value), ext);
+                case "id": return factory.createAttributeID(key, XID.parse(value), ext);
                 default: throw new UnsupportedXml();
             }
+        }
+
+        private XAttribute attribute(int depth) throws IOException, UnsupportedXml {
+            if (depth > 64) throw new UnsupportedXml();
+            String type = tag;
+            XAttribute attr = flatAttribute();
             if (!empty) {
                 attr.setAttributes(new PackedXes.AttributesCopy());
                 advance();

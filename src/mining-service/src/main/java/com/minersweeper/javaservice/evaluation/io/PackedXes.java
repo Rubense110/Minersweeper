@@ -41,6 +41,35 @@ public final class PackedXes {
 
     static XLog open(Path source, String expected, Path dir) throws Exception {
         if (!new FastXesXmlParser().canParse(source.toFile())) throw new IllegalArgumentException("Parser cannot handle this file!");
+        Files.createDirectories(dir);
+        // When expected SHA-256 is given and no cached .pxes exists yet, build() verifies
+        // the exact parsed bytes in a single pass instead of hashing the source twice.
+        if (expected != null) {
+            Path expectedFile = dir.resolve(expected + ".pxes");
+            if (!Files.exists(expectedFile)) {
+                synchronized (LOCKS[expected.hashCode() & 63]) {
+                    try (FileChannel lock = FileChannel.open(dir.resolve(expected + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                         java.nio.channels.FileLock held = lock.lock()) {
+                        if (!Files.exists(expectedFile)) {
+                            Path temp = Files.createTempDirectory(dir, ".build-");
+                            try {
+                                try {
+                                    build(source, expected, temp, expectedFile, true);
+                                } catch (FastXesXmlParser.UnsupportedXml unsupported) {
+                                    build(source, expected, temp, expectedFile, false);
+                                }
+                                return read(expectedFile, expected);
+                            } finally {
+                                try (DirectoryStream<Path> files = Files.newDirectoryStream(temp)) {
+                                    for (Path part : files) Files.deleteIfExists(part);
+                                }
+                                Files.deleteIfExists(temp);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         String digest;
         try {
             digest = hex(sha(source));
@@ -48,7 +77,6 @@ public final class PackedXes {
             throw unreadable(error);
         }
         if (expected != null && !digest.equals(expected)) throw new ReproducibilityException("REPRODUCIBILITY_XES_MISMATCH");
-        Files.createDirectories(dir);
         Path file = dir.resolve(digest + ".pxes");
         if (Files.exists(file)) {
             try { return read(file, digest); } catch (IOException invalid) { /* Recheck under lock. */ }
