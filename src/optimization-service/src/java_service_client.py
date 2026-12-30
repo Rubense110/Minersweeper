@@ -101,13 +101,30 @@ class ProMServiceClient:
             if self.log_sha256 is not None and limits.get("verifies_log_sha256") is not True:
                 raise ValueError("ProM cannot verify the XES digest for this job")
             workers = int(limits["workers"])
+            full_heap_workers = int(limits.get("full_heap_workers", workers))
+            packed_heap_mib = limits.get("packed_worker_heap_mib")
             transport = float(limits["http_timeout_seconds"])
-            if not 1 <= workers <= 32 or not 0 < transport <= 86400:
+            if (
+                not 1 <= workers <= 32
+                or not 1 <= full_heap_workers <= 32
+                or (packed_heap_mib is not None and int(packed_heap_mib) < 1)
+                or not 0 < transport <= 86400
+            ):
                 raise ValueError("Invalid isolated worker limits")
-            self._pipeline_slots = threading.BoundedSemaphore(workers)
+            packed_eligible = (
+                limits.get("packed_xes_enabled") is True
+                and self.conformance_mode == "replay-token"
+                and self.worker_heap_mib is not None
+                and packed_heap_mib is not None
+                and self.worker_heap_mib <= int(packed_heap_mib)
+            )
+            self._pipeline_slots = threading.BoundedSemaphore(
+                workers if packed_eligible else min(workers, full_heap_workers)
+            )
             self.timeout_seconds = max(self.timeout_seconds, transport)
             return {key: limits[key] for key in (
                 "mode", "workers", "http_timeout_seconds", "evaluation_timeout_seconds", "worker_heap",
+                "full_heap_workers", "packed_xes_enabled", "packed_worker_heap_mib",
                 "cancellation_grace_seconds", "worker_processors", "effective_cpus",
                 "effective_memory_limit_bytes", "sizing_profile", "sizing_profile_certified",
                 "sizing_reason", "coordinator_heap_bytes", "coordinator_native_reserve_bytes",

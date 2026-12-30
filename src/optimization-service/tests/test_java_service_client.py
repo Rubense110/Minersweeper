@@ -6,7 +6,7 @@ import requests
 import test_support  # Configure isolation before importing application modules.
 
 from java_service_client import ProMServiceClient
-from execution_control import JobCancelled
+from execution_control import EvaluationInfrastructureError, JobCancelled
 
 
 class ProMServiceClientTest(unittest.TestCase):
@@ -15,6 +15,74 @@ class ProMServiceClientTest(unittest.TestCase):
         self.response = self.post.return_value
         self.response.raise_for_status.return_value = None
         self.client = ProMServiceClient("http://service", experiment_id="exp-1")
+
+    @patch("java_service_client.requests.get")
+    def test_rejects_invalid_pool_limits(self, health):
+        for key, value in (
+            ("workers", 0), ("workers", 33),
+            ("full_heap_workers", 0), ("full_heap_workers", 33),
+            ("packed_worker_heap_mib", 0),
+        ):
+            with self.subTest(key=key, value=value):
+                health.return_value.json.return_value = {
+                    "mode": "isolated-jvm-pool-v1", "workers": 2, "http_timeout_seconds": 60,
+                    key: value,
+                }
+                with self.assertRaises(EvaluationInfrastructureError):
+                    self.client.configure_pool()
+
+    @patch("java_service_client.requests.get")
+    def test_dispatch_respects_heap_capacity(self, health):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        legacy = {"mode": "isolated-jvm-pool-v1", "workers": 2, "http_timeout_seconds": 60}
+        packed = dict(legacy, full_heap_workers=1, packed_xes_enabled=True, packed_worker_heap_mib=1536)
+        for limits, mode, heap, capacity in (
+            (packed, "replay-token", None, 1),
+            (packed, "alignment", 512, 1),
+            (packed, "replay-token", 2048, 1),
+            (packed, "replay-token", 512, 2),
+            (packed, "replay-token", 1536, 2),
+            (dict(packed, packed_xes_enabled=False), "replay-token", 512, 1),
+            (legacy, "replay-token", None, 2),
+        ):
+            with self.subTest(mode=mode, heap=heap, limits=limits):
+                health.return_value.json.return_value = limits
+                client = ProMServiceClient("http://service", conformance_mode=mode, worker_heap_mib=heap)
+                self.assertEqual(client.configure_pool(), limits)
+                entered = threading.Event()
+                release = threading.Event()
+
+                def dispatch(*args):
+                    entered.set()
+                    self.assertTrue(release.wait(5))
+
+                client._evaluate_pipeline = Mock(side_effect=dispatch)
+                with ThreadPoolExecutor(2) as pool:
+                    first = pool.submit(client.evaluate_pipeline, "log", {}, [])
+                    try:
+                        self.assertTrue(entered.wait(5))
+                        # Observe the second acquisition while the first dispatch holds its slot.
+                        attempted = threading.Event()
+                        acquire = client._pipeline_slots.acquire
+
+                        def observe(**kwargs):
+                            acquired = acquire(**kwargs)
+                            if not acquired:
+                                attempted.set()
+                            return acquired
+
+                        client._pipeline_slots.acquire = observe
+                        entered.clear()
+                        second = pool.submit(client.evaluate_pipeline, "log", {}, [])
+                        self.assertTrue((entered if capacity == 2 else attempted).wait(5))
+                        self.assertEqual(client._evaluate_pipeline.call_count, capacity)
+                    finally:
+                        release.set()
+                    first.result()
+                    second.result()
+                    self.assertEqual(client._evaluate_pipeline.call_count, 2)
 
     def test_session_reuse_is_worker_local_and_drops_cookies(self):
         from concurrent.futures import ThreadPoolExecutor

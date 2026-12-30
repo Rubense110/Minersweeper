@@ -53,20 +53,7 @@ public final class PackedXes {
                     try (FileChannel lock = FileChannel.open(dir.resolve(expected + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                          java.nio.channels.FileLock held = lock.lock()) {
                         if (!Files.exists(expectedFile)) {
-                            Path temp = Files.createTempDirectory(dir, ".build-");
-                            try {
-                                try {
-                                    build(source, expected, temp, expectedFile, true);
-                                } catch (FastXesXmlParser.UnsupportedXml unsupported) {
-                                    build(source, expected, temp, expectedFile, false);
-                                }
-                                return read(expectedFile, expected);
-                            } finally {
-                                try (DirectoryStream<Path> files = Files.newDirectoryStream(temp)) {
-                                    for (Path part : files) Files.deleteIfExists(part);
-                                }
-                                Files.deleteIfExists(temp);
-                            }
+                            return buildIntoCache(source, expected, dir, expectedFile);
                         }
                     }
                 }
@@ -90,22 +77,35 @@ public final class PackedXes {
                 if (Files.exists(file)) {
                     try { return read(file, digest); } catch (IOException invalid) { /* Replace atomically. */ }
                 }
-                Path temp = Files.createTempDirectory(dir, ".build-");
-                try {
-                    try {
-                        build(source, digest, temp, file, true);
-                    } catch (FastXesXmlParser.UnsupportedXml unsupported) {
-                        build(source, digest, temp, file, false);
-                    }
-                    return read(file, digest);
-                } finally {
-                    try (DirectoryStream<Path> files = Files.newDirectoryStream(temp)) {
-                        for (Path part : files) Files.deleteIfExists(part);
-                    }
-                    Files.deleteIfExists(temp);
-                }
+                return buildIntoCache(source, digest, dir, file);
             }
         }
+    }
+
+    // Both digest locks are held, so any previous staging files belong to a terminated builder.
+    private static XLog buildIntoCache(Path source, String digest, Path dir, Path target) throws Exception {
+        Path temp = dir.resolve(digest + ".build");
+        clearStaging(temp);
+        Files.createDirectory(temp);
+        try {
+            try {
+                build(source, digest, temp, target, true);
+            } catch (FastXesXmlParser.UnsupportedXml unsupported) {
+                build(source, digest, temp, target, false);
+            }
+            return read(target, digest);
+        } finally {
+            clearStaging(temp);
+        }
+    }
+
+    private static void clearStaging(Path temp) throws IOException {
+        if (Files.isDirectory(temp, LinkOption.NOFOLLOW_LINKS)) {
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(temp)) {
+                for (Path part : files) Files.deleteIfExists(part);
+            }
+        }
+        Files.deleteIfExists(temp);
     }
 
     private static boolean isSha256Hex(String value) {

@@ -104,8 +104,11 @@ final class FastXesXmlParser extends XesXmlParser {
         }
 
         private int skipWhitespace() throws IOException {
-            int b;
-            do { b = next(); } while (b == ' ' || b == '\t' || b == '\r' || b == '\n');
+            return skipWhitespace(next());
+        }
+
+        private int skipWhitespace(int b) throws IOException {
+            while (b == ' ' || b == '\t' || b == '\r' || b == '\n') b = next();
             return b;
         }
 
@@ -156,9 +159,12 @@ final class FastXesXmlParser extends XesXmlParser {
 
         XLog parse() throws IOException, UnsupportedXml {
             // Only a narrow XML declaration and plain comments are accepted here.
-            boolean first = true;
+            boolean startOfFile = true;
             while (true) {
-                int b = skipWhitespace();
+                int b = next();
+                boolean declarationAllowed = startOfFile && b == '<';
+                startOfFile = false;
+                b = skipWhitespace(b);
                 if (b != '<') throw new UnsupportedXml();
                 int c = next();
                 if (c != '?' && c != '!') {
@@ -170,12 +176,11 @@ final class FastXesXmlParser extends XesXmlParser {
                 String line = token(c, '>');
                 if (line.startsWith("!--") && line.endsWith("--") && line.length() >= 5
                     && !line.substring(3, line.length()-2).contains("--")) {
-                    first = false;
                     continue;
                 }
-                if (!first || !line.matches("(?i)[?]xml +version=[\"']1[.]0[\"']( +encoding=[\"']UTF-8[\"'])? *[?]"))
+                if (!declarationAllowed || !line.matches(
+                        "[?]xml +version=(?:\"1[.]0\"|'1[.]0')(?: +encoding=(?i:\"UTF-8\"|'UTF-8'))? *[?]"))
                     throw new UnsupportedXml();
-                first = false;
             }
             advance();
             if (!tag.equals("log") || empty) throw new UnsupportedXml();

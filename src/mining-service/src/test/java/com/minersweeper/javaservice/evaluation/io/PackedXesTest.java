@@ -58,6 +58,20 @@ public class PackedXesTest {
         return PackedXes.open(file, null, file.getParent());
     }
 
+    @Test public void reclaimsAbandonedBuildBeforePublishingCache() throws Exception {
+        Path file = source("<log><trace><event/></trace></log>");
+        String digest = sha256Hex(file);
+        for (String expected : new String[]{null, digest}) {
+            Path dir = folder.newFolder().toPath();
+            Path staging = Files.createDirectory(dir.resolve(digest + ".build"));
+            Files.write(staging.resolve("stale.part"), new byte[]{1, 2, 3});
+            assertEquals(1, PackedXes.open(file, expected, dir).get(0).size());
+            assertFalse(Files.exists(staging));
+            assertTrue(Files.size(dir.resolve(digest + ".pxes")) > 0);
+            assertEquals(1, PackedXes.open(file, digest, dir).get(0).size());
+        }
+    }
+
     @Test public void metadataOrderTypesAndIndependentClone() throws Exception {
         Path file = source("<log><extension prefix='concept' uri='http://www.xes-standard.org/concept.xesext'/>"
             + "<global scope='trace'><int key='n' value='23'/></global>"
